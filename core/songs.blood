@@ -1,0 +1,159 @@
+/// The songs of the library: whole grooves, picked like a sound. A song brings a beat, a bass and
+/// chords on all four keys of each, the tempo, the key, and a sound to play over it.
+namespace drip
+
+struct Song { name: str, bpm: i32, tune: i32, kit: i32, bass: i32, chords: i32, lead: i32, pump: f32, loud: [f32; 3], beats: [i32; 4], lines: [i32; 4], chimes: [i32; 4] }
+
+const SONG_COUNT: i32 = 36
+/// They stand in columns of one style each.
+const SONG_ROWS: i32 = 6
+const SONG_ROW_H: f32 = 52.0
+const STYLES: [str; 6] = ["slow", "hop", "house", "neon", "funk", "away"]
+
+/// The first key of each part is the song, the others vary it, calm it down and lift it up. Every
+/// pattern of the factory is the first of one song.
+const SONGS: [Song; 36] = [
+    Song { name: "two sugars", bpm: 78, tune: -2, kit: 10, bass: 732, chords: 660, lead: 719, pump: 0.35, loud: [0.67, 0.58, 0.72], beats: [0, 23, 10, 28], lines: [16, 9, 24, 33], chimes: [1, 20, 5, 14] },
+    Song { name: "wet umbrella", bpm: 70, tune: 0, kit: 6, bass: 397, chords: 685, lead: 667, pump: 0.30, loud: [0.92, 0.64, 0.57], beats: [2, 33, 23, 0], lines: [9, 15, 27, 22], chimes: [5, 27, 34, 20] },
+    Song { name: "window fog", bpm: 74, tune: 3, kit: 6, bass: 738, chords: 654, lead: 720, pump: 0.30, loud: [0.89, 0.62, 0.70], beats: [10, 2, 33, 23], lines: [15, 16, 9, 3], chimes: [7, 34, 9, 5] },
+    Song { name: "slippers on", bpm: 84, tune: -4, kit: 12, bass: 734, chords: 672, lead: 709, pump: 0.25, loud: [0.82, 0.65, 0.74], beats: [23, 10, 26, 12], lines: [3, 33, 16, 21], chimes: [14, 1, 5, 21] },
+    Song { name: "jam on toast", bpm: 88, tune: 1, kit: 10, bass: 601, chords: 664, lead: 707, pump: 0.35, loud: [0.60, 0.79, 0.82], beats: [8, 0, 33, 35], lines: [22, 26, 9, 7], chimes: [20, 7, 15, 0] },
+    Song { name: "last tram home", bpm: 66, tune: -3, kit: 1, bass: 602, chords: 2, lead: 655, pump: 0.30, loud: [1.00, 0.79, 0.72], beats: [33, 23, 2, 8], lines: [33, 16, 15, 12], chimes: [34, 14, 3, 24] },
+    Song { name: "big coat energy", bpm: 92, tune: -1, kit: 4, bass: 448, chords: 8, lead: 422, pump: 0.40, loud: [0.66, 0.69, 0.77], beats: [21, 27, 2, 11], lines: [31, 12, 27, 2], chimes: [12, 24, 16, 32] },
+    Song { name: "sidewalk chalk", bpm: 90, tune: 2, kit: 10, bass: 610, chords: 664, lead: 714, pump: 0.35, loud: [0.74, 0.61, 0.66], beats: [12, 0, 23, 35], lines: [2, 26, 16, 0], chimes: [21, 0, 1, 10] },
+    Song { name: "pocket lint", bpm: 94, tune: -3, kit: 1, bass: 583, chords: 654, lead: 719, pump: 0.35, loud: [0.74, 1.00, 0.62], beats: [28, 11, 33, 21], lines: [7, 2, 9, 12], chimes: [0, 20, 34, 21] },
+    Song { name: "gravel lot", bpm: 72, tune: -5, kit: 1, bass: 399, chords: 7, lead: 422, pump: 0.40, loud: [0.86, 0.91, 0.75], beats: [11, 21, 2, 34], lines: [12, 31, 27, 7], chimes: [24, 27, 3, 12] },
+    Song { name: "loose laces", bpm: 96, tune: 4, kit: 5, bass: 603, chords: 676, lead: 673, pump: 0.30, loud: [0.62, 0.73, 0.74], beats: [3, 32, 23, 12], lines: [26, 21, 24, 8], chimes: [10, 33, 20, 26] },
+    Song { name: "corner shop radio", bpm: 100, tune: 0, kit: 10, bass: 612, chords: 672, lead: 711, pump: 0.30, loud: [0.65, 0.79, 0.75], beats: [35, 3, 10, 0], lines: [21, 26, 16, 3], chimes: [27, 21, 5, 1] },
+    Song { name: "kettle on the boil", bpm: 124, tune: 0, kit: 3, bass: 606, chords: 678, lead: 493, pump: 0.55, loud: [0.64, 0.78, 0.80], beats: [6, 1, 25, 29], lines: [14, 25, 9, 23], chimes: [2, 13, 3, 25] },
+    Song { name: "elevator party", bpm: 122, tune: -2, kit: 3, bass: 604, chords: 655, lead: 719, pump: 0.50, loud: [0.64, 0.97, 0.77], beats: [29, 6, 15, 22], lines: [28, 14, 24, 25], chimes: [13, 29, 7, 2] },
+    Song { name: "sticky floor", bpm: 126, tune: 2, kit: 2, bass: 606, chords: 656, lead: 276, pump: 0.55, loud: [0.68, 0.68, 0.92], beats: [22, 1, 33, 25], lines: [25, 28, 27, 14], chimes: [25, 2, 31, 13] },
+    Song { name: "coat check", bpm: 128, tune: -4, kit: 10, bass: 604, chords: 656, lead: 720, pump: 0.45, loud: [0.67, 0.80, 0.96], beats: [24, 12, 10, 35], lines: [23, 28, 16, 35], chimes: [29, 25, 14, 2] },
+    Song { name: "sunrise queue", bpm: 120, tune: 5, kit: 9, bass: 400, chords: 677, lead: 667, pump: 0.50, loud: [0.67, 0.79, 0.85], beats: [1, 25, 30, 6], lines: [30, 35, 24, 14], chimes: [8, 3, 27, 35] },
+    Song { name: "all the lights", bpm: 130, tune: -1, kit: 2, bass: 610, chords: 741, lead: 661, pump: 0.55, loud: [0.71, 0.57, 0.65], beats: [25, 22, 2, 29], lines: [35, 30, 9, 28], chimes: [35, 13, 3, 8] },
+    Song { name: "chrome picnic", bpm: 104, tune: 0, kit: 8, bass: 392, chords: 411, lead: 386, pump: 0.40, loud: [0.65, 0.71, 0.65], beats: [4, 18, 2, 13], lines: [0, 19, 27, 5], chimes: [18, 32, 3, 31] },
+    Song { name: "laser pointer", bpm: 118, tune: -3, kit: 7, bass: 612, chords: 421, lead: 422, pump: 0.40, loud: [0.57, 0.70, 0.81], beats: [13, 4, 33, 25], lines: [5, 0, 24, 11], chimes: [19, 18, 31, 23] },
+    Song { name: "arcade carpet", bpm: 112, tune: 3, kit: 5, bass: 328, chords: 410, lead: 421, pump: 0.35, loud: [0.66, 0.66, 0.71], beats: [19, 32, 30, 4], lines: [11, 19, 9, 0], chimes: [23, 19, 7, 32] },
+    Song { name: "vapour lock", bpm: 98, tune: -5, kit: 8, bass: 449, chords: 410, lead: 384, pump: 0.45, loud: [0.66, 0.84, 0.71], beats: [18, 27, 2, 34], lines: [19, 20, 27, 0], chimes: [32, 18, 34, 23] },
+    Song { name: "midnight toaster", bpm: 108, tune: 1, kit: 8, bass: 737, chords: 744, lead: 671, pump: 0.45, loud: [0.72, 0.68, 0.57], beats: [34, 18, 33, 13], lines: [20, 11, 12, 19], chimes: [31, 22, 16, 18] },
+    Song { name: "satellite dish", bpm: 86, tune: -2, kit: 4, bass: 449, chords: 415, lead: 422, pump: 0.35, loud: [0.63, 0.85, 0.79], beats: [27, 8, 2, 21], lines: [27, 0, 9, 20], chimes: [22, 31, 3, 12] },
+    Song { name: "wobbly stool", bpm: 102, tune: 2, kit: 12, bass: 604, chords: 673, lead: 421, pump: 0.25, loud: [0.72, 0.86, 0.76], beats: [5, 26, 23, 20], lines: [1, 8, 24, 10], chimes: [11, 33, 26, 10] },
+    Song { name: "warm pretzel", bpm: 110, tune: 0, kit: 9, bass: 608, chords: 673, lead: 694, pump: 0.30, loud: [0.76, 0.70, 0.84], beats: [7, 32, 30, 9], lines: [8, 13, 26, 29], chimes: [33, 11, 6, 2] },
+    Song { name: "elbow room", bpm: 106, tune: -4, kit: 11, bass: 603, chords: 675, lead: 673, pump: 0.30, loud: [0.67, 0.69, 0.80], beats: [9, 19, 17, 5], lines: [10, 1, 6, 13], chimes: [26, 8, 20, 11] },
+    Song { name: "mustard shirt", bpm: 98, tune: 3, kit: 5, bass: 735, chords: 677, lead: 493, pump: 0.25, loud: [0.81, 0.74, 0.75], beats: [20, 5, 10, 7], lines: [13, 10, 16, 1], chimes: [6, 26, 9, 33] },
+    Song { name: "spare change", bpm: 114, tune: -1, kit: 5, bass: 608, chords: 50, lead: 421, pump: 0.30, loud: [0.63, 0.66, 0.88], beats: [32, 7, 23, 3], lines: [29, 13, 24, 8], chimes: [28, 11, 5, 6] },
+    Song { name: "roller rink", bpm: 116, tune: 1, kit: 7, bass: 601, chords: 658, lead: 676, pump: 0.35, loud: [0.63, 0.67, 0.61], beats: [31, 24, 10, 29], lines: [6, 25, 16, 13], chimes: [16, 10, 28, 35] },
+    Song { name: "mango boat", bpm: 96, tune: -2, kit: 8, bass: 734, chords: 709, lead: 711, pump: 0.25, loud: [0.67, 0.61, 0.72], beats: [15, 14, 33, 26], lines: [17, 16, 24, 18], chimes: [4, 30, 5, 17] },
+    Song { name: "paper lantern", bpm: 92, tune: 3, kit: 12, bass: 602, chords: 676, lead: 714, pump: 0.25, loud: [0.81, 0.71, 1.00], beats: [16, 26, 30, 15], lines: [18, 34, 9, 4], chimes: [17, 4, 9, 30] },
+    Song { name: "sand in shoes", bpm: 108, tune: 0, kit: 9, bass: 606, chords: 709, lead: 493, pump: 0.30, loud: [0.65, 0.78, 0.77], beats: [14, 16, 30, 17], lines: [34, 18, 24, 32], chimes: [30, 17, 7, 4] },
+    Song { name: "cloud ladder", bpm: 84, tune: 5, kit: 12, bass: 282, chords: 667, lead: 720, pump: 0.20, loud: [0.74, 0.79, 0.87], beats: [26, 30, 33, 15], lines: [4, 24, 9, 17], chimes: [9, 15, 27, 7] },
+    Song { name: "snow globe", bpm: 88, tune: -3, kit: 9, bass: 449, chords: 720, lead: 721, pump: 0.25, loud: [0.71, 0.96, 1.00], beats: [30, 23, 2, 26], lines: [24, 4, 27, 16], chimes: [15, 9, 34, 30] },
+    Song { name: "goat path", bpm: 120, tune: 2, kit: 10, bass: 603, chords: 741, lead: 709, pump: 0.30, loud: [0.63, 0.59, 0.64], beats: [17, 26, 30, 16], lines: [32, 21, 4, 34], chimes: [3, 28, 15, 4] },
+]
+
+/// The pattern of a song that lies on a key.
+fn song_riff(n: i32, key: i32) -> i32 {
+    let s = SONGS[n.to_u64()]
+    let at = (key % 4).to_u64()
+    if key < 4 { s.beats[at] } else if key < 8 { s.lines[at] } else { s.chimes[at] }
+}
+
+/// The song that lies on the keys, or -1.
+fn Panel.song_on(p: Panel) -> i32 {
+    if !grooving(p.deep) { return -1 }
+    for n in 0i32..SONG_COUNT {
+        let same = true
+        for key in 0i32..12 { if choice(p.deep[G_WHAT + key.to_u64()], WHATS) != song_riff(n, key) + 1 { same = false } }
+        if same { return n }
+    }
+    -1
+}
+
+/// Puts what you made yourself into your patterns, before a song takes its key.
+fn Panel.save_keys(mut p: Panel) {
+    if p.groove_rec() > 0 { p.end_take() }
+    for key in 0i32..12 {
+        if choice(p.deep[G_WHAT + key.to_u64()], WHATS) > 0 || p.own_on(key) >= 0 { continue }
+        let t = no_riff(key / 4)
+        read_key(p.deep, key, mut t)
+        if empty_riff(t) { continue }
+        t.name = p.fresh_name(key / 4)
+        p.keep_riff(t)
+    }
+}
+
+fn Panel.play_song(mut p: Panel, n: i32) {
+    if n < 0 || n >= SONG_COUNT { return }
+    let s = SONGS[n.to_u64()]
+    p.release_key()
+    p.save_keys()
+    p.run_clock(false)
+    let face = p.face()
+    let looking = p.open == 1
+    if face == FACE_DRUMS || face == FACE_CHORDS { p.turn_to(FACE_SYNTH) }
+    // the drum machine shuts every sheet as it leaves
+    if looking && p.open == 0 { p.open_library() }
+    p.load(s.lead)
+    p.groove_mode(true)
+    for key in 0i32..12 {
+        let k = key.to_u64()
+        let voice = if key < 4 { s.kit } else if key < 8 { s.bass } else { s.chords }
+        p.put(G_WHAT + k, choice_value(song_riff(n, key) + 1, WHATS))
+        p.put(G_VOICE + k, choice_value(voice + 1, 1025))
+    }
+    for i in 0..3 { p.put(G_LOUD + i, s.loud[i]) }
+    p.put(G_TUNE, choice_value(12 + s.tune, 25))
+    p.put(G_PUMP, s.pump)
+    p.set(P_BPM, (s.bpm - 60).to_f32() / 120.0)
+    for i in 0..3 { p.play_put(G_ON + i, choice_value(1, 5)) }
+    p.band.resume = [1; 3]
+    p.band.key = 0
+    p.band.stale = 1
+    p.awake_at = p.time
+    p.focus = -1
+    p.run_clock(true)
+}
+
+// ---- its page of the library
+
+fn song_place(n: i32) -> (f32, f32) { (LIST_X + (n / SONG_ROWS).to_f32() * COLUMN_W, LIST_Y - 4.0 + (n % SONG_ROWS).to_f32() * SONG_ROW_H) }
+
+fn song_under(x: f32, y: f32) -> i32 {
+    for n in 0i32..SONG_COUNT {
+        let (bx, by) = song_place(n)
+        if within(x, y, bx, by, COLUMN_W - 8.0, SONG_ROW_H - 4.0) { return O_SOUND + n }
+    }
+    0
+}
+
+/// Every song with its name, its tempo and the first bar of its beat: drums low, snares high.
+fn Panel.draw_songs(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
+    let now = p.song_on()
+    for i in 0..6 { text(mut fb, c, STYLES[i], LIST_X + i.to_f32() * COLUMN_W + 11.0, 118.0, 8.8, 2.2, family_tone(z, i.to_i32()), 1.0) }
+    for n in 0i32..SONG_COUNT {
+        let s = SONGS[n.to_u64()]
+        let (x, y) = song_place(n)
+        let on = n == now
+        let over = p.over == O_SOUND + n
+        let tone = family_tone(z, n / SONG_ROWS)
+        let ink = if on { z.ink } else { z.light }
+        fill_box(mut fb, c, x, y, COLUMN_W - 8.0, SONG_ROW_H - 4.0, 9.0, if on { z.light } else { z.deep }, if on { 1.0 } else if over { 0.75 } else { 0.32 })
+        let l = label()
+        l.number(s.bpm)
+        l.draw(mut fb, c, x + COLUMN_W - 19.0 - l.width(6.6), y + 19.6, 6.6, 1.5, ink, 0.6)
+        let name = words(s.name)
+        let size = std.f32.min(8.8, 8.8 * (COLUMN_W - 37.0 - l.width(6.6)) / std.f32.max(name.width(8.8), 1.0))
+        name.draw(mut fb, c, x + 11.0, y + 19.6, size, 2.0, ink, 1.0)
+        let t = no_riff(BEAT)
+        factory_riff(BEAT, s.beats[0], mut t)
+        for step in 0..16 {
+            let kick = riff_cell(t, 0, step).level
+            let snare = 0i32
+            for lane in 1..4 { snare = std.num.max(snare, riff_cell(t, lane, step).level) }
+            let bx = x + 11.0 + step.to_f32() * 9.3
+            if kick > 0 { fill_box(mut fb, c, bx, y + 36.0, 7.0, 4.0, 1.6, if on { z.ink } else { tone }, 0.95) }
+            if snare > 0 { fill_box(mut fb, c, bx, y + 29.5, 7.0, 4.0, 1.6, ink, 0.8) }
+            if kick <= 0 && snare <= 0 { fill_box(mut fb, c, bx + 2.0, y + 37.0, 3.0, 2.0, 1.0, ink, 0.28) }
+        }
+    }
+}

@@ -1,0 +1,62 @@
+/// The songs of the library.
+namespace drip
+
+test "every song is whole" {
+    for part in 0i32..3 {
+        let seen: [i32; 36] = [0; 36]
+        for n in 0i32..SONG_COUNT { seen[song_riff(n, part * 4).to_u64()] += 1 }
+        for i in 0..36 { assert seen[i] == 1 }
+    }
+    for n in 0..36 {
+        let s = SONGS[n]
+        assert s.bpm >= 60 && s.bpm <= 180 && s.tune >= -12 && s.tune <= 12 && s.kit >= 1 && s.kit <= 12
+        assert s.bass < PRESET_COUNT && s.chords < PRESET_COUNT && s.lead < PRESET_COUNT
+        assert sound_family(s.bass) == 0
+        // a one-voice sound can't hold a chord
+        assert !is_mono_line(s.chords) && !is_mono_line(s.lead)
+        for i in 0i32..12 { assert song_riff(n.to_i32(), i) < factory_count(i / 4) }
+        for o in 0..n { assert SONGS[o].name != s.name }
+    }
+}
+
+test "a song plays from any face, and leaves what you made alone" { provide { std.Unsafe } { provide { Room } { with_panel(43, 0u64) } } }
+
+fn click_song(mut p: Panel, n: i32) {
+    if p.open != 1 { p.open_library() }
+    click(mut p, TAB_X[1] + 20.0, 72.0)
+    assert p.tab == T_SONGS
+    let (x, y) = song_place(n)
+    click(mut p, x + 60.0, y + 20.0)
+}
+
+fn songs_play(mut p: Panel) {
+    let faces: [i32; 4] = [FACE_SYNTH, FACE_MONO, FACE_CHORDS, FACE_DRUMS]
+    for i in 0..4 {
+        p.groove_mode(false)
+        p.turn_to(faces[i])
+        assert p.face() == faces[i]
+        let n = i.to_i32() * 9 + 4
+        click_song(mut p, n)
+        assert p.open == 1
+        assert grooving(p.deep)
+        for key in 0i32..12 { assert choice(p.deep[G_WHAT + key.to_u64()], WHATS) == song_riff(n, key) + 1 }
+        assert p.song_on() == n
+        assert p.params[P_PLAY] >= 0.5 && choice(p.params[P_PRESET], SOUND_SLOTS) == SONGS[n.to_u64()].lead
+        assert ((60.0 + p.params[P_BPM] * 120.0) - SONGS[n.to_u64()].bpm.to_f32()).abs() < 0.01
+        for part in 0i32..3 { assert p.wants(part) == 1 }
+    }
+    // every one of them, in a row
+    for n in 0i32..SONG_COUNT {
+        click_song(mut p, n)
+        assert p.song_on() == n && p.face() == FACE_SYNTH
+    }
+    // a pattern of your own goes to your patterns before the song takes its key
+    let mine = bass_line("mine", 40)
+    p.write_key(5, mine)
+    p.band.count = 0
+    assert p.song_on() == -1
+    click_song(mut p, 3)
+    assert p.song_on() == 3 && p.band.count == 1 && p.band.own[0].part == BASS
+    click_song(mut p, 7)
+    assert p.band.count == 1
+}

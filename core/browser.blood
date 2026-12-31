@@ -13,10 +13,13 @@ const COLUMNS: i32 = 6
 const ROW_H: f32 = 24.4
 const COLUMN_W: f32 = 178.0
 
-const TABS: i32 = 12
+const TABS: i32 = 13
 const T_MORE: i32 = 11
-const TAB_NAMES: [str; 12] = ["all", "drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats", "more fm", "mono 70", "wave 88", "more knobs"]
-const TAB_X: [f32; 13] = [66.0, 98.4, 150.0, 219.6, 306.0, 387.6, 440.4, 501.6, 571.2, 670.8, 770.4, 868.8, 1000.8]
+const T_SONGS: i32 = 12
+const TAB_NAMES: [str; 13] = ["all", "drip", "fm 83", "poly 84", "pocket", "chip", "neon", "beats", "more fm", "mono 70", "wave 88", "knobs", "songs"]
+/// The songs stand next to all sounds, wherever their number falls.
+const TAB_ORDER: [i32; 13] = [0, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+const TAB_X: [f32; 14] = [66.0, 98.4, 168.0, 219.6, 289.2, 375.6, 457.2, 510.0, 571.2, 640.8, 740.4, 840.0, 938.4, 1008.0]
 const CHIP_X: [f32; 14] = [66.0, 112.0, 174.0, 234.0, 291.0, 352.0, 420.0, 502.0, 570.0, 622.0, 695.0, 744.0, 786.0, 852.0]
 
 /// The parameters on the last tab.
@@ -114,8 +117,9 @@ fn Panel.under(p: Panel, x: f32, y: f32) -> i32 {
     if within(x, y, 1104.0, 50.0, 44.0, 40.0) { return O_CLOSE }
     for k in 0..TABS {
         let i = k.to_u64()
-        if within(x, y, TAB_X[i], 54.0, TAB_X[i + 1] - TAB_X[i], 36.0) { return O_TAB + k }
+        if within(x, y, TAB_X[i], 54.0, TAB_X[i + 1] - TAB_X[i], 36.0) { return O_TAB + TAB_ORDER[i] }
     }
+    if p.tab == T_SONGS { return song_under(x, y) }
     if p.tab == T_MORE {
         for k in 0..MORE_COUNT {
             let (cx, cy) = knob_place(k)
@@ -166,7 +170,7 @@ fn Panel.browse(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
         if on >= O_TAB && on < O_TAB + TABS {
             p.tab = on - O_TAB
             // a kind of sound this bank doesn't have would leave an empty page
-            if p.listed() == 0 { p.family = 0 }
+            if p.tab < T_MORE && p.listed() == 0 { p.family = 0 }
             p.column = 0
             return p.find()
         }
@@ -177,6 +181,7 @@ fn Panel.browse(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
             p.column = 0
             return p.find()
         }
+        if on >= O_SOUND && p.tab == T_SONGS { return p.play_song(on - O_SOUND) }
         if on >= O_SOUND && on < O_KNOB { return p.try_sound(on - O_SOUND) }
         if on >= O_KNOB {
             let id = MORE[(on - O_KNOB).to_u64()]
@@ -226,7 +231,7 @@ fn Panel.browse(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
             let by = if n > 0 { way.to_f32() / (n - 1).to_f32() } else { delta * (if fine == 1 { 0.01 } else { 0.04 }) }
             let now = p.params[id]
             p.set(id, now + by)
-        } else if p.tab != T_MORE {
+        } else if p.tab < T_MORE {
             // a trackpad sends many small steps
             p.roll -= std.f32.clamp(delta, -1.0, 1.0)
             let whole = p.roll.to_i32()
@@ -261,14 +266,16 @@ fn Panel.draw_library(p: Panel, mut fb: [u32], full: Canvas) {
     for k in 0..TABS {
         let i = k.to_u64()
         let w = TAB_X[i + 1] - TAB_X[i] - 6.0
-        let on = p.tab == k
-        let over = p.over == O_TAB + k
+        let tab = TAB_ORDER[i]
+        let on = p.tab == tab
+        let over = p.over == O_TAB + tab
         if on || over { fill_box(mut fb, c, TAB_X[i], 57.0, w, 30.0, 9.0, if on { z.light } else { z.deep }, if on { 1.0 } else { 0.6 }) }
-        text_mid(mut fb, c, TAB_NAMES[i], TAB_X[i] + w * 0.5, 76.8, 8.7, 1.5, if on { z.ink } else { z.light }, 1.0)
+        text_mid(mut fb, c, TAB_NAMES[tab.to_u64()], TAB_X[i] + w * 0.5, 76.8, 8.7, 1.5, if on { z.ink } else { z.light }, 1.0)
     }
     p.draw_sheet_top(mut fb, c, z, "library")
 
     if p.tab == T_MORE { return p.draw_more(mut fb, c, z) }
+    if p.tab == T_SONGS { return p.draw_songs(mut fb, c, z) }
 
     // which kinds this tab has
     let has: [bool; 13] = [false; 13]

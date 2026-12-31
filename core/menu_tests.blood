@@ -21,9 +21,33 @@ fn menu_touch(mut p: Panel) {
         click(mut p, 1118.0, 75.0)
         // every skin can be had, and the sheet stays to try another
         for i in 0..SKIN_COUNT {
-            click(mut p, coat_x(i) + 90.0, COAT_Y + 50.0)
+            if i % COATS_SEEN == 0 {
+                click(mut p, if i == 0 { 84.0 } else { 1116.0 }, COAT_Y + 60.0)
+                wait_frames(mut p, 90)
+            }
+            assert p.coat_x(i) >= COAT_X && p.coat_x(i) + COAT_W <= COAT_X + COATS_W + 0.1
+            click(mut p, p.coat_x(i) + 90.0, COAT_Y + 50.0)
             assert p.skin == i && p.open == MENU
         }
+        // a drag moves the strip, rests on a whole skin, and puts nothing on
+        let worn = p.skin
+        p.pointer(1, 300.0, COAT_Y + 60.0, 0.0, 0)
+        for i in 1..12 {
+            p.pointer(0, 300.0 + i.to_f32() * 40.0, COAT_Y + 60.0, 0.0, 0)
+            wait_frames(mut p, 1)
+        }
+        p.pointer(2, 740.0, COAT_Y + 60.0, 0.0, 0)
+        wait_frames(mut p, 90)
+        assert p.skin == worn && p.coats.at == COAT_STEP * 2.0
+        p.pointer(4, 740.0, COAT_Y + 60.0, 1.0, 0)
+        p.pointer(4, 740.0, COAT_Y + 60.0, 1.0, 0)
+        p.pointer(4, 740.0, COAT_Y + 60.0, 1.0, 0)
+        wait_frames(mut p, 90)
+        assert p.coats.at > COAT_STEP * 0.9 && p.coats.at < COAT_STEP * 1.1
+        // and it opens on the skin that is worn
+        click(mut p, 1125.0, 72.0)
+        click(mut p, 1118.0, 75.0)
+        assert p.coats.at == COATS_END
         // each button leads to its own sheet
         for i in p.first_go()..3i32 {
             if p.open != MENU { click(mut p, 1118.0, 75.0) }

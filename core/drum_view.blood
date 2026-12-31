@@ -748,6 +748,7 @@ fn Panel.drum_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: 
     p.watch_motion(tele)
     p.follow_tune(tele)
     p.remember()
+    p.slide_coats(step)
     if p.open > 0 {
         if !fresh && p.stale == 0 { return count }
         if fresh { p.stale = 1 }

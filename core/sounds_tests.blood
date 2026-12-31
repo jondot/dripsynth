@@ -62,6 +62,7 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         40 => fingers_wild(mut p, seed)
         41 => chords_touch(mut p)
         42 => chords_wild(mut p, seed)
+        43 => songs_play(mut p)
         _ => { assert false }
     }
 }
@@ -88,6 +89,7 @@ fn wait_frames(mut p: Panel, n: i32) {
     for i in 0..n {
         p.time += 0.05
         p.remember()
+        p.slide_coats(0.05)
     }
 }
 

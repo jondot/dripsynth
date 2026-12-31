@@ -79,6 +79,8 @@ pub struct Panel {
     stale: i32,
     /// The part of the menu that the pointer changed, when `stale` is 2: left, top, right, bottom.
     part: [f32; 4],
+    /// The skins in the menu.
+    coats: Strip,
     roll: f32,
     heard_at: f32,
     /// When to let go of the note a sound was tried with, or 0.
@@ -307,7 +309,7 @@ fn Panel.handle(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
     if p.open > 0 && p.held < 0 {
         // a finger that went down on the library belongs to it until it is lifted
         if p.hand > 0 || y < SHEET_Y + SHEET_H + 3.0 {
-            if p.open == MENU { return p.choose(kind, x, y) }
+            if p.open == MENU { return p.choose(kind, x, y, delta) }
             if p.open == 2 { return p.adjust(kind, x, y, delta) }
             if p.open >= ADVANCED { return p.tinker(kind, x, y, delta, fine) }
             return p.browse(kind, x, y, delta, fine)
@@ -867,6 +869,7 @@ fn Panel.frame_end(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: b
     p.watch_motion(tele)
     p.follow_tune(tele)
     p.remember()
+    p.slide_coats(step)
     if p.open > 0 {
         let whole = fresh || p.stale == 1
         if whole || p.stale == 2 || p.meters(tele) {
