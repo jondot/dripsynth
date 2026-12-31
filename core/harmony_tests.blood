@@ -1,0 +1,243 @@
+/// Tests for the chord machine: its chords, its rhythms and its face.
+namespace drip
+
+fn chord_deep() -> [f32; 5384] {
+    let deep: [f32; 5384] = [0.0; 5384]
+    for i in 0..5384 { deep[i] = deep_rest(i) }
+    deep[C_ON] = 1.0
+    deep
+}
+
+fn bits_of(notes: [i32; 4], n: u64) -> i32 {
+    let bits: i32 = 0
+    for i in 0..n { bits = bits | (1 << notes[i]) }
+    bits
+}
+
+test "each kind has its notes" {
+    let deep = chord_deep()
+    deep[C_KIND] = choice_value(1, 8)
+    assert harmony(deep, 48).bits() == bits_of([0, 4, 7, 0], 3)
+    deep[C_KIND] = choice_value(2, 8)
+    assert harmony(deep, 57).bits() == bits_of([9, 0, 4, 0], 3)
+    deep[C_KIND] = choice_value(3, 8)
+    assert harmony(deep, 55).bits() == bits_of([7, 11, 2, 5], 4)
+    deep[C_KIND] = choice_value(5, 8)
+    assert harmony(deep, 48).bits() == bits_of([0, 4, 7, 11], 4)
+    deep[C_KIND] = choice_value(7, 8)
+    assert harmony(deep, 48).bits() == bits_of([0, 5, 7, 0], 3)
+}
+
+test "in a scale each key has the chord that fits" {
+    let deep = chord_deep()
+    // c major
+    deep[D_SCALE] = choice_value(1, deep_choices(D_SCALE))
+    assert harmony(deep, 48).code == 0
+    assert harmony(deep, 50).code == 1
+    assert harmony(deep, 52).code == 1
+    assert harmony(deep, 53).code == 0
+    assert harmony(deep, 55).code == 0
+    assert harmony(deep, 57).code == 1
+    assert harmony(deep, 59).code == 7
+}
+
+test "every chord stays where hands can play it" {
+    let deep = chord_deep()
+    for kind in 0i32..8i32 {
+        deep[C_KIND] = choice_value(kind, 8)
+        for spread in 0i32..4i32 {
+            deep[C_SPREAD] = choice_value(spread, 4)
+            for lift in 0i32..25i32 {
+                deep[C_LIFT] = choice_value(lift, 25)
+                for key in 0i32..128i32 {
+                    let h = harmony(deep, key)
+                    assert h.b.n >= 3 && h.b.n <= 7
+                    for i in 0..h.b.n.to_u64() {
+                        assert h.b.note[i] >= 0 && h.b.note[i] < 128
+                        if i > 0 { assert h.b.note[i] > h.b.note[i - 1] }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "the strings of the harp go up, and have only notes of the chord" {
+    let deep = chord_deep()
+    for kind in 0i32..8i32 {
+        deep[C_KIND] = choice_value(kind, 8)
+        for key in 48i32..60i32 {
+            let bits = harmony(deep, key).bits()
+            for lift in -12i32..13i32 {
+                let was: i32 = -1
+                for string in 0..STRINGS {
+                    let note = string_note(bits, lift, string)
+                    assert note > was && note < 128 && bits & (1 << (note % 12)) != 0
+                    was = note
+                }
+            }
+        }
+    }
+}
+
+test "own steps go before those of the rhythm" {
+    let deep = chord_deep()
+    for i in 0..16 { assert strum_at(deep, i) == 0 }
+    deep[C_RHYTHM] = choice_value(1, 8)
+    let any = 0i32
+    for i in 0..16 { if strum_at(deep, i) > 0 { any += 1 } }
+    assert any > 0 && strums(deep)
+    deep[C_STEP + 5] = choice_value(STRUM_UP, 5)
+    for i in 0..16 { assert strum_at(deep, i) == (if i == 5 { STRUM_UP } else { 0 }) }
+}
+
+test "a key holds its chord" { provide { std.Unsafe } { provide { Hall } { with_engine(4) } } }
+test "a rhythm strums as long as the key is down" { provide { std.Unsafe } { provide { Hall } { with_engine(5) } } }
+test "with play on the chord goes on" { provide { std.Unsafe } { provide { Hall } { with_engine(6) } } }
+test "a string rings and ends by itself" { provide { std.Unsafe } { provide { Hall } { with_engine(7) } } }
+test "a mono sound plays chords too" { provide { std.Unsafe } { provide { Hall } { with_engine(8) } } }
+test "the chord machine does what its face shows" { provide { std.Unsafe } { provide { Room } { with_panel(41, 0u64) } } }
+test "wild hands do the chord machine no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(42, seed) } } }
+
+fn chord_holds(mut e: Engine) {
+    e.go_deep(C_ON.to_i32(), 1.0)
+    e.note_on(48, 0.8)
+    assert loudest(mut e, 40) > 0.01
+    assert e.chords.sounding == 1 && e.chords.now.root % 12 == 0
+    // the newest key wins
+    e.note_on(53, 0.8)
+    loudest(mut e, 20)
+    assert e.chords.now.root % 12 == 5
+    e.note_off(48)
+    loudest(mut e, 4)
+    assert e.chords.sounding == 1
+    e.note_off(53)
+    loudest(mut e, 4)
+    assert e.chords.sounding == 0
+    loudest(mut e, 1500)
+    assert loudest(mut e, 20) < 0.01
+}
+
+fn chord_strums(mut e: Engine) {
+    e.go_deep(C_ON.to_i32(), 1.0)
+    e.go_deep(C_RHYTHM.to_i32(), choice_value(2, 8))
+    e.note_on(48, 0.8)
+    assert loudest(mut e, 700) > 0.01
+    assert e.chords.hits > 4u32
+    e.note_off(48)
+    loudest(mut e, 10)
+    let was = e.chords.hits
+    loudest(mut e, 400)
+    assert e.chords.hits == was && e.chords.sounding == 0
+}
+
+fn chord_goes_on(mut e: Engine) {
+    e.go_deep(C_ON.to_i32(), 1.0)
+    e.go_deep(C_RHYTHM.to_i32(), choice_value(3, 8))
+    e.set(P_PLAY.to_i32(), 1.0)
+    e.note_on(53, 0.8)
+    e.note_off(53)
+    loudest(mut e, 200)
+    let was = e.chords.hits
+    assert loudest(mut e, 500) > 0.01
+    assert e.chords.hits > was && e.chords.now.root % 12 == 5
+    e.set(P_PLAY.to_i32(), 0.0)
+    loudest(mut e, 1500)
+    assert loudest(mut e, 20) < 0.01
+}
+
+fn harp_rings(mut e: Engine) {
+    // the strings are only there on the chord machine
+    e.go_deep(C_PLUCK.to_i32(), choice_value(4, 17))
+    assert e.chords.plucks == 0u32
+    e.go_deep(C_PLUCK.to_i32(), 0.0)
+    e.go_deep(C_ON.to_i32(), 1.0)
+    for i in 1i32..17i32 { e.go_deep(C_PLUCK.to_i32(), choice_value(i, 17)) }
+    assert e.chords.plucks == 16u32 && e.chords.string == 15
+    assert loudest(mut e, 40) > 0.01
+    loudest(mut e, 2500)
+    assert loudest(mut e, 20) < 0.01
+}
+
+fn chord_mono(mut e: Engine) {
+    pick_sound(mut e, MONO_FIRST)
+    e.go_deep(C_ON.to_i32(), 1.0)
+    e.note_on(48, 0.8)
+    assert loudest(mut e, 60) > 0.01
+    let on = 0i32
+    for i in 0..VOICES { if e.voices[i].active == 1 { on += 1 } }
+    assert on >= 3
+}
+
+fn press_chord(mut p: Panel, i: u64) {
+    let w = widget(i, p.skin, soloing(p), true)
+    p.pointer(DOWN, w.x + w.w * 0.5, w.y + w.h * 0.5, 0.0, 0)
+    p.pointer(UP, w.x + w.w * 0.5, w.y + w.h * 0.5, 0.0, 0)
+    wait_frames(mut p, 12)
+}
+
+fn chords_touch(mut p: Panel) {
+    p.load(7)
+    p.solo_step(0.02)
+    pick_face(mut p, FACE_CHORDS)
+    // any sound can play chords, so the one in hand stays
+    assert p.playing() == 7
+    for k in 0..8 {
+        press_chord(mut p, W_VOICE + k)
+        assert choice(p.deep[C_KIND], 8) == k.to_i32()
+    }
+    let old = p.params[P_STEP0 + 3]
+    press_chord(mut p, W_CHORD)
+    press_chord(mut p, W_CHORD)
+    assert choice(p.deep[C_RHYTHM], 8) == 2 && !own_strum(p.deep)
+    // a hand on a step takes the rest of the rhythm with it
+    let first = strum_at(p.deep, 0)
+    let was = strum_at(p.deep, 3)
+    press_chord(mut p, W_STEP + 3)
+    assert own_strum(p.deep) && strum_at(p.deep, 0) == first && strum_at(p.deep, 3) == (was + 1) % 5
+    assert p.params[P_STEP0 + 3] == old
+    // the next rhythm is as it was made
+    press_chord(mut p, W_CHORD)
+    assert choice(p.deep[C_RHYTHM], 8) == 3 && !own_strum(p.deep)
+    // the harp hears each string that the hand crosses
+    let w = widget(W_MORPH, p.skin, false, true)
+    count_events(mut p, EV_DEEP)
+    p.pointer(DOWN, w.x + 4.0, w.y + 30.0, 0.0, 0)
+    p.pointer(MOVE, w.x + w.w - 4.0, w.y + 30.0, 0.0, 0)
+    p.pointer(UP, w.x + w.w - 4.0, w.y + 30.0, 0.0, 0)
+    assert count_events(mut p, EV_DEEP) == 17 && p.deep[C_PLUCK] == 0.0
+    // the big key leads to the scales
+    press_chord(mut p, W_GRID)
+    assert p.open >= ADVANCED && p.page == G_EASE
+    p.shut_library()
+    // another sound is still played with chords, and each face has its own
+    p.load(20)
+    p.solo_step(0.02)
+    assert p.face() == FACE_CHORDS
+    p.load(MONO_FIRST + 2)
+    p.solo_step(0.02)
+    assert p.face() == FACE_CHORDS
+    pick_face(mut p, FACE_SYNTH)
+    assert p.playing() < MONO_FIRST && p.deep[C_ON] < 0.5
+    p.solo_step(0.02)
+    pick_face(mut p, FACE_DRUMS)
+    pick_face(mut p, FACE_CHORDS)
+    assert p.playing() == MONO_FIRST + 2
+    p.solo_step(0.02)
+    pick_face(mut p, FACE_MONO)
+    assert soloing(p) && !p.chording()
+}
+
+fn chords_wild(mut p: Panel, seed: u64) {
+    pick_face(mut p, FACE_CHORDS)
+    let r = seed | 1u64
+    for n in 0..160 {
+        r = r.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let x = ((r >> 33) % 1200u64).to_f32()
+        let y = ((r >> 44) % 760u64).to_f32()
+        p.pointer((n % 3).to_i32(), x, y, 0.0, 0)
+        p.time += 0.03
+        p.remember()
+    }
+    for i in C_ON..C_STEP + 16 { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+}

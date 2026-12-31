@@ -46,7 +46,7 @@ const W_WHEEL: u64 = 102
 const STEP_WIDE: f32 = 46.2
 
 @derive(Copy, std.Eq)
-pub enum Kind { Morph, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Library, Menu, Grid, Wheel, Wave, Range, Toggle, Nothing }
+pub enum Kind { Morph, Harp, Knob, Slider, Voice, Chorus, Play, Cycle, Step, Octave, Preset, Poke, Key, Library, Menu, Grid, Wheel, Wave, Range, Toggle, Nothing }
 
 /// One thing you can touch: its box, what it moves, and which one of its kind it is. `param` is a
 /// parameter, or 74 and more for a deep value.
@@ -102,6 +102,7 @@ fn widget_name(i: u64, c: Canvas) -> str {
     let solo = c.solo
     if c.four && i >= W_SLIDER && i < W_SLIDER + 5 { return LAYER_NAMES[i - W_SLIDER] }
     if i >= W_SLIDER && i < W_CHORUS { return if solo { SOLO_SLIDER_NAMES[i - W_SLIDER] } else { SLIDER_NAMES[i - W_SLIDER] } }
+    if c.chords && i >= W_GLASS && i < W_SLIDER { return CHORD_KNOB_NAMES[i - W_GLASS] }
     if solo && i >= W_GLASS && i < W_SLIDER { return SOLO_KNOB_NAMES[i - W_GLASS] }
     KNOB_NAMES[i]
 }
@@ -117,7 +118,7 @@ fn reach(w: Widget, look: i32) -> f32 {
 
 /// The things you can touch on a skin. The mono voice has the same ones in the same places, and
 /// some of them do something else for it.
-pub fn widget(i: u64, look: i32, solo: bool) -> Widget {
+pub fn widget(i: u64, look: i32, solo: bool, chords: bool) -> Widget {
     let w = plain_widget(i, look)
     if look == WALNUT {
         if i >= W_SLIDER && i < W_CHORUS {
@@ -197,6 +198,7 @@ pub fn widget(i: u64, look: i32, solo: bool) -> Widget {
             w.param = AX + (if k == 0 { X_OSC_MOD } else { X_FILTER_MOD })
         }
     }
+    if chords { chord_widget(i, mut w) }
     w
 }
 
@@ -270,15 +272,15 @@ fn plain_widget(i: u64, look: i32) -> Widget {
 }
 
 /// The thing at a point, or -1.
-pub fn widget_at(x: f32, y: f32, look: i32, solo: bool) -> i32 {
+pub fn widget_at(x: f32, y: f32, look: i32, solo: bool, chords: bool) -> i32 {
     if has_piano(look) {
         // the black keys lie on top of the white ones
         for semi in 0..29 {
-            if is_black(semi) && inside(widget(W_KEY + semi, look, solo), x, y) { return (W_KEY + semi).to_i32() }
+            if is_black(semi) && inside(widget(W_KEY + semi, look, solo, chords), x, y) { return (W_KEY + semi).to_i32() }
         }
     }
     for i in 0..WIDGETS {
-        let w = widget(i, look, solo)
+        let w = widget(i, look, solo, chords)
         if inside(w, x, y) { return i.to_i32() }
     }
     -1
@@ -294,10 +296,10 @@ fn makes_room(i: u64) -> bool { (i >= W_STEP && i < W_STEP + 16) || i == W_GRID 
 const NO_WIDGET: Widget = Widget { kind: .Nothing, x: 0.0, y: 0.0, w: 0.0, h: 0.0, param: 0, index: 0, tone: Rgb { r: 0.0, g: 0.0, b: 0.0 } }
 
 /// A widget as it is on this canvas.
-fn Canvas.thing(c: Canvas, i: u64, look: i32) -> Widget { if c.groove && makes_room(i) { NO_WIDGET } else { widget(i, look, c.solo) } }
+fn Canvas.thing(c: Canvas, i: u64, look: i32) -> Widget { if c.groove && makes_room(i) { NO_WIDGET } else { widget(i, look, c.solo, c.chords) } }
 
 /// The widget under a point of the panel, or -1.
 fn Panel.thing_at(p: Panel, x: f32, y: f32) -> i32 {
-    let i = widget_at(x, y, p.skin, soloing(p))
+    let i = widget_at(x, y, p.skin, soloing(p), p.chording())
     if i >= 0 && grooving(p.deep) && makes_room(i.to_u64()) { -1 } else { i }
 }

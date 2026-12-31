@@ -139,7 +139,7 @@ fn gold_case(mut fb: [u32], c: Canvas) {
 
     fill_circle(mut fb, c, 82.0, 322.0, 4.0, z.hot, 1.0)
     text(mut fb, c, either(c, "glass", "oscillators"), 92.0, 326.0, 7.6, 1.5, PALE_GOLD, 1.0)
-    if !c.solo { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, PALE_GOLD, 0.7) }
+    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, PALE_GOLD, 0.7) }
     fill_circle(mut fb, c, 568.0, 322.0, 4.0, z.warm, 1.0)
     text(mut fb, c, either(c, "velvet", "mixer"), 578.0, 326.0, 7.6, 1.5, PALE_GOLD, 1.0)
     text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 326.0, 5.4, 1.1, PALE_GOLD, 0.9)
@@ -228,6 +228,7 @@ fn gold_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             ingot(mut fb, c, cx - 11.0, y - 7.0, 22.0, 14.0, 3.6, rgb(w.tone.r, std.f32.min(w.tone.g, 203.0), w.tone.b), 0.04 + k.hover * 0.1)
             line(mut fb, c, cx - 5.6, y - 0.2, cx + 5.6, y - 0.2, 1.7, BROWN, 1.0)
         }
+        .Harp => {}
         .Morph => gold_morph(mut fb, c, w, k)
         .Voice => {
             let y = gold_key(mut fb, c, w, on, k)
@@ -253,7 +254,7 @@ fn gold_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             solo_mark(mut fb, c, w, k, cx, cy + y, mark)
         }
         .Cycle => {
-            let n = choice(k.value, 4)
+            let n = choice(k.value, if w.param == 74 + C_RHYTHM { 8 } else { 4 })
             let y = gold_key(mut fb, c, w, n > 0, k)
             cycle_words(mut fb, c, w, n, y, if n > 0 { BROWN } else { PALE_GOLD }, if n > 0 { rgb(150.0, 62.0, 20.0) } else { z.hot })
         }
@@ -262,6 +263,7 @@ fn gold_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             let down = gold_key(mut fb, c, w, on, k)
             // every other four has a little more light on it
             if !on && (w.index / 4) % 2 == 1 { fill_box(mut fb, c, w.x + 1.4, w.y + 1.4 + down, w.w - 2.8, w.h - 3.2, 4.8, PALE_GOLD, 0.09) }
+            if c.chords { return strum_mark(mut fb, c, cx, cy + down, choice(k.value, 5), mark, if on { BROWN } else { z.hot }) }
             let low = w.y + w.h - 11.0 + down
             if pitch > 0 {
                 let y = low - (pitch - 1).to_f32() / 24.0 * (w.h - 22.0)

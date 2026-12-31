@@ -136,7 +136,11 @@ fn release_words(mut fb: [u32], c: Canvas, w: Widget, on: bool, down: f32, ink: 
 }
 
 /// The word for a place on the panel, which depends on what plays.
-fn either(c: Canvas, synth: str, mono: str) -> str { if c.solo { mono.clone() } else { synth.clone() } }
+fn either(c: Canvas, synth: str, mono: str) -> str {
+    if c.chords && (synth == "glass" || synth == "glass voices") { return "chord" }
+    if c.chords && synth == "glass operators" { return "strum + key" }
+    if c.solo { mono.clone() } else { synth.clone() }
+}
 
 /// The sign on the handle that opens the filter: flat, then a fall.
 fn cutoff_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, ink: Rgb) {
@@ -147,7 +151,7 @@ fn cutoff_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, ink: Rgb) {
 
 /// The name of the long slot, at its open end.
 fn cutoff_word(mut fb: [u32], c: Canvas, y: f32, ink: Rgb) {
-    if c.solo { text_end(mut fb, c, "cutoff", 1112.0, y, 6.2, 1.4, ink, 1.0) }
+    if c.solo && !c.chords { text_end(mut fb, c, "cutoff", 1112.0, y, 6.2, 1.4, ink, 1.0) }
 }
 
 /// The words that only the mono voice needs: which oscillator is which, and what its faders do.
@@ -160,7 +164,7 @@ fn solo_words(mut fb: [u32], c: Canvas, ink: Rgb, a: f32, soft: Rgb, y: f32) {
 }
 
 fn solo_numbers(mut fb: [u32], c: Canvas, ink: Rgb, a: f32) {
-    if !c.solo { return }
+    if !c.solo || c.chords { return }
     for i in 0..3 {
         let l = label()
         l.number(i.to_i32() + 1)
@@ -256,11 +260,12 @@ fn Panel.draw_solo_view(p: Panel, mut fb: [u32], c: Canvas, at: u64, tele: [f32]
     }
     // a switch says it large; the rest is a row of lights
     let n = choices_at(at)
-    if n > 1 {
+    if n > 1 && n < 18 {
+        let gap = std.f32.min(34.0, (wide - 20.0) / (n - 1).to_f32())
         let now = choice(v, n)
-        let start = VIEW_X + wide * 0.5 - (n - 1).to_f32() * 17.0
+        let start = VIEW_X + wide * 0.5 - (n - 1).to_f32() * gap * 0.5
         for i in 0i32..n {
-            let x = start + i.to_f32() * 34.0
+            let x = start + i.to_f32() * gap
             if i == now { glow(mut fb, c, x, VIEW_MID, 26.0, z.warm, 0.6 * a) }
             fill_circle(mut fb, c, x, VIEW_MID, if i == now { 10.0 } else { 5.0 }, if i == now { z.warm } else { z.light }, if i == now { a } else { 0.25 * a })
         }

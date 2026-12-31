@@ -1,0 +1,488 @@
+/// The chord machine: one key plays a whole chord, strummed in a rhythm, with a harp next to it.
+namespace drip
+
+pub const C_ON: u64 = 615
+pub const C_KIND: u64 = 616
+pub const C_RHYTHM: u64 = 617
+pub const C_SPREAD: u64 = 618
+pub const C_LIFT: u64 = 619
+pub const C_BASS: u64 = 620
+pub const C_LOOSE: u64 = 621
+pub const C_RING: u64 = 622
+/// The string of the harp under the finger, or 0.
+pub const C_PLUCK: u64 = 623
+/// What the hand does on each of sixteen steps. When all are 0, the rhythm's own are used.
+pub const C_STEP: u64 = 624
+
+/// Who started a voice: the harp.
+const HARP: i32 = 3
+const STRINGS: u64 = 16
+
+const CHORD_KINDS: [str; 8] = ["key", "maj", "min", "7", "m7", "maj7", "9", "sus"]
+const CHORD_LONG: [str; 8] = ["fits the key", "major", "minor", "seventh", "minor seventh", "major seventh", "ninth", "suspended"]
+const RHYTHM_NAMES: [str; 8] = ["hold", "slow", "strum", "folk", "offbeat", "bossa", "disco", "pulse"]
+const SPREAD_NAMES: [str; 4] = ["close", "open", "wide", "big"]
+const STRUM_NAMES: [str; 5] = ["off", "down", "up", "short", "bass"]
+/// What stands after the root in the name of a chord.
+const SUFFIXES: [str; 10] = ["", "m", "7", "m7", "maj7", "9", "sus4", "dim", "dim7", "+"]
+
+const STRUM_DOWN: i32 = 1
+const STRUM_UP: i32 = 2
+const STRUM_SHORT: i32 = 3
+const STRUM_BASS: i32 = 4
+
+const RHYTHMS: [[i32; 16]; 8] = [
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+    [1, 0, 0, 0, 1, 0, 2, 0, 0, 0, 2, 0, 1, 0, 2, 0],
+    [4, 0, 0, 0, 1, 0, 2, 0, 4, 0, 0, 0, 1, 0, 2, 0],
+    [0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 3, 0],
+    [4, 0, 3, 0, 0, 3, 4, 0, 4, 0, 3, 0, 3, 0, 4, 0],
+    [4, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3, 3],
+    [1, 0, 3, 0, 3, 0, 3, 0, 1, 0, 3, 0, 3, 0, 3, 0],
+]
+
+// ---- values
+
+pub fn chords_rest(id: u64) -> f32 {
+    match id {
+        C_LIFT | C_RING => 0.5
+        C_BASS => 0.6
+        _ => 0.0
+    }
+}
+
+pub fn chords_choices(id: u64) -> i32 {
+    match id {
+        C_ON => 2
+        C_KIND | C_RHYTHM => 8
+        C_SPREAD => 4
+        C_LIFT => 25
+        C_PLUCK => 17
+        _ => if id >= C_STEP { 5 } else { 0 }
+    }
+}
+
+pub fn chords_text(id: u64, v: f32, mut l: Label) {
+    match id {
+        C_ON => l.add(if v >= 0.5 { "on" } else { "off" })
+        C_KIND => l.add(CHORD_LONG[choice(v, 8).to_u64()])
+        C_RHYTHM => l.add(RHYTHM_NAMES[choice(v, 8).to_u64()])
+        C_SPREAD => l.add(SPREAD_NAMES[choice(v, 4).to_u64()])
+        C_LIFT => {
+            let by = choice(v, 25) - 12
+            if by > 0 { l.add("+") }
+            l.number(by)
+        }
+        C_PLUCK => l.number(choice(v, 17))
+        _ => if id >= C_STEP { l.add(STRUM_NAMES[choice(v, 5).to_u64()]) } else { percent(v, mut l) }
+    }
+}
+
+pub fn chords_name(id: u64, mut l: Label) {
+    match id {
+        C_ON => l.add("chord machine")
+        C_KIND => l.add("chord kind")
+        C_RHYTHM => l.add("chord rhythm")
+        C_SPREAD => l.add("chord spread")
+        C_LIFT => l.add("chord height")
+        C_BASS => l.add("chord bass")
+        C_LOOSE => l.add("chord loose")
+        C_RING => l.add("harp ring")
+        C_PLUCK => l.add("harp string")
+        _ => {
+            l.add("strum ")
+            l.number((id - C_STEP).to_i32() + 1)
+        }
+    }
+}
+
+// ---- which notes
+
+/// A chord: its root, which of `SUFFIXES` names it, its bass note or -1, and all its notes.
+@repr(C)
+@derive(Copy)
+struct Harmony { root: i32, code: i32, bass: i32, b: Bunch }
+
+/// The chord that fits a root in a scale: how far its third and its fifth are, and its fourth note
+/// or 0. A root from outside gets the chord that players borrow there.
+fn fitting(scale: u32, root: i32) -> [i32; 3] {
+    if !in_scale(scale, root) {
+        // below the dominant it leads there
+        return if in_scale(scale, root + 1) && in_scale(scale, root + 6) && !in_scale(scale, root + 7) { [3, 6, 9] } else { [4, 7, 0] }
+    }
+    let fifth: i32 = if in_scale(scale, root + 7) { 7 } else if in_scale(scale, root + 6) { 6 } else if in_scale(scale, root + 8) { 8 } else { 7 }
+    let low = in_scale(scale, root + 3)
+    let high = in_scale(scale, root + 4)
+    let third: i32 = if low && (!high || fifth == 6) { 3 } else { 4 }
+    if third == 4 && fifth == 6 { fifth = 7 }
+    [third, fifth, 0]
+}
+
+/// The chord of a key.
+fn harmony(deep: [f32; 5384], key: i32) -> Harmony {
+    let scale = scale_notes(deep)
+    let root = if deep[D_WHITE] >= 0.5 { ease_note(deep, key) } else { key }
+    let above: [i32; 5] = [0; 5]
+    let n = 3u64
+    let code: i32 = 0
+    match choice(deep[C_KIND], 8) {
+        0 => {
+            let f = fitting(scale, root)
+            above = [0, f[0], f[1], f[2], 0]
+            if f[2] > 0 { n = 4 }
+            code = if f[2] > 0 { 8 } else if f[1] == 6 { 7 } else if f[1] == 8 && f[0] == 4 { 9 } else if f[0] == 3 { 1 } else { 0 }
+        }
+        1 => { above = [0, 4, 7, 0, 0] }
+        2 => {
+            above = [0, 3, 7, 0, 0]
+            code = 1
+        }
+        3 => {
+            above = [0, 4, 7, 10, 0]
+            n = 4
+            code = 2
+        }
+        4 => {
+            above = [0, 3, 7, 10, 0]
+            n = 4
+            code = 3
+        }
+        5 => {
+            above = [0, 4, 7, 11, 0]
+            n = 4
+            code = 4
+        }
+        6 => {
+            above = [0, 4, 7, 10, 14]
+            n = 5
+            code = 5
+        }
+        _ => {
+            above = [0, 5, 7, 0, 0]
+            code = 6
+        }
+    }
+    let low = std.num.clamp(50 + (key / 12 - 4) * 12 + choice(deep[C_LIFT], 25) - 12, 24, 96)
+    let bass = if deep[C_BASS] > 0.02 { 36 + root % 12 } else { -1 }
+    // every note goes to its place in the same octave, so that chords stay close to each other
+    let close = Bunch { n: 0, own: 0, note: [0; 7] }
+    for i in 0..n {
+        // the bass has the root of a ninth
+        if i == 0 && n == 5 && bass >= 0 { continue }
+        close.push(low + (root + above[i] - low + 120) % 12)
+    }
+    close.sort()
+    let spread = choice(deep[C_SPREAD], 4)
+    let b = Bunch { n: 0, own: 0, note: [0; 7] }
+    if bass >= 0 { b.push(bass) }
+    for i in 0..close.n.to_u64() {
+        let up = (spread == 1 && i == 1) || (spread == 2 && (i == 1 || i == 3 || (i == 2 && close.n == 3)))
+        let note = close.note[i] + (if up { 12 } else { 0 })
+        if !b.has(note) { b.push(note) }
+    }
+    if spread == 3 { for i in 0..2 { if b.n < 7 && !b.has(close.note[i] + 12) { b.push(close.note[i] + 12) } } }
+    b.sort()
+    Harmony { root, code, bass, b }
+}
+
+/// Puts the notes in order, from the lowest up.
+fn Bunch.sort(mut b: Bunch) {
+    for i in 1..std.num.max(b.n, 1).to_u64() {
+        let j = i
+        while j > 0 && b.note[j] < b.note[j - 1] {
+            let low = b.note[j]
+            b.note[j] = b.note[j - 1]
+            b.note[j - 1] = low
+            j -= 1
+        }
+    }
+}
+
+/// The notes of a chord without their octaves, as bits.
+fn Harmony.bits(h: Harmony) -> i32 {
+    let bits: i32 = 0
+    for i in 0..h.b.n.to_u64() { bits = bits | (1 << (h.b.note[i] % 12)) }
+    bits
+}
+
+/// The note of a string of the harp, from the lowest up, or -1.
+fn string_note(bits: i32, lift: i32, string: u64) -> i32 {
+    let kinds: i32 = 0
+    for i in 0i32..12i32 { if bits & (1 << i) != 0 { kinds += 1 } }
+    let at = (if kinds > 3 { 47 } else { 40 }) + lift
+    let left = string
+    while at < 128 {
+        if bits & (1 << (at % 12)) != 0 {
+            if left == 0 { return at }
+            left -= 1
+        }
+        at += 1
+    }
+    -1
+}
+
+/// What the hand does on a step.
+fn strum_at(deep: [f32; 5384], step: u64) -> i32 {
+    if own_strum(deep) { choice(deep[C_STEP + step], 5) } else { RHYTHMS[choice(deep[C_RHYTHM], 8).to_u64()][step] }
+}
+
+/// Whether some step was changed by hand.
+fn own_strum(deep: [f32; 5384]) -> bool {
+    for i in 0..16 { if choice(deep[C_STEP + i], 5) > 0 { return true } }
+    false
+}
+
+fn strums(deep: [f32; 5384]) -> bool { choice(deep[C_RHYTHM], 8) > 0 || own_strum(deep) }
+
+// ---- playing
+
+/// A string that rings, and for how many samples more.
+@repr(C)
+@derive(Copy)
+pub struct Pluck { note: i32, left: f32 }
+
+/// What the chord machine plays.
+@repr(C)
+pub struct Chords {
+    /// The key of the chord, or -1, whether it is still down, and how hard it was hit.
+    key: i32,
+    down: i32,
+    vel: f32,
+    /// The key before, for the harp.
+    last: i32,
+    now: Harmony,
+    sounding: i32,
+    /// The beats at which it was struck and at which it ends.
+    struck: f64,
+    until: f64,
+    hits: u32,
+    step: i32,
+    harp: [Pluck; 8],
+    next: u32,
+    string: i32,
+    plucks: u32,
+    seed: u32,
+}
+
+fn Chords.init(mut h: Chords) {
+    h.key = -1
+    h.last = -1
+    h.step = -1
+    h.string = -1
+    h.seed = 99u32
+    h.now.root = -1
+}
+
+/// Whether the keys play chords of the chord machine.
+fn Engine.chording(e: Engine) -> bool { e.deep[C_ON] >= 0.5 && !drumming(e.deep) && choice(e.target[P_KIT], KIT_COUNT + 1) == 0 }
+
+/// How the voices share the keys. The chord machine needs them all.
+fn Engine.alone(e: Engine) -> i32 { if e.chording() { 0 } else { choice(e.target[P_MONO], 3) } }
+
+/// Whether the chord goes on without the finger.
+fn Engine.chord_stays(e: Engine) -> bool { e.target[P_PLAY] >= 0.5 && !grooving(e.deep) }
+
+/// Whether the hand moves in a rhythm. The arpeggio goes first.
+fn Engine.strumming(e: Engine) -> bool { strums(e.deep) && choice(e.target[P_ARP], 4) == 0 }
+
+fn Engine.chords_want(e: Engine) -> bool { e.chording() && e.chords.key >= 0 && e.chords.down == 1 && e.strumming() }
+
+fn Engine.chord_on(mut e: Engine, note: i32, vel: f32) {
+    e.chords.down = 1
+    e.chord_set(note, vel)
+}
+
+fn Engine.chord_set(mut e: Engine, note: i32, vel: f32) {
+    e.hush()
+    let h = harmony(e.deep, note)
+    e.chords.now = h
+    e.chords.key = note
+    e.chords.last = note
+    e.chords.vel = vel
+    if !e.strumming() { return e.chord_hold() }
+    // it sounds at once, and the rhythm goes on from there
+    let still = e.running == 0 && e.host_playing == 0
+    e.chords.struck = if still { 0.0 } else { e.beat }
+    let at = if still { 0 } else { (((e.next_step - 1) % 16 + 16) % 16).to_u64() }
+    let kind = strum_at(e.deep, at)
+    e.strike_chord(if kind == 0 || kind == STRUM_BASS { STRUM_DOWN } else { kind }, at, true)
+}
+
+fn Engine.chord_off(mut e: Engine, note: i32) {
+    if note != e.chords.key { return }
+    e.chords.down = 0
+    if !e.chord_stays() { e.hush() }
+}
+
+/// Starts all notes, until the key is let go.
+fn Engine.chord_hold(mut e: Engine) {
+    let arp = choice(e.target[P_ARP], 4) > 0
+    e.throw(STRUM_DOWN, true, if arp { 0.0 } else { e.deep[D_STRUM] * 0.12 * e.sr }, 1.0)
+    e.chords.until = 1.0e18
+}
+
+/// One move of the hand on a step.
+fn Engine.strike_chord(mut e: Engine, kind: i32, at: u64, bass: bool) {
+    if kind != STRUM_BASS { e.hush() } else if e.chords.now.bass >= 0 {
+        let old = e.chords.now.bass
+        e.let_go_of(old)
+    }
+    let step = e.sr * 15.0 / e.bpm()
+    let n = std.num.max(e.chords.now.b.n, 1).to_f32()
+    let wait = std.f32.min(std.f32.max(e.deep[D_STRUM] * 0.12, if kind == STRUM_SHORT { 0.0 } else { 0.011 }) * e.sr, step * 0.85 / n)
+    e.throw(kind, bass, wait, 0.45 + 0.55 * usual_loud(at.to_i32()))
+    let gap = 1u64
+    while gap < 16 && strum_at(e.deep, (at + gap) % 16) == 0 { gap += 1 }
+    let gate = e.target[P_GATE]
+    let long = if kind == STRUM_SHORT { 0.55 } else if gate > 0.97 { 1000.0 } else { gap.to_f64() * (0.15 + 0.88 * gate.to_f64()) }
+    e.chords.until = e.chords.struck + long
+}
+
+/// Sends the notes off, one after the other.
+fn Engine.throw(mut e: Engine, kind: i32, bass: bool, wait: f32, loud: f32) {
+    let h = e.chords.now
+    let loose = e.deep[C_LOOSE]
+    let k: i32 = 0
+    for i in 0..h.b.n.to_u64() {
+        let note = h.b.note[if kind == STRUM_UP { h.b.n.to_u64() - 1 - i } else { i }]
+        let low = note == h.bass
+        if low && kind != STRUM_BASS && !bass { continue }
+        if !low && kind == STRUM_BASS && h.bass >= 0 { continue }
+        let v = e.chords.vel * loud * (if low { std.f32.min(e.deep[C_BASS] * 1.6, 1.1) } else if kind == STRUM_UP { 0.72 } else { 0.86 })
+        v *= 1.0 + (e.chance() - 0.5) * 0.5 * loose
+        let late = wait * k.to_f32() + e.chance() * loose * 0.03 * e.sr
+        k += 1
+        v = std.f32.clamp(v, 0.05, 1.0)
+        if late >= 1.0 && e.fingers.waits < 16 {
+            e.fingers.late[e.fingers.waits.to_u64()] = Late { note: note, vel: v, wait: late }
+            e.fingers.waits += 1
+        } else {
+            e.key(note, v)
+        }
+    }
+    e.chords.sounding = 1
+    e.chords.hits = e.chords.hits.wrapping_add(1u32)
+}
+
+fn Engine.chance(mut e: Engine) -> f32 {
+    let x = e.chords.seed
+    x ^= x << 13u32
+    x ^= x >> 17u32
+    x ^= x << 5u32
+    e.chords.seed = x
+    (x >> 8u32).to_f32() / 16777216.0
+}
+
+/// Lets go of the chord, but not of the harp.
+fn Engine.hush(mut e: Engine) {
+    if e.chords.sounding == 0 { return }
+    e.chords.sounding = 0
+    let b = e.chords.now.b
+    for i in 0..b.n.to_u64() { e.let_go_of(b.note[i]) }
+}
+
+/// The kind or the place of the chord changed under the finger. Notes that stay just go on.
+fn Engine.revoice(mut e: Engine) {
+    if !e.chording() || e.chords.key < 0 { return }
+    let old = e.chords.now.b
+    let h = harmony(e.deep, e.chords.key)
+    e.chords.now = h
+    if e.chords.sounding == 0 { return }
+    for i in 0..old.n.to_u64() { if !h.b.has(old.note[i]) { e.let_go_of(old.note[i]) } }
+    for i in 0..h.b.n.to_u64() {
+        if !old.has(h.b.note[i]) && (h.b.note[i] != h.bass || !e.strumming()) { e.key(h.b.note[i], std.f32.clamp(e.chords.vel * 0.86, 0.05, 1.0)) }
+    }
+}
+
+/// A step of the clock came.
+fn Engine.chord_step(mut e: Engine, step: i64) {
+    let at = ((step % 16 + 16) % 16).to_u64()
+    e.chords.step = at.to_i32()
+    if e.chords.key < 0 || !e.strumming() || (e.chords.down == 0 && !e.chord_stays()) { return }
+    let kind = strum_at(e.deep, at)
+    // the finger was just before it
+    let since = e.beat - e.chords.struck
+    if kind == 0 || (since >= 0.0 && since < 0.35 && e.chords.sounding == 1) { return }
+    e.chords.struck = e.beat
+    e.strike_chord(kind, at, kind == STRUM_DOWN)
+}
+
+/// Ends what has rung long enough.
+fn Engine.chords_run(mut e: Engine, n: u64) {
+    for i in 0..8 {
+        if e.chords.harp[i].left <= 0.0 { continue }
+        e.chords.harp[i].left -= n.to_f32()
+        if e.chords.harp[i].left <= 0.0 {
+            let note = e.chords.harp[i].note
+            e.stop(note, HARP)
+        }
+    }
+    if !e.chording() { return }
+    if e.running == 0 { e.chords.step = -1 }
+    let stays = e.chord_stays()
+    // with nothing played yet, it starts at home
+    if stays && e.chords.key < 0 { e.chord_set(e.home_key(), 0.8) }
+    if e.chords.key < 0 { return }
+    if e.chords.down == 0 && !stays { return e.hush() }
+    if !e.strumming() {
+        if e.chords.sounding == 0 { e.chord_hold() }
+        return
+    }
+    if e.chords.sounding == 1 && e.running == 1 && e.beat >= e.chords.until { e.hush() }
+}
+
+fn Engine.home_key(e: Engine) -> i32 { if e.chords.last >= 0 { e.chords.last } else { 48 + choice(e.deep[D_ROOT], 12) } }
+
+/// Plucks a string, counting from 0.
+fn Engine.pluck(mut e: Engine, string: u64) {
+    if !e.chording() || string >= STRINGS { return }
+    let h = if e.chords.key >= 0 { e.chords.now } else { harmony(e.deep, e.home_key()) }
+    let note = string_note(h.bits(), choice(e.deep[C_LIFT], 25) - 12, string)
+    if note < 0 { return }
+    let ring = 0.25 * std.f32.exp2(e.deep[C_RING] * 3.0) * e.sr
+    let at = 8u64
+    for i in 0..8 { if e.chords.harp[i].left > 0.0 && e.chords.harp[i].note == note { at = i } }
+    if at == 8 {
+        at = (e.chords.next % 8u32).to_u64()
+        e.chords.next = e.chords.next.wrapping_add(1u32)
+        if e.chords.harp[at].left > 0.0 {
+            let old = e.chords.harp[at].note
+            e.stop(old, HARP)
+        }
+    }
+    e.chords.harp[at] = Pluck { note: note, left: ring }
+    e.chords.string = string.to_i32()
+    e.chords.plucks = e.chords.plucks.wrapping_add(1u32)
+    e.start(note, 0.72, HARP)
+}
+
+/// Forgets the chord, once every note was let go.
+fn Engine.chords_clear(mut e: Engine) {
+    e.chords.key = -1
+    e.chords.down = 0
+    e.chords.sounding = 0
+    for i in 0..8 { e.chords.harp[i].left = 0.0 }
+}
+
+/// What the panel hears of the chord machine, from 470: the root, which chord plus one, how often it
+/// was struck, the last string, the step, how often a string was plucked, and its notes as bits.
+const T_CHORD: u64 = 470
+
+fn Engine.chords_tell(e: Engine, mut out: [f32]) {
+    for i in 0..10 { out[T_CHORD + i] = 0.0 }
+    if !e.chording() { return }
+    let h = e.chords.now
+    let on = e.chords.key >= 0 && (e.chords.down == 1 || e.chord_stays())
+    out[T_CHORD] = h.root.to_f32()
+    out[T_CHORD + 1] = if on { (h.code + 1).to_f32() } else { 0.0 }
+    out[T_CHORD + 2] = (e.chords.hits & 0xffffu32).to_f32()
+    out[T_CHORD + 3] = e.chords.string.to_f32()
+    out[T_CHORD + 4] = e.chords.step.to_f32()
+    out[T_CHORD + 5] = (e.chords.plucks & 0xffffu32).to_f32()
+    out[T_CHORD + 6] = if h.root >= 0 { h.bits().to_f32() } else { 0.0 }
+    out[1] = e.chords.step.to_f32()
+    // the key you hold is the brightest
+    for i in 0..128 { if out[8 + i] > 0.0 { out[8 + i] = 0.5 } }
+    if e.chords.key >= 0 && e.chords.down == 1 { out[8 + e.chords.key.to_u64()] = 1.0 }
+}

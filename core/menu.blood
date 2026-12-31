@@ -8,7 +8,8 @@ const M_SKIN: i32 = 20
 const M_GO: i32 = 30
 
 const FACE_Y: f32 = 108.0
-const FACE_W: f32 = 346.0
+const FACE_W: f32 = 255.0
+const GO_W: f32 = 346.0
 const FACE_H: f32 = 112.0
 const COAT_Y: f32 = 262.0
 const COAT_W: f32 = 126.0
@@ -18,24 +19,24 @@ const COAT_H: f32 = PANEL_H * COAT_K
 const GO_Y: f32 = 412.0
 const GO_H: f32 = 42.0
 
-const FACE_NAMES: [str; 3] = ["synth", "mono", "drums"]
-const FACE_WORDS: [str; 3] = ["glass + velvet", "one fat voice", "a beat machine"]
+const FACE_NAMES: [str; 4] = ["synth", "mono", "drums", "chords"]
+const FACE_WORDS: [str; 4] = ["glass + velvet", "one fat voice", "beat machine", "strum + harp"]
 const GO_NAMES: [str; 3] = ["sounds", "advanced", "keyboard + midi"]
 /// The sheet that each button opens.
 const GO_TO: [i32; 3] = [1, ADVANCED, 2]
 
-fn face_x(i: i32) -> f32 { 66.0 + i.to_f32() * 361.0 }
+fn face_x(i: i32) -> f32 { 66.0 + (if i == FACE_CHORDS { 2.0 } else if i == FACE_DRUMS { 3.0 } else { i.to_f32() }) * 271.0 }
 
 fn coat_x(i: i32) -> f32 { 66.0 + i.to_f32() * 134.5 }
 
 /// The drums have no library and no advanced page, so there is one button.
 fn Panel.first_go(p: Panel) -> i32 { if p.face() == FACE_DRUMS { 2 } else { 0 } }
 
-fn Panel.go_place(p: Panel, i: i32) -> (f32, f32) { if p.first_go() == 2 { (66.0, 1068.0) } else { (face_x(i), FACE_W) } }
+fn Panel.go_place(p: Panel, i: i32) -> (f32, f32) { if p.first_go() == 2 { (66.0, 1068.0) } else { (66.0 + i.to_f32() * 361.0, GO_W) } }
 
 fn Panel.choice_at(p: Panel, x: f32, y: f32) -> i32 {
     if within(x, y, 1106.0, 50.0, 40.0, 42.0) { return O_CLOSE }
-    for i in 0i32..3i32 { if within(x, y, face_x(i), FACE_Y, FACE_W, FACE_H) { return M_FACE + i } }
+    for i in 0i32..4i32 { if within(x, y, face_x(i), FACE_Y, FACE_W, FACE_H) { return M_FACE + i } }
     for i in 0i32..SKIN_COUNT { if within(x, y, coat_x(i), COAT_Y, COAT_W, COAT_H + 24.0) { return M_SKIN + i } }
     for i in p.first_go()..3i32 {
         let (left, wide) = p.go_place(i)
@@ -98,7 +99,7 @@ fn Panel.draw_menu(p: Panel, mut fb: [u32], c: Canvas) {
     draw_sheet(mut fb, c, z)
     p.draw_sheet_top(mut fb, c, z, "make it yours")
     let here = p.face()
-    for i in 0i32..3i32 {
+    for i in 0i32..4i32 {
         let x = face_x(i)
         let on = i == here
         let over = p.over == M_FACE + i
@@ -106,12 +107,12 @@ fn Panel.draw_menu(p: Panel, mut fb: [u32], c: Canvas) {
         if on || over { frame_box(mut fb, c, x, FACE_Y, FACE_W, FACE_H, 14.0, 2.4, if on { z.hot } else { z.light }, if on { 1.0 } else { 0.5 }) }
         // whoever lives there, standing on the card's floor
         let k = 0.62f32
-        let to = c.clip(x + 3.0, FACE_Y + 3.0, FACE_W - 6.0, FACE_H - 6.0).inset(x + 76.0 - MASCOT_X * k, FACE_Y + FACE_H - 11.0 - (MASCOT_Y + 52.0) * k, k)
+        let to = c.clip(x + 3.0, FACE_Y + 3.0, FACE_W - 6.0, FACE_H - 6.0).inset(x + 58.0 - MASCOT_X * k, FACE_Y + FACE_H - 11.0 - (MASCOT_Y + 52.0) * k, k)
         let m = p.still(over)
-        if i == FACE_SYNTH { draw_mascot(mut fb, to, m) } else if i == FACE_MONO { draw_whale(mut fb, to, m, if over { 0.8 } else { 0.3 }, 0.4, 0.0) } else { draw_bunny(mut fb, to, m, [0.0, 0.0], [0.0, if over { 0.6 } else { 0.0 }]) }
+        if i == FACE_SYNTH { draw_mascot(mut fb, to, m) } else if i == FACE_MONO { draw_whale(mut fb, to, m, if over { 0.8 } else { 0.3 }, 0.4, 0.0) } else if i == FACE_CHORDS { draw_octopus(mut fb, to, m, if over { [0.9, 0.7, 0.9, 0.7] } else { [0.2, 0.2, 0.2, 0.2] }) } else { draw_bunny(mut fb, to, m, [0.0, 0.0], [0.0, if over { 0.6 } else { 0.0 }]) }
         let n = i.to_u64()
-        text(mut fb, c, FACE_NAMES[n], x + 160.0, FACE_Y + 57.0, 15.0, 3.2, z.light, 1.0)
-        text(mut fb, c, FACE_WORDS[n], x + 160.0, FACE_Y + 78.0, 7.4, 1.5, z.soft, 0.9)
+        text(mut fb, c, FACE_NAMES[n], x + 126.0, FACE_Y + 57.0, 15.0, 3.2, z.light, 1.0)
+        text(mut fb, c, FACE_WORDS[n], x + 126.0, FACE_Y + 78.0, 7.4, 1.5, z.soft, 0.9)
     }
     for i in p.first_go()..3i32 {
         let (x, wide) = p.go_place(i)
@@ -140,7 +141,8 @@ fn Panel.draw_coats(p: Panel, mut fb: [u32], c: Canvas) {
         // none of it is to be painted now
         if to.x0 >= to.x1 || to.y0 >= to.y1 { continue }
         to.skin = i
-        to.solo = here == FACE_MONO
+        to.solo = soloing(p)
+        to.chords = here == FACE_CHORDS
         to.groove = c.groove && here != FACE_DRUMS
         if here == FACE_DRUMS {
             draw_drum_body(mut fb, to)
@@ -163,9 +165,13 @@ fn Panel.draw_coats(p: Panel, mut fb: [u32], c: Canvas) {
                 }
             }
         }
+        if to.chords {
+            let (bits, root) = (p.harp.bits, p.harp.root)
+            p.draw_strings(mut fb, to, bits, root)
+        }
         let m = p.still(over)
         let glass = to.clip(SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H)
-        if here == FACE_SYNTH { draw_mascot(mut fb, glass, m) } else if here == FACE_MONO { draw_whale(mut fb, glass, m, 0.3, 0.4, 0.0) } else { draw_bunny(mut fb, glass, m, [0.0, 0.0], [0.0, 0.0]) }
+        if here == FACE_SYNTH { draw_mascot(mut fb, glass, m) } else if here == FACE_MONO { draw_whale(mut fb, glass, m, 0.3, 0.4, 0.0) } else if here == FACE_CHORDS { draw_octopus(mut fb, glass, m, [0.3, 0.3, 0.3, 0.3]) } else { draw_bunny(mut fb, glass, m, [0.0, 0.0], [0.0, 0.0]) }
         if i == DX { draw_crystals(mut fb, glass) }
         if on || over { frame_box(mut fb, c, x - 2.0, COAT_Y - 2.0, COAT_W + 4.0, COAT_H + 4.0, 12.0, 2.6, if on { z.hot } else { z.light }, if on { 1.0 } else { 0.6 }) }
         text_mid(mut fb, c, SKIN_NAMES[i.to_u64()], x + COAT_W * 0.5, COAT_Y + COAT_H + 17.0, 7.6, 1.6, if c.skin == DX { rgb(30.0, 48.0, 40.0) } else if on { z.light } else { z.soft }, if on { 1.0 } else { 0.85 })

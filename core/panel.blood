@@ -133,6 +133,8 @@ pub struct Panel {
     pads: DrumPage,
     /// And the mono voice.
     solo: MonoPage,
+    /// And the chord machine.
+    harp: HarpPage,
     /// And the groove box.
     band: BandPage,
     head: u32,
@@ -160,11 +162,12 @@ pub fn Panel.init(mut p: Panel) {
     p.phone.used_at = -10.0
     p.phone.heard_at = -10.0
     p.fall = -1.0
+    p.harp.at = -1
     p.x = 600.0
     p.y = 300.0
     p.seed = 9001u32
     for i in 0..SETTINGS { p.rules[i] = setting_rest(i) }
-    for i in 0..WIDGETS { p.shown[i] = p.params[widget(i, p.skin, false).param] }
+    for i in 0..WIDGETS { p.shown[i] = p.params[widget(i, p.skin, false, false).param] }
     for i in 0..16 { p.memory[i] = choice_value(13, 26) }
 }
 
@@ -330,7 +333,7 @@ fn Panel.handle(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
         p.let_go()
         p.hot = p.thing_at(x, y)
     } else if kind == WHEEL && p.hot >= 0 && p.held < 0 {
-        let w = widget(p.hot.to_u64(), p.skin, soloing(p))
+        let w = widget(p.hot.to_u64(), p.skin, soloing(p), p.chording())
         let n = choices_at(w.param)
         let turns = match w.kind {
             .Knob | .Slider | .Morph | .Step | .Wave | .Range => true
@@ -345,7 +348,7 @@ fn Panel.handle(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
 }
 
 fn Panel.press_down(mut p: Panel, double: bool) {
-    let w = widget(p.held.to_u64(), p.skin, soloing(p))
+    let w = widget(p.held.to_u64(), p.skin, soloing(p), p.chording())
     p.from_y = p.y
     p.from_value = p.stands(w.param)
     match w.kind {
@@ -360,14 +363,16 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             p.grasp(w.param, true)
             p.drag(false)
         }
-        .Voice => p.pick(w.index)
+        .Voice => { if w.param >= 74 { p.move_to(w.param, choice_value(w.index, 8)) } else { p.pick(w.index) } }
+        .Harp => p.stroke_harp(w)
         .Chorus => {
             let now = choice(p.params[P_CHORUS], 4)
             p.set(P_CHORUS, choice_value(now ^ w.index, 4))
         }
         .Play => { if grooving(p.deep) { p.groove_play() } else { p.cycle(w.param, 1) } }
-        .Cycle => p.cycle(w.param, 1)
+        .Cycle => { if w.param >= 74 { p.next_rhythm() } else { p.cycle(w.param, 1) } }
         .Step => {
+            if w.param >= 74 { return p.next_strum(w.index.to_u64()) }
             p.send(EV_BEGIN, w.param.to_i32(), 0.0)
             p.was_off = if choice(p.params[w.param], 26) == 0 { 1 } else { 0 }
             if p.was_off == 1 {
@@ -394,7 +399,14 @@ fn Panel.press_down(mut p: Panel, double: bool) {
         }
         .Library => p.open_library()
         .Menu => p.open_sheet(MENU)
-        .Grid => p.open_sheet(SEQUENCER)
+        .Grid => {
+            if p.chording() {
+                p.page = G_EASE
+                p.open_sheet(ADVANCED)
+            } else {
+                p.open_sheet(SEQUENCER)
+            }
+        }
         .Key => p.play_key(w.index)
         .Toggle => p.step_by(w.param, 1, true)
         // a click steps on when it is let go, unless it turned into a drag
@@ -425,10 +437,16 @@ fn Panel.go_home(mut p: Panel, at: u64) {
 }
 
 fn Panel.drag(mut p: Panel, fine: bool) {
-    let w = widget(p.held.to_u64(), p.skin, soloing(p))
+    let w = widget(p.held.to_u64(), p.skin, soloing(p), p.chording())
     let dy = p.from_y - p.y
     if dy.abs() > 3.0 { p.moved = 1 }
+    let hand = match w.kind {
+        .Step => w.param >= 74
+        _ => false
+    }
+    if hand { return }
     match w.kind {
+        .Harp => p.stroke_harp(w)
         .Knob | .Slider | .Step => {
             if p.moved == 1 {
                 let span = match w.kind {
@@ -482,7 +500,7 @@ fn Panel.drag(mut p: Panel, fine: bool) {
 
 fn Panel.let_go(mut p: Panel) {
     if p.held < 0 { return }
-    let w = widget(p.held.to_u64(), p.skin, soloing(p))
+    let w = widget(p.held.to_u64(), p.skin, soloing(p), p.chording())
     match w.kind {
         .Knob | .Slider | .Morph => p.grasp(w.param, false)
         .Wave | .Range => {
@@ -490,7 +508,12 @@ fn Panel.let_go(mut p: Panel) {
             p.grasp(w.param, false)
         }
         .Wheel => { if w.index == 1 { p.grasp(P_VIB, false) } }
+        .Harp => p.leave_harp()
         .Step => {
+            if w.param >= 74 {
+                p.held = -1
+                return
+            }
             if p.moved == 0 && p.was_off == 0 { p.set(w.param, 0.0) } else { p.memory[w.index.to_u64()] = p.params[w.param] }
             if p.moved == 0 && p.was_off == 0 { p.memory[w.index.to_u64()] = p.from_value }
             p.send(EV_END, w.param.to_i32(), 0.0)
@@ -623,7 +646,8 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
         // a long name is a little smaller, so that it stops before the arrows
         let size = std.f32.min(13.0, 13.0 * (520.0 - 41.0 - x) / std.f32.max(name.width(13.0), 1.0))
         name.draw(mut fb, c, x, 97.0, size, 0.6 + size * 0.19, col, a)
-        if !c.groove { draw_scope(mut fb, c, tele, p.shown[W_MORPH], a) }
+        if !c.groove { draw_scope(mut fb, c, tele, p.shown[W_MORPH], if !c.chords { a } else if tele[T_CHORD + 1] > 0.5 { a * 0.16 } else { 0.0 }) }
+        if !c.groove && c.chords { p.draw_chord_name(mut fb, c, tele, a) }
     }
     if resting > 0.01 {
         // three lines: there is a whole list behind this name
@@ -643,7 +667,7 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
     }
     if c.groove { return p.draw_groove_screen(mut fb, c, tele, viewing) }
     let solo = soloing(p)
-    if viewing > 0.01 && p.focus >= 0 && solo && solo_shows(p.focus.to_u64()) { p.draw_solo_view(mut fb, c, p.focus.to_u64(), tele, viewing) }
+    if viewing > 0.01 && p.focus >= 0 && ((solo && solo_shows(p.focus.to_u64())) || (c.chords && p.focus >= 74)) { p.draw_solo_view(mut fb, c, p.focus.to_u64(), tele, viewing) }
     let layer = if viewing > 0.01 && p.focus >= 0 && c.four { layer_of(p.focus.to_u64()) } else { -1 }
     if layer >= 0 { p.draw_layers(mut fb, c, layer.to_u64(), viewing) }
     if viewing > 0.01 && p.focus >= 0 && p.focus < 74 && layer < 0 && !(solo && solo_shows(p.focus.to_u64())) {
@@ -656,7 +680,7 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
     }
     // sixteen lights and the tempo
     for i in 0..16 {
-        let on = choice(p.params[P_STEP0 + i], 26) > 0
+        let on = if c.chords { strum_at(p.deep, i) > 0 } else { choice(p.params[P_STEP0 + i], 26) > 0 }
         let now = tele[1] >= 0.0 && tele[1].to_i32() == i.to_i32()
         let x = VIEW_X + 4.0 + i.to_f32() * 14.2 + (i / 4).to_f32() * 5.0
         if now { glow(mut fb, c, x, 262.0, 15.0, z.warm, 0.8) }
@@ -668,7 +692,7 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
     l.draw(mut fb, c, VIEW_R - l.width(7.0), 266.0, 7.0, 1.7, z.soft, 0.9)
 
     evening_air(mut fb, c, p.time)
-    if solo { draw_whale(mut fb, c, p.mood(tele), p.solo.spout, tele[428], p.solo.tail) } else { draw_mascot(mut fb, c, p.mood(tele)) }
+    if c.chords { draw_octopus(mut fb, c, p.mood(tele), p.harp.arms) } else if solo { draw_whale(mut fb, c, p.mood(tele), p.solo.spout, tele[428], p.solo.tail) } else { draw_mascot(mut fb, c, p.mood(tele)) }
     for i in 0..20 {
         let m = p.motes[i]
         if m.life > 0.0 {
@@ -694,6 +718,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     let c = canvas(w, h, p.skin)
     let solo = soloing(p)
     c.solo = solo
+    c.chords = p.chording()
     c.four = layering(p)
     c.groove = grooving(p.deep)
     c.making = p.band.making
@@ -722,6 +747,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     p.solo_step(step)
     if drumming(p.deep) { return p.drum_frame(mut fb, back, c, fresh, step, tele, mut rects, count) }
     if solo { p.move_whale(tele, step) }
+    if c.chords { p.move_harp(tele, step) }
     let covered = c.groove && p.band.sheet > 0
 
     let quick = unit(step * 28.0)
@@ -736,7 +762,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
         let lit = 0.0f32
         match d.kind {
             // a sound of the library can bring a glass of its own
-            .Voice => { if choice(v, 8) == d.index && choice(p.params[P_TONE], SOUND_SLOTS) == 0 { lit = 1.0 } }
+            .Voice => { if choice(v, 8) == d.index && (c.chords || choice(p.params[P_TONE], SOUND_SLOTS) == 0) { lit = 1.0 } }
             .Wave | .Range => { if p.in_mix(d.index) { lit = 1.0 } }
             .Toggle => { if v >= 0.5 { lit = 1.0 } }
             .Wheel => {
@@ -766,7 +792,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
         if (v - p.shown[i]).abs() < 0.0015 { p.shown[i] = v }
 
         let quiet = match d.kind {
-            .Preset | .Library | .Poke | .Nothing => true
+            .Preset | .Library | .Poke | .Harp | .Nothing => true
             _ => false
         }
         if quiet || (p.open > 0 && (i < W_PLAY || i == W_MENU)) { continue }
@@ -794,6 +820,21 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
             count = add_rect(mut rects, count, r)
         }
         draw_widget(mut fb, c, i, k)
+    }
+
+    if c.chords && p.open == 0 {
+        let (bits, root) = p.harp_notes(tele)
+        if fresh || p.strings_move(bits, root) || p.harp.still == 0 {
+            // once more when they are quiet
+            p.harp.still = if p.strings_move(bits, root) { 0 } else { 1 }
+            p.harp.bits = bits
+            p.harp.root = root
+            let d = c.thing(W_MORPH, p.skin)
+            let r = c.clip(d.x - 2.0, d.y - 2.0, d.w + 4.0, d.h + 4.0)
+            restore(mut fb, back, r)
+            if !fresh { count = add_rect(mut rects, count, r) }
+            p.draw_strings(mut fb, r, bits, root)
+        }
     }
 
     // On a piano each white key is painted with the pieces of the black keys that cover it.

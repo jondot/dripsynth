@@ -16,7 +16,7 @@ fn pick_face(mut p: Panel, face: i32) {
 }
 
 fn menu_touch(mut p: Panel) {
-    for face in 0..3 {
+    for face in 0..4 {
         pick_face(mut p, face.to_i32())
         click(mut p, 1118.0, 75.0)
         // every skin can be had, and the sheet stays to try another

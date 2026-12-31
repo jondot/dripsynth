@@ -326,7 +326,7 @@ fn sink_by(t: f32, sr: f32) -> f32 { 1.0 - std.f32.exp2(-1.442695 / (std.f32.max
 fn level_of(x: f32) -> f32 { x * std.f32.sqrt(x) * 1.25 }
 
 /// Turns the knobs into what the voices need, and moves the slow wave on.
-fn mono_block(m: Mono, p: [f32; 74], wheel: f32, squeeze: f32, mut lfo: f32, sr: f32, dt: f32) -> MonoBlock {
+fn mono_block(m: Mono, alone: i32, p: [f32; 74], wheel: f32, squeeze: f32, mut lfo: f32, sr: f32, dt: f32) -> MonoBlock {
     let s = m.v
     let hz = 0.05 * std.f32.exp2(p[P_RATE] * 12.0)
     let was = lfo
@@ -382,7 +382,7 @@ fn mono_block(m: Mono, p: [f32; 74], wheel: f32, squeeze: f32, mut lfo: f32, sr:
         touch_filter: s[X_TOUCH_FILTER],
         touch_loud: s[X_TOUCH_LOUD],
         sync: s[X_SYNC] >= 0.5,
-        chords: choice(p[P_MONO], 3) == 0,
+        chords: alone == 0,
     }
 }
 

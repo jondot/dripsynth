@@ -145,6 +145,7 @@ fn walnut_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             }
             draw_cap(mut fb, c, cx, cy, r, k.value * 0.75 - 0.375, SILVER, k.hover, k.press)
         }
+        .Harp => {}
         .Morph => {
             let x = w.x + 34.0 + k.value * (w.w - 68.0)
             let glow_col = mix(u.tones[2], u.tones[0], k.value)
@@ -186,7 +187,7 @@ fn walnut_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             play_mark(mut fb, c, cx, y - 0.4, on, if on { WHITE } else { u.tones[0] })
         }
         .Cycle => {
-            let n = choice(k.value, 4)
+            let n = choice(k.value, if w.param == 74 + C_RHYTHM { 8 } else { 4 })
             let y = walnut_key(mut fb, c, w, cream, k)
             cycle_words(mut fb, c, w, n, y, z.ink, u.tones[0])
         }
@@ -199,6 +200,7 @@ fn walnut_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
                 _ => u.tones[2]
             }
             let down = walnut_key(mut fb, c, w, if on { rgb(255.0, 250.0, 238.0) } else { tone }, k)
+            if c.chords { return strum_mark(mut fb, c, cx, cy + down, choice(k.value, 5), z.ink, if on { u.tones[0] } else { z.ink }) }
             let low = w.y + w.h - 11.0 + down
             if pitch > 0 {
                 let y = low - (pitch - 1).to_f32() / 24.0 * (w.h - 22.0)

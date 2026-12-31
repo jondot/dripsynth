@@ -232,6 +232,7 @@ fn chorus_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, n: i32, ink: Rgb) {
 
 /// The word on a button that steps through choices, and three dots for how far along it is.
 fn cycle_words(mut fb: [u32], c: Canvas, w: Widget, n: i32, down: f32, ink: Rgb, on: Rgb) {
+    if w.param == 74 + C_RHYTHM { return text_mid(mut fb, c, RHYTHM_NAMES[n.to_u64()], w.x + w.w * 0.5, w.y + 16.0 + down, 5.8, 1.25, ink, 1.0) }
     text(mut fb, c, if w.param == P_ARP { "arp" } else { "chord" }, w.x + 8.0, w.y + 16.0 + down, 5.8, 1.25, ink, 1.0)
     for d in 0..3 {
         let lit = d.to_i32() < n

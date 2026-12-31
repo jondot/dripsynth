@@ -78,7 +78,7 @@ test "the tempo knob runs from 60 to 180" {
 
 test "the button for the rest is in the same place on every skin" {
     for look in 0..SKIN_COUNT {
-        for side in 0..2 { assert widget_at(1118.0, 75.0, look, side == 1) == W_MENU.to_i32() }
+        for side in 0..2 { assert widget_at(1118.0, 75.0, look, side == 1, false) == W_MENU.to_i32() }
     }
 }
 
@@ -87,7 +87,7 @@ test "everything answers at its own place on every skin" {
         for side in 0..2 {
             let solo = side == 1
             for i in 0..WIDGETS {
-                let w = widget(i, look, solo)
+                let w = widget(i, look, solo, false)
                 let there = match w.kind {
                     .Nothing => false
                     _ => true
@@ -96,7 +96,7 @@ test "everything answers at its own place on every skin" {
                 assert w.w > 0.0 && w.h > 0.0 && w.x >= 0.0 && w.y >= 0.0 && w.x + w.w <= PANEL_W && w.y + w.h <= 720.0
                 // low on a white key, where no black key covers it
                 let y = if i >= W_KEY && i < W_LIB { w.y + w.h - 4.0 } else { w.y + w.h * 0.5 }
-                assert widget_at(w.x + w.w * 0.5, y, look, solo) == i.to_i32()
+                assert widget_at(w.x + w.w * 0.5, y, look, solo, false) == i.to_i32()
             }
         }
     }

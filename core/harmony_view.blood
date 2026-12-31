@@ -1,0 +1,209 @@
+/// The face of the chord machine: the harp on the panel, the big chord on the screen, and how the
+/// octopus moves with them.
+namespace drip
+
+/// What the chord machine needs on top of the panel.
+@repr(C)
+pub struct HarpPage {
+    /// How much each string shakes.
+    shake: [f32; 16],
+    /// How far each of the upper arms of the octopus is up.
+    arms: [f32; 4],
+    /// How often the engine had plucked and struck when we looked last.
+    plucks: f32,
+    hits: f32,
+    /// The notes of the chord as bits, and the root, as they are painted now.
+    bits: i32,
+    root: i32,
+    /// Whether the strings are painted as they rest.
+    still: i32,
+    /// The string under the finger, or -1.
+    at: i32,
+}
+
+const CHORD_KNOBS: [u64; 8] = [D_STRUM, C_SPREAD, C_LIFT, C_BASS, D_ROOT, D_SCALE, C_LOOSE, C_RING]
+const CHORD_KNOB_NAMES: [str; 8] = ["strum", "spread", "height", "bass", "key", "scale", "loose", "ring"]
+
+/// What the same things do for the chord machine.
+fn chord_widget(i: u64, mut w: Widget) {
+    if i == W_MORPH { w.kind = .Harp }
+    if i >= W_VOICE && i < W_GLASS {
+        w.kind = .Voice
+        w.index = (i - W_VOICE).to_i32()
+        w.param = 74 + C_KIND
+    }
+    if i >= W_GLASS && i < W_SLIDER { w.param = 74 + CHORD_KNOBS[i - W_GLASS] }
+    if i == W_CHORD {
+        w.kind = .Cycle
+        w.index = 0
+        w.param = 74 + C_RHYTHM
+    }
+    if i >= W_STEP && i < W_STEP + 16 { w.param = 74 + C_STEP + i - W_STEP }
+}
+
+/// Whether the panel shows the chord machine.
+fn Panel.chording(p: Panel) -> bool { !drumming(p.deep) && p.deep[C_ON] >= 0.5 }
+
+// ---- the hand
+
+fn harp_string(w: Widget, x: f32) -> i32 { std.num.clamp(((x - w.x) / w.w * STRINGS.to_f32()).to_i32(), 0, STRINGS.to_i32() - 1) }
+
+/// The finger is on the harp now. It plucks every string between here and where it was.
+fn Panel.stroke_harp(mut p: Panel, w: Widget) {
+    let to = harp_string(w, p.x)
+    if p.harp.at < 0 { p.harp.at = to } else if p.harp.at == to { return } else { p.harp.at += if to > p.harp.at { 1 } else { -1 } }
+    while true {
+        p.put(C_PLUCK, choice_value(p.harp.at + 1, 17))
+        if p.harp.at == to { return }
+        p.harp.at += if to > p.harp.at { 1 } else { -1 }
+    }
+}
+
+fn Panel.leave_harp(mut p: Panel) {
+    p.harp.at = -1
+    p.put(C_PLUCK, 0.0)
+}
+
+/// A step goes to the next thing that a hand can do. The first change starts from the rhythm's own.
+fn Panel.next_strum(mut p: Panel, step: u64) {
+    if !own_strum(p.deep) {
+        let old: [i32; 16] = [0; 16]
+        for i in 0..16 { old[i] = strum_at(p.deep, i) }
+        for i in 0..16 { p.put(C_STEP + i, choice_value(old[i], 5)) }
+    }
+    p.put(C_STEP + step, choice_value((choice(p.deep[C_STEP + step], 5) + 1) % 5, 5))
+    p.focus = (74 + C_STEP + step).to_i32()
+    p.focus_at = p.time
+}
+
+/// The next rhythm, as it was made.
+fn Panel.next_rhythm(mut p: Panel) {
+    for i in 0..16 { p.put(C_STEP + i, 0.0) }
+    p.step_by(74 + C_RHYTHM, 1, true)
+}
+
+// ---- what moves
+
+fn Panel.move_harp(mut p: Panel, tele: [f32], step: f32) {
+    let on = tele[T_CHORD + 1] > 0.5
+    for i in 0..16 { p.harp.shake[i] *= 1.0 - unit(step * 3.4) }
+    for i in 0..4 {
+        let rest: f32 = if on { 0.3 } else { 0.0 }
+        p.harp.arms[i] += (rest - p.harp.arms[i]) * unit(step * 7.0)
+    }
+    if tele[T_CHORD + 5] != p.harp.plucks {
+        p.harp.plucks = tele[T_CHORD + 5]
+        let string = tele[T_CHORD + 3].to_i32()
+        if string >= 0 && string < 16 {
+            p.harp.shake[string.to_u64()] = 1.0
+            p.harp.arms[(string / 4).to_u64()] = 1.0
+        }
+    }
+    if tele[T_CHORD + 2] != p.harp.hits {
+        p.harp.hits = tele[T_CHORD + 2]
+        for i in 0..4 { p.harp.arms[i] = std.f32.max(p.harp.arms[i], if i % 2 == 0 { 0.95 } else { 0.75 }) }
+        for i in 0..16 { p.harp.shake[i] = std.f32.max(p.harp.shake[i], 0.3) }
+    }
+}
+
+/// The notes that the harp has now, as bits, and which of them is the root.
+fn Panel.harp_notes(p: Panel, tele: [f32]) -> (i32, i32) {
+    if tele[T_CHORD + 6] > 0.5 { return (tele[T_CHORD + 6].to_i32(), tele[T_CHORD].to_i32() % 12) }
+    let h = harmony(p.deep, 48 + choice(p.deep[D_ROOT], 12))
+    (h.bits(), h.root % 12)
+}
+
+fn Panel.strings_move(p: Panel, bits: i32, root: i32) -> bool {
+    for i in 0..16 { if p.harp.shake[i] > 0.012 { return true } }
+    bits != p.harp.bits || root != p.harp.root
+}
+
+fn Panel.draw_strings(p: Panel, mut fb: [u32], c: Canvas, bits: i32, root: i32) {
+    let w = c.thing(W_MORPH, c.skin)
+    let z = skin(c.skin).screen
+    // the green glass has no colours of its own, so the lamps of the case lend theirs
+    if c.skin == 1 {
+        z.hot = rgb(255.0, 74.0, 56.0)
+        z.warm = rgb(64.0, 214.0, 190.0)
+        z.light = rgb(236.0, 232.0, 222.0)
+        z.deep = rgb(26.0, 21.0, 20.0)
+    }
+    let cx = w.x + w.w * 0.5
+    // the slot of these two has square ends
+    let round: f32 = if c.skin == 1 || c.skin == 2 { 2.5 } else { 10.0 }
+    let out: f32 = if round < 5.0 { 1.8 } else { 0.0 }
+    fill_box(mut fb, c, w.x - out, w.y - out, w.w + out * 2.0, w.h + out * 2.0, round, mix(z.deep, rgb(10.0, 10.0, 12.0), 0.4), 1.0)
+    fill_box(mut fb, c, w.x + 1.6, w.y + 1.6, w.w - 3.2, w.h - 3.2, round - 1.4, z.light, 0.05)
+    // the bridge under all strings
+    line(mut fb, c, cx - w.w * 0.5 + 9.0, w.y + 50.0, cx + w.w * 0.5 - 9.0, w.y + 50.0, 1.4, z.light, 0.16)
+    let wide = w.w / STRINGS.to_f32()
+    for i in 0..STRINGS {
+        let note = string_note(bits, choice(p.deep[C_LIFT], 25) - 12, i)
+        let x = w.x + (i.to_f32() + 0.5) * wide
+        let home = note % 12 == root
+        let k = p.harp.shake[i]
+        let col = if home { z.hot } else { z.light }
+        let thick = 2.7 - i.to_f32() * 0.09
+        let top = w.y + 8.0
+        let low = w.y + 50.0
+        // it swings to one side and the other, too fast to see but as a blur
+        let far = k * 5.5
+        if k > 0.02 {
+            glow(mut fb, c, x, (top + low) * 0.5, 17.0, z.warm, k * 0.6)
+            for side in 0..2 {
+                let to = if side == 0 { far } else { -far }
+                line(mut fb, c, x, top, x + to, (top + low) * 0.5, thick, col, 0.35)
+                line(mut fb, c, x + to, (top + low) * 0.5, x, low, thick, col, 0.35)
+            }
+        }
+        let now = far * sin_turn(p.time * 11.0 + i.to_f32() * 0.37)
+        line(mut fb, c, x, top, x + now, (top + low) * 0.5, thick, mix(col, z.warm, k), 1.0)
+        line(mut fb, c, x + now, (top + low) * 0.5, x, low, thick, mix(col, z.warm, k), 1.0)
+        fill_circle(mut fb, c, x, top, 2.3, col, 1.0)
+        if note >= 0 { text_mid(mut fb, c, NOTE_NAMES[(note % 12).to_u64()], x, w.y + 62.0, 5.6, if home { 1.5 } else { 1.1 }, col, if home { 1.0 } else { 0.7 }) }
+    }
+}
+
+// ---- the screen
+
+/// The chord, as large as it can be, and the notes in it.
+fn Panel.draw_chord_name(p: Panel, mut fb: [u32], c: Canvas, tele: [f32], a: f32) {
+    let z = skin(c.skin).screen
+    let code = tele[T_CHORD + 1].to_i32() - 1
+    let bits = tele[T_CHORD + 6].to_i32()
+    if bits == 0 || code >= SUFFIXES.len().to_i32() {
+        text(mut fb, c, "one key,", VIEW_X, 172.0, 14.0, 2.7, z.light, 0.5 * a)
+        return text(mut fb, c, "a whole chord", VIEW_X, 196.0, 14.0, 2.7, z.light, 0.5 * a)
+    }
+    let on = code >= 0
+    let root = (tele[T_CHORD].to_i32() % 12 + 12) % 12
+    let bright: f32 = if on { 1.0 } else { 0.4 }
+    let l = label()
+    l.add(NOTE_NAMES[root.to_u64()])
+    l.draw(mut fb, c, VIEW_X, 200.0, 46.0, 7.4, if on { z.warm } else { z.light }, a * bright)
+    if on { text(mut fb, c, SUFFIXES[code.to_u64()], VIEW_X + l.width(46.0) + 9.0, 200.0, 25.0, 4.6, z.light, a) }
+    // its notes from the root up
+    let x = VIEW_X + 2.0
+    for i in 0i32..12i32 {
+        let note = (root + i) % 12
+        if bits & (1 << note) == 0 { continue }
+        let name = label()
+        name.add(NOTE_NAMES[note.to_u64()])
+        name.draw(mut fb, c, x, 226.0, 9.0, 1.9, if i == 0 { z.warm } else { z.soft }, a * bright)
+        x += name.width(9.0) + 13.0
+    }
+}
+
+/// What the hand does on a step of the case.
+fn strum_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, kind: i32, ink: Rgb, hot: Rgb) {
+    if kind == STRUM_DOWN || kind == STRUM_UP {
+        let way: f32 = if kind == STRUM_DOWN { 1.0 } else { -1.0 }
+        let col = if kind == STRUM_DOWN { hot } else { ink }
+        line(mut fb, c, x, y - way * 12.0, x, y + way * 11.0, 3.4, col, 1.0)
+        line(mut fb, c, x - 7.0, y + way * 4.0, x, y + way * 11.5, 3.4, col, 1.0)
+        return line(mut fb, c, x + 7.0, y + way * 4.0, x, y + way * 11.5, 3.4, col, 1.0)
+    }
+    if kind == STRUM_SHORT { return fill_circle(mut fb, c, x, y, 5.0, hot, 1.0) }
+    if kind == STRUM_BASS { return line(mut fb, c, x - 8.5, y + 13.0, x + 8.5, y + 13.0, 6.0, ink, 1.0) }
+    fill_circle(mut fb, c, x, y, 1.9, ink, 0.35)
+}

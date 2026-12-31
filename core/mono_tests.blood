@@ -18,7 +18,7 @@ test "every mono sound can be read, and turns the mono voice on" {
 
 /// Presses the middle of a control and lets go.
 fn press_widget(mut p: Panel, i: u64) {
-    let w = widget(i, p.skin, soloing(p))
+    let w = widget(i, p.skin, soloing(p), false)
     p.pointer(0, w.x + w.w * 0.5, w.y + w.h * 0.5, 0.0, 0)
     p.pointer(1, w.x + w.w * 0.5, w.y + w.h * 0.5, 0.0, 0)
     p.pointer(2, w.x + w.w * 0.5, w.y + w.h * 0.5, 0.0, 0)
@@ -38,7 +38,7 @@ fn mono_touch(mut p: Panel) {
         p.wear(look)
         wait_frames(mut p, 2)
         for i in W_VOICE..W_LIB {
-            let w = widget(i, look, true)
+            let w = widget(i, look, true, false)
             match w.kind {
                 // a switch moves its value, and comes back
                 .Toggle => {
@@ -136,7 +136,7 @@ fn mono_wheel(mut p: Panel) {
     for face in [FACE_SYNTH, FACE_MONO] {
         press_face(mut p, face)
         count_events(mut p, 0)
-        let w = widget(W_WHEEL, WALNUT, face == FACE_MONO)
+        let w = widget(W_WHEEL, WALNUT, face == FACE_MONO, false)
         let x = w.x + w.w * 0.5
         let y = w.y + w.h * 0.5
         p.pointer(1, x, y, 0.0, 0)

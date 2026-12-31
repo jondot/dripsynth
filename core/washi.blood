@@ -169,7 +169,7 @@ fn washi_case(mut fb: [u32], c: Canvas) {
 
     fill_circle(mut fb, c, 82.0, 322.0, 4.4, z.hot, 1.0)
     text(mut fb, c, either(c, "glass", "oscillators"), 92.0, 326.0, 7.6, 1.5, z.ink, 1.0)
-    if !c.solo { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, z.ink, 0.6) }
+    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, z.ink, 0.6) }
     fill_circle(mut fb, c, 568.0, 322.0, 4.4, GOLD, 1.0)
     text(mut fb, c, either(c, "velvet", "mixer"), 578.0, 326.0, 7.6, 1.5, z.light, 1.0)
     text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 326.0, 5.4, 1.1, z.light, 0.9)
@@ -258,6 +258,7 @@ fn washi_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             lit_box(mut fb, c, cx - 11.0, y - 7.0, 22.0, 14.0, 4.0, shade(tone, 0.22 + k.hover * 0.3, night), shade(tone, -0.12, night), 0.7)
             line(mut fb, c, cx - 5.6, y - 0.2, cx + 5.6, y - 0.2, 1.6, z.ink, 0.95)
         }
+        .Harp => {}
         .Morph => washi_morph(mut fb, c, w, k)
         .Voice => {
             let y = washi_key(mut fb, c, w, if on { z.hot } else { z.light }, k)
@@ -283,7 +284,7 @@ fn washi_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             solo_mark(mut fb, c, w, k, cx, cy + y, if sends { if on { z.ink } else { z.light } } else if on { z.light } else { z.ink })
         }
         .Cycle => {
-            let n = choice(k.value, 4)
+            let n = choice(k.value, if w.param == 74 + C_RHYTHM { 8 } else { 4 })
             let y = washi_key(mut fb, c, w, if n > 0 { LACQUER } else { z.light }, k)
             cycle_words(mut fb, c, w, n, y, if n > 0 { z.light } else { z.ink }, if n > 0 { GOLD } else { z.hot })
         }
@@ -291,6 +292,7 @@ fn washi_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
             let pitch = choice(k.value, 26)
             let base = if (w.index / 4) % 2 == 0 { z.light } else { rgb(226.0, 217.0, 200.0) }
             let down = washi_key(mut fb, c, w, if on { z.hot } else { base }, k)
+            if c.chords { return strum_mark(mut fb, c, cx, cy + down, choice(k.value, 5), if on { z.light } else { z.ink }, if on { z.light } else { z.hot }) }
             let low = w.y + w.h - 11.0 + down
             if pitch > 0 {
                 let y = low - (pitch - 1).to_f32() / 24.0 * (w.h - 22.0)

@@ -87,7 +87,7 @@ fn piece(i: u64) -> Piece {
     if i < PI_POKE { return put_piece(.Beat, if i == PI_BEAT { 262.0 } else { 566.0 }, 100.0, 24.0, 28.0, i - PI_BEAT) }
     if i == PI_POKE { return put_piece(.Poke, 84.0, 72.0, 160.0, 206.0, 0) }
     if i == PI_MENU {
-        let w = widget(W_MENU, 0, false)
+        let w = widget(W_MENU, 0, false, false)
         return put_piece(.Menu, w.x, w.y, w.w, w.h, 0)
     }
     if i == PI_TITLE { return put_piece(.Title, 650.0, 115.0, 94.0, 74.0, 0) }

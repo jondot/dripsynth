@@ -56,6 +56,7 @@ fn solo_shows(at: u64) -> bool {
 
 /// The long name of something, for the screen.
 fn solo_name(at: u64, mut l: Label) {
+    if at >= 74 + D_EASE { return deep_name(at - 74, mut l) }
     if at >= AX + X_RANGE && at < AX + X_TUNE2 {
         l.add("oscillator ")
         l.number(((at - AX - X_RANGE) % 3).to_i32() + 1)
@@ -67,6 +68,7 @@ fn solo_name(at: u64, mut l: Label) {
 
 /// Its value. Some parameters mean something else here than they do for glass and velvet.
 fn solo_text(at: u64, v: f32, mut l: Label) {
+    if at >= 74 + D_EASE { return deep_text(at - 74, v, mut l) }
     if at >= 74 { return mono_text(at - AX, v, mut l) }
     if at == P_CUTOFF {
         let hz = 10.0 * std.f32.exp2(v * 11.0)
@@ -96,6 +98,10 @@ fn solo_text(at: u64, v: f32, mut l: Label) {
 
 /// The same in at most three digits, for a skin whose knobs are numbers.
 fn solo_dial_text(at: u64, v: f32, mut l: Label) {
+    if at == 74 + C_LIFT { return l.number(choice(v, 25) - 12) }
+    if at == 74 + C_SPREAD { return l.number(choice(v, 4) + 1) }
+    if at == 74 + D_ROOT { return l.add(NOTE_NAMES[choice(v, 12).to_u64()]) }
+    if at == 74 + D_SCALE { return l.number(choice(v, deep_choices(D_SCALE)) + 1) }
     match at - AX {
         X_TUNE | X_TUNE2 | X_TUNE3 => l.number(std.f32.round((v - 0.5) * 100.0).to_i32())
         X_FOLLOW => l.number(choice(v, 4))

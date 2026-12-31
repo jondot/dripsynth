@@ -892,7 +892,7 @@ fn Panel.value_at(p: Panel, i: u64) -> f32 { if i < 74 { p.params[i] } else { p.
 
 /// A hand is about to move something. The play button is not worth a step, and nor is the switch to the drums or anything the groove box does.
 fn Panel.touch(mut p: Panel, i: u64) {
-    if i == P_PLAY || i == 74 + B_MODE || i >= ALL { return }
+    if i == P_PLAY || i == 74 + B_MODE || i == 74 + C_ON || i == 74 + C_PLUCK || i >= ALL { return }
     p.past.mine[i] = 1u8
     p.past.moved_at = p.time
     if p.past.dirty == 0 && p.open >= ADVANCED { p.stale = 1 }

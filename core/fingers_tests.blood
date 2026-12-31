@@ -13,7 +13,7 @@ fn notes_left(mut p: Panel) -> i32 {
 }
 
 fn key_x(semi: i32) -> f32 {
-    let w = widget(W_KEY + semi.to_u64(), PLASTIC, false)
+    let w = widget(W_KEY + semi.to_u64(), PLASTIC, false, false)
     w.x + w.w * 0.5
 }
 
@@ -42,11 +42,11 @@ fn fingers_touch(mut p: Panel) {
     // the same in the groove box, where arp and chord are at hand
     p.groove_mode(true)
     for i in [W_TIME + 1, W_TIME + 2, W_ARP, W_CHORD] {
-        let w = widget(i, PLASTIC, false)
+        let w = widget(i, PLASTIC, false, false)
         assert p.thing_at(w.x + w.w * 0.5, w.y + w.h * 0.5) == i.to_i32()
         for k in GP_KEY..GP_KEY + 12 { assert case_spot(k).x > w.x + w.w }
     }
-    let arp = widget(W_ARP, PLASTIC, false)
+    let arp = widget(W_ARP, PLASTIC, false, false)
     click(mut p, arp.x + arp.w * 0.5, arp.y + arp.h * 0.5)
     assert choice(p.params[P_ARP], 4) == 1
     assert p.finger(0, DOWN, key_x(0), 660.0) && p.finger(1, DOWN, key_x(4), 660.0)

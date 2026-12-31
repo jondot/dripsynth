@@ -30,7 +30,7 @@ fn phone_comes(mut p: Panel) {
         phone_frames(mut p, quiet, 20)
         assert p.phone.out < 0.01
         // a knob is
-        let w = widget(W_FX, p.skin, soloing(p))
+        let w = widget(W_FX, p.skin, soloing(p), false)
         let x = w.x + w.w * 0.5
         let y = w.y + w.h * 0.5
         p.pointer(DOWN, x, y, 0.0, 0)

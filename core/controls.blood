@@ -33,6 +33,7 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
             lit_box(mut fb, c, cx - 12.0, y - 7.0, 24.0, 14.0, 5.0, shade(tone, 0.2, night), shade(tone, -0.1, night), 0.7)
             line(mut fb, c, cx - 6.5, y, cx + 6.5, y, 1.7, z.deep, 0.9)
         }
+        .Harp => {}
         .Morph => draw_morph(mut fb, c, w.x + 34.0 + k.value * (w.w - 68.0), cy, k)
         .Voice => {
             let on = k.lit > 0.5
@@ -78,9 +79,10 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
             solo_mark(mut fb, c, w, k, cx, cy + k.press * 1.5, if sends { if on { z.deep } else { z.soft } } else if on { z.light } else { z.ink })
         }
         .Cycle => {
-            let n = choice(k.value, 4)
+            let n = choice(k.value, if w.param == 74 + C_RHYTHM { 8 } else { 4 })
             cap(mut fb, c, w.x, w.y, w.w, w.h, 10.0, if n > 0 { w.tone } else { z.light }, k)
             let y = w.y + 13.0 + k.press * 1.5
+            if w.param == 74 + C_RHYTHM { return text_mid(mut fb, c, RHYTHM_NAMES[n.to_u64()], cx, y + 3.0, 5.8, 1.25, z.ink, 1.0) }
             text(mut fb, c, if w.param == P_ARP { "arp" } else { "chord" }, w.x + 9.0, y + 3.0, 5.8, 1.25, z.ink, 1.0)
             for d in 0..3 {
                 let on = d.to_i32() < n
@@ -92,6 +94,7 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
             let now = k.lit > 0.5
             let base = if (w.index / 4) % 2 == 0 { z.light } else { Rgb { r: 255.0, g: 222.0, b: 212.0 } }
             cap(mut fb, c, w.x, w.y, w.w, w.h, 12.0, if now { z.warm } else { base }, k)
+            if c.chords { return strum_mark(mut fb, c, cx, cy, choice(k.value, 5), z.ink, z.hot) }
             let y = if pitch > 0 { w.y + w.h - 10.0 - (pitch - 1).to_f32() / 24.0 * (w.h - 20.0) } else { w.y + w.h - 10.0 }
             if pitch > 0 {
                 line(mut fb, c, cx, w.y + w.h - 9.0, cx, y, 2.0, z.hot, 0.35)
@@ -186,6 +189,7 @@ fn draw_morph(mut fb: [u32], c: Canvas, cx: f32, cy: f32, k: Look) {
 
 /// A tiny picture for each glass voice.
 fn voice_icon(mut fb: [u32], c: Canvas, i: i32, x: f32, y: f32, ink: Rgb) {
+    if c.chords { return text_mid(mut fb, c, CHORD_KINDS[i.to_u64()], x, y + 3.4, if i == 5 { 6.4 } else { 7.6 }, if i == 5 { 1.5 } else { 1.7 }, ink, 1.0) }
     let w = 2.1
     match i {
         // tines: a tuning fork
