@@ -1,7 +1,7 @@
 <h1 align="center">drip</h1>
 
 <p align="center"><b>A small synthesizer with four big engines and a drop who sings along.</b><br>
-754 sounds · a fat mono synth · a drum machine with 12 kits · a groove box with 108 patterns · 5 skins · MIDI · an app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
+754 sounds · a fat mono synth · a drum machine with 12 kits · a groove box with 108 patterns · 5 skins · MIDI · a desktop app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
 
 <p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in four of its skins, then opening its library of sounds"></a></p>
 
@@ -11,10 +11,8 @@ Every sound in the song is drip: 15 of them, mixed together.</p>
 <p align="center"><b><a href="https://jondot.github.io/dripsynth/">▶ Play drip in your browser</a></b></p>
 
 <p align="center"><b><a href="https://github.com/jondot/dripsynth/releases/latest">⬇ Download drip</a></b><br>
-<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip.html">App</a> (any computer, opens in a browser) · Plugin for
-<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-windows.zip">Windows</a>,
-<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-mac-installer.pkg">Mac</a> and
-<a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-linux.zip">Linux</a></p>
+<b>App:</b> <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-mac-installer.pkg">Mac</a> · <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-app-windows.zip">Windows</a> · <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-app-linux.tar.gz">Linux</a><br>
+<b>Plugin:</b> <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-mac-installer.pkg">Mac</a> · <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-windows.zip">Windows</a> · <a href="https://github.com/jondot/dripsynth/releases/latest/download/drip-linux.zip">Linux</a></p>
 
 Two of its engines play together, with a big slider that morphs between them:
 
@@ -51,9 +49,19 @@ One sound from each synth bank, straight out of one drip. The wave bank, the mon
 </tr>
 </table>
 
+## Install the app
+
+The app needs no music program and no browser. It plays through your loudspeakers, hears any MIDI keyboard you plug in, and comes back as you left it.
+
+- **Mac:** open [`drip-mac-installer.pkg`](https://github.com/jondot/dripsynth/releases/latest/download/drip-mac-installer.pkg). It installs the app and the plugins. Apple hasn't checked it, so your Mac stops it the first time: press **Done**, open **System Settings**, then **Privacy & Security**, scroll down and press **Open Anyway**. The app is then in the Applications folder inside your home folder, and Spotlight finds it.
+- **Windows:** unpack [`drip-app-windows.zip`](https://github.com/jondot/dripsynth/releases/latest/download/drip-app-windows.zip) and open `drip.exe`, or `drip-arm64.exe` on a computer with an ARM processor. If a blue window says that Windows protected your PC, press **More info**, then **Run anyway**.
+- **Linux:** unpack [`drip-app-linux.tar.gz`](https://github.com/jondot/dripsynth/releases/latest/download/drip-app-linux.tar.gz) and run `./install.sh`. That puts drip among your programs, and `./install.sh remove` takes it away again.
+
+It needs macOS 15, 64-bit Windows, or Linux with X11 or XWayland and glibc 2.34.
+
 ## Install the plugin
 
-**On a Mac**, open [`drip-mac-installer.pkg`](https://github.com/jondot/dripsynth/releases/latest/download/drip-mac-installer.pkg). It puts every kind in its folder. Apple hasn't checked it, so your Mac stops it the first time: press **Done**, open **System Settings**, then **Privacy & Security**, scroll down and press **Open Anyway**.
+**On a Mac**, [`drip-mac-installer.pkg`](https://github.com/jondot/dripsynth/releases/latest/download/drip-mac-installer.pkg) puts every kind in its folder, along with the app.
 
 **By hand**, on any system: unpack the download, copy one kind of plugin to its folder, then scan for plugins in your music program. They all sound and look the same, so take the one your program knows:
 
@@ -185,7 +193,7 @@ Everywhere in the panel, **undo** goes back a step, and **a** and **b** hold two
 
 <p align="center"><img src="media/settings.jpg" width="720" alt="The settings screen: the keyboard on the left, and what each knob does on the right"></p>
 
-Plug in a keyboard and play. In the app, use Chrome or Edge, click the page once, and say yes when the browser asks. In a plugin, the host passes your keyboard on.
+Plug in a keyboard and play. The desktop app hears it right away. In a browser, use Chrome or Edge, click the page once, and say yes when the browser asks. In a plugin, the host passes your keyboard on.
 
 Press **keyboard + midi** in the menu to see what drip hears, and to choose the keyboard, channel, octave, touch, bend range and drum kit for the pads.
 
@@ -243,12 +251,13 @@ Pick one in the menu. It changes how drip looks, never how it sounds, and both t
 ## Build
 
 ```sh
-./build.sh app       # out/drip.html
-./build.sh plugin    # out/drip.vst3 and out/clap for this computer, and out/drip.component on a Mac
+./build.sh app       # out/drip.html, for a browser
+./build.sh plugin    # out/drip.vst3 and out/clap for this computer, and out/drip.component on a Mac.
+                     # The desktop app comes with them, in out/app
 ```
 
 You need Blood 0.0.26. On Linux you also need a C compiler and the X11 headers, and on a Mac you need Xcode's command line tools.
-`./build.sh windows` and `./build.sh mac` build those plugins from Linux; the top of the script lists what they need.
+`./build.sh windows` and `./build.sh mac` build the plugins and the app for those from Linux; the top of the script lists what they need.
 
 Every push is built and tried on Windows, Mac and Linux by `.github/workflows/build.yml`. To make a release, set the number in `VERSION`, write what changed in `CHANGELOG.md`, then press **Run workflow** under Actions with **release** ticked, or push a tag such as `v1.0.0`.
 
@@ -259,7 +268,7 @@ Every push is built and tried on Windows, Mac and Linux by `.github/workflows/bu
 | `core/` | The whole synthesizer in Blood: sound, sequencer, and every pixel of the panel. `blood test` runs its tests. |
 | `media/` | The pictures and clips on this page. |
 | `web/` | The page around the WebAssembly build. |
-| `plugin/` | The C layer that hosts call: `drip.c` is the VST3 plugin, `clap.c` and `au.c` translate for the other two, and there is one small window file per system. |
+| `plugin/` | The C layer that hosts call: `drip.c` is the VST3 plugin, `clap.c` and `au.c` translate for the other two, and there is one small window file per system. `app.c` is the desktop app, with one `app_` file per system. |
 
 ## License
 
