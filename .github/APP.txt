@@ -1,0 +1,13 @@
+drip, the app
+
+Windows: open drip.exe. On a computer with an ARM processor, open drip-arm64.exe.
+  If a blue window says that Windows protected your PC, press "More info", then "Run anyway".
+
+Linux: run ./install.sh in a terminal, and drip is among your programs. ./install.sh remove takes
+  it away again. Or run drip-x86_64 (Intel and AMD) or drip-aarch64 (ARM) right here.
+  It needs X11 or XWayland. Opening and saving files needs zenity or kdialog.
+
+Plug in a MIDI keyboard at any time. To pick one, see "keyboard + midi" in drip's menu.
+Press a to ' to play with the computer's own keys, and ctrl+z to undo.
+
+https://github.com/jondot/dripsynth

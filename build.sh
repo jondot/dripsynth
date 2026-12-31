@@ -7,7 +7,7 @@
 #   ./build.sh windows | mac    those for one of these, both kinds, from x86-64 Linux
 #
 # The plugins are out/drip.vst3, which holds every system that was built, out/clap/<system>/drip.clap
-# and, for a Mac, out/drip.component, the Audio Unit.
+# and, for a Mac, out/drip.component, the Audio Unit. out/app/<system> has drip as a program of its own.
 #
 # Everything needs Blood 0.0.26 (https://blood-lang.org). Linux needs the X11 headers.
 # From Linux, Windows also needs zig 0.17, clang and LLVM 18; the Mac needs those and lld 18.
@@ -48,7 +48,18 @@ linux() {
     bundle "$(uname -m)-linux" drip.so "$dir/drip.so"
     mkdir -p "out/clap/$(uname -m)-linux"
     cp "$dir/drip.so" "out/clap/$(uname -m)-linux/drip.clap"
+
+    local app=out/app/linux
+    ${CC:-cc} -std=c11 -D_GNU_SOURCE -O2 $warn -fPIE -pie -I"$work" \
+        plugin/drip.c plugin/inner.c plugin/files.c plugin/window_x11.c plugin/app.c plugin/app_x11.c "$dir/core.a" \
+        -lX11 -lm -lpthread -ldl -Wl,-z,defs -Wl,--wrap=fmodf -s -o "$dir/drip"
+    mkdir -p "$app"
+    cp "$dir/drip" "$app/drip-$(uname -m)"
+    cp plugin/icon/drip.png plugin/linux/install.sh "$app/"
+    app_papers "$app"
 }
+
+app_papers() { cp plugin/vst3_c_api.LICENSE.txt LICENSE NOTICE licenses/Apache-2.0.txt "$1/"; } # what has to come with each copy
 
 # Blood compiles for every system but asks for that system's own linker. This keeps the
 # objects it hands to the linker, so that another one can join them.
@@ -77,24 +88,35 @@ W
     ls "$dir"/objects/*.o > /dev/null
 }
 
-windows_half() { # Blood's name, zig's name, dlltool's name, the folder
+windows_half() { # Blood's name, zig's name, dlltool's name, the folder, the app
     local dir=$work/$4
     objects "windows-$1" "$dir"
     printf '%s\n' 'LIBRARY api-ms-win-core-synch-l1-2-0.dll' EXPORTS WaitOnAddress WakeByAddressSingle WakeByAddressAll > "$dir/sync.def"
     "$zig" dlltool -m "$3" -d "$dir/sync.def" -l "$dir/libsync.a"
     "$zig" cc -target "$2-windows-gnu" -std=c11 -O2 $warn -shared -s -I"$work" \
         plugin/drip.c plugin/inner.c plugin/clap.c plugin/files.c plugin/window_win32.c "$dir"/objects/*.o "$dir/libsync.a" \
-        -lgdi32 -luser32 -lcomdlg32 -lole32 -lshell32 -luuid -o "$dir/drip.dll"
+        -lgdi32 -luser32 -lcomdlg32 -lole32 -lshell32 -luuid -o "$dir/drip.dll" &
+    local other=$!
+    local version=$(cat VERSION)
+    sed "s/NUMBERS/${version//./,},0/; s/VERSION\"/$version\"/; s#\.\./icon#$root/plugin/icon#; s#\"app.man#\"$root/plugin/windows/app.man#" plugin/windows/app.rc > "$dir/app.rc"
+    (cd "$dir" && "$zig" rc app.rc app.res) # it takes a path that begins with / for an option
+    "$zig" cc -target "$2-windows-gnu" -std=c11 -O2 $warn -s -Wl,--subsystem,windows -I"$work" \
+        plugin/drip.c plugin/inner.c plugin/files.c plugin/window_win32.c plugin/app.c plugin/app_win32.c "$dir"/objects/*.o "$dir/libsync.a" "$dir/app.res" \
+        -lgdi32 -luser32 -lcomdlg32 -lole32 -lshell32 -luuid -lwinmm -lavrt -o "$dir/drip.exe"
+    wait $other
     bundle "$4" drip.vst3 "$dir/drip.dll"
     mkdir -p "out/clap/$4"
     cp "$dir/drip.dll" "out/clap/$4/drip.clap"
+    mkdir -p out/app/windows
+    cp "$dir/drip.exe" "out/app/windows/$5"
 }
 
 windows() {
-    windows_half x64 x86_64 i386:x86-64 x86_64-win &
+    windows_half x64 x86_64 i386:x86-64 x86_64-win drip.exe &
     local other=$!
-    windows_half arm64 aarch64 arm64 arm64-win
+    windows_half arm64 aarch64 arm64 arm64-win drip-arm64.exe
     wait $other
+    app_papers out/app/windows
 }
 
 mac_bundles() {
@@ -108,6 +130,14 @@ mac_bundles() {
     sed "s/NUMBER/$((major << 16 | minor << 8 | patch))/" plugin/mac/au.plist > "$work/au.plist"
     sed "/<key>LSMinimumSystemVersion/r $work/au.plist" "$about" > "$work/Info.plist"
     cp "$work/Info.plist" "$about"
+
+    local app=out/app/mac/drip.app/Contents
+    mkdir -p "$app/MacOS" "$app/Resources"
+    cp "$1/app" "$app/MacOS/drip"
+    cp plugin/icon/drip.icns "$app/Resources/"
+    app_papers "$app/Resources"
+    sed "s/VERSION/$(cat VERSION)/" plugin/mac/program.plist > "$app/Info.plist"
+    printf 'APPL????' > "$app/PkgInfo"
 }
 
 mac_about() { # format, bundle
@@ -140,19 +170,19 @@ mac_half() { # Blood's name, zig's name, the linker's name
     local dir=$work/mac-$3 lib=$work/mac-lib
     objects "macos-$1" "$dir"
     local cc=("$zig" cc -target "$2-macos.15.0" -O2 $warn -Wno-four-char-constants -fPIC -fvisibility=hidden -I"$work") part format
-    for part in drip inner clap au files; do "${cc[@]}" -std=c11 -c "plugin/$part.c" -o "$dir/$part.o"; done
-    "${cc[@]}" -c plugin/au_view.m -o "$dir/au_view.o"
-    for format in vst3 clap au; do
+    for part in drip inner clap au files app; do "${cc[@]}" -std=c11 -c "plugin/$part.c" -o "$dir/$part.o"; done
+    for part in au_view app_mac; do "${cc[@]}" -c "plugin/$part.m" -o "$dir/$part.o"; done
+    for format in vst3 clap au app; do
         "${cc[@]}" $(own_view $format) -c plugin/window_mac.m -o "$dir/window-$format.o"
         # The names of the system's own functions are looked up when the plugin loads, as the lists of them come only with Xcode.
-        ld64.lld-18 -arch "$3" -platform_version macos 15.0 15.0 -bundle -adhoc_codesign -dead_strip -S -undefined dynamic_lookup \
-            $(printf -- '-exported_symbol %s ' $(mac_exports $format)) \
+        ld64.lld-18 -arch "$3" -platform_version macos 15.0 15.0 -adhoc_codesign -dead_strip -S -undefined dynamic_lookup \
+            $(if [[ $format != app ]]; then echo -bundle $(printf -- '-exported_symbol %s ' $(mac_exports $format)); fi) \
             $(for part in $(mac_parts $format); do echo "$dir/$part.o"; done) "$dir/window-$format.o" "$dir"/objects/*.o "$lib"/*.tbd -o "$dir/$format"
     done
 }
 
 # On a Mac each format has a file of its own, with only what it needs.
-mac_parts() { case $1 in vst3) echo drip files ;; clap) echo drip inner clap files ;; au) echo drip inner au au_view files ;; esac; }
+mac_parts() { case $1 in vst3) echo drip files ;; clap) echo drip inner clap files ;; au) echo drip inner au au_view files ;; app) echo drip inner files app app_mac ;; esac; }
 mac_exports() { case $1 in vst3) echo _GetPluginFactory _bundleEntry _bundleExit ;; clap) echo _clap_entry ;; au) echo _DripAudioUnit ;; esac; }
 # A host may load more than one of them, and all share its list of class names.
 own_view() { echo "-DDripSynthEditorView_1=DripSynthEditorView_$1_1"; }
@@ -167,11 +197,14 @@ mac() {
     empty_library objc /usr/lib/libobjc.A.dylib > "$lib/objc.tbd"
     empty_library CoreFoundation /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation > "$lib/CoreFoundation.tbd"
     empty_library AudioToolbox /System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox > "$lib/AudioToolbox.tbd"
-    mac_half arm64 aarch64 arm64
+    empty_library CoreMIDI /System/Library/Frameworks/CoreMIDI.framework/Versions/A/CoreMIDI > "$lib/CoreMIDI.tbd"
+    mac_half arm64 aarch64 arm64 &
+    local other=$!
     mac_half x64 x86_64 x86_64
+    wait $other
     mkdir -p "$work/mac"
     local format
-    for format in vst3 clap au; do llvm-lipo-18 -create "$work/mac-arm64/$format" "$work/mac-x86_64/$format" -output "$work/mac/$format"; done
+    for format in vst3 clap au app; do llvm-lipo-18 -create "$work/mac-arm64/$format" "$work/mac-x86_64/$format" -output "$work/mac/$format"; done
     mac_bundles "$work/mac"
 }
 
@@ -180,17 +213,17 @@ mac_here() {
     mkdir -p "$dir"
     blood_build --emit staticlib -o "$dir/core.a"
     local format part one
-    for format in vst3 clap au; do
+    for format in vst3 clap au app; do
         local files=(plugin/window_mac.m)
         for part in $(mac_parts $format); do
             for one in plugin/"$part".[cm]; do [[ ! -f $one ]] || files+=("$one"); done
         done
-        clang -O2 $warn -Wno-four-char-constants -fvisibility=hidden -bundle -I"$work" $(own_view $format) "${files[@]}" "$dir/core.a" \
-            $(printf -- '-Wl,-exported_symbol,%s ' $(mac_exports $format)) \
-            -framework Cocoa -framework QuartzCore -framework AudioToolbox -o "$dir/$format"
+        clang -O2 $warn -Wno-four-char-constants -fvisibility=hidden -I"$work" $(own_view $format) "${files[@]}" "$dir/core.a" \
+            $(if [[ $format != app ]]; then echo -bundle $(printf -- '-Wl,-exported_symbol,%s ' $(mac_exports $format)); fi) \
+            -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework CoreMIDI -o "$dir/$format"
     done
     mac_bundles "$dir"
-    for one in out/drip.vst3 out/clap/mac/drip.clap out/drip.component; do codesign --force --sign - "$one"; done
+    for one in out/drip.vst3 out/clap/mac/drip.clap out/drip.component out/app/mac/drip.app; do codesign --force --sign - "$one"; done
 }
 
 case ${1:-} in

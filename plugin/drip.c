@@ -41,7 +41,7 @@ enum {
     EARLY_PARAMS = PARAMS + (MIDI_END - MIDI_BEND), ALL_PARAMS = EARLY_PARAMS + 16 * CCS,
     // The deep values come after those. A slot counts the parameters and then all deep values.
     DEEP_FIRST = 4000, DEEP = 5384, SLOTS = PARAMS + DEEP,
-    SETTINGS = 198, S_CHANNEL = 0, QUEUES = 512,
+    SETTINGS = 198, S_CHANNEL = 0, S_FOUND = 9, QUEUES = 512,
     TELEMETRY = 480, RECTS = 512, NOTES = 64, BEND = -1,
     DRUMS = 11,  // kinds of drums, each with an output of its own
     CHUNK = 512, // samples to render at once, a multiple of what the engine renders at once
@@ -87,6 +87,10 @@ typedef struct Drip {
     atomic_bool active;
     atomic_int skin; // how the panel looks; the sound never sees it
     bool inner;      // `inner.c` drives this one, so no host tells the panel what it automates
+
+    // Without a host drip is a program of its own, and this is told which keyboard the person picks.
+    void (*picked)(void *who, int input);
+    void *who;
 
     // The settings, on their way to the sound and, when a knob was taught, back to the panel.
     atomic_int rules[SETTINGS];
@@ -1172,6 +1176,7 @@ static void editor_drain(Editor *e) {
         if (kind == 6) atomic_store(&d->skin, id), quiet = true;
         if (kind == 7 && id >= 0 && id < SETTINGS) rule(d, id, (int)out[1]), quiet = true;
         if (kind == 8) atomic_store(&d->learn, id);
+        if (kind == 9 && d->picked) d->picked(d->who, id);
         if (kind == 11) e->wish = 1;
         if (kind == 12) e->wish = 1 + id;
         if (kind == 13) drag = id;
@@ -1275,7 +1280,7 @@ Drawn editor_tick(Editor *e) {
     int count = drip_panel_frame(&e->panel, e->front, n, e->back, n, e->w, e->h, (float)(dt > 0.05 ? 0.05 : dt < 0 ? 0 : dt), e->telemetry, TELEMETRY, e->rects, RECTS);
     if (e->window) {
         window_cursor(e->window, drip_panel_cursor(&e->panel));
-        window_letters(e->window, drip_panel_typing(&e->panel));
+        window_letters(e->window, !e->drip->picked && drip_panel_typing(&e->panel)); // a program of its own has them anyway
     }
     editor_drain(e);
     book_follow(e, now);
@@ -1603,6 +1608,74 @@ void drip_pick(Steinberg_Vst_IComponent *component, double value) {
     hear(d, NULL, 0);
 }
 void drip_unload(void) { book_share(NULL, 0, 0); }
+
+// ---- for the program of its own
+
+void drip_alone(Steinberg_Vst_IComponent *component, void (*picked)(void *who, int input), void *who) {
+    Drip *d = OF(Drip, component, component);
+    d->picked = picked, d->who = who;
+}
+
+void drip_inputs(Steinberg_Vst_IComponent *component, const char (*names)[INNER_NAME], int count, int picked) {
+    Drip *d = OF(Drip, component, component);
+    int found = 0;
+    for (int i = 0; i < count; i++) {
+        const uint8_t *name = (const uint8_t *)names[i];
+        size_t length = strlen(names[i]);
+        if (d->editor) drip_panel_input(&d->editor->panel, i + 1, name, length);
+        if (!found && (!picked || picked == i + 1)) found = drip_midi_profile(name, length);
+    }
+    if (found < 0) found = 0;
+    if (found != atomic_load(&d->rules[S_FOUND])) {
+        rule(d, S_FOUND, found);
+        editor_rule(d->editor, S_FOUND, found);
+    }
+    if (d->editor) drip_panel_link(&d->editor->panel, 5, count, picked);
+}
+
+void drip_bytes(Steinberg_Vst_IComponent *component, const unsigned char *bytes, size_t length, double time) {
+    Drip *d = OF(Drip, component, component);
+    drip_midi_time(d->ears, time);
+    if (length) drip_midi_bytes(d->ears, bytes, length, time);
+    hear(d, NULL, 0);
+}
+
+void drip_quiet(Steinberg_Vst_IComponent *component) {
+    Drip *d = OF(Drip, component, component);
+    drip_midi_quiet(d->ears);
+    hear(d, NULL, 0);
+}
+
+bool drip_press(Steinberg_Vst_IComponent *component, int place, int letter, bool down, bool again) {
+    Editor *e = OF(Drip, component, component)->editor;
+    if (!e) return false;
+    int waits = drip_panel_typing(&e->panel);
+    bool used = true;
+    if (down && waits == 2) { // the settings ask for a key, and 127 is one that drip can't use
+        if (!again) drip_panel_type(&e->panel, letter == 27 || letter == 8 ? letter : place ? place : 127);
+    } else if (down && waits == 1) {
+        // A letter drip can't write must not play a note, nor an arrow change the sound.
+        drip_panel_type(&e->panel, letter);
+    } else if (!place) {
+        used = false;
+    } else if (!again) {
+        used = drip_panel_key(&e->panel, place, down);
+    }
+    editor_drain(e);
+    return used;
+}
+
+void drip_undo(Steinberg_Vst_IComponent *component, bool redo) {
+    Editor *e = OF(Drip, component, component)->editor;
+    if (!e) return;
+    drip_panel_command(&e->panel, redo);
+    editor_drain(e);
+}
+
+uint32_t drip_corner(Steinberg_Vst_IComponent *component) {
+    Editor *e = OF(Drip, component, component)->editor;
+    return e && e->front ? e->front[0] : 0xFF202020;
+}
 
 #if defined(_WIN32)
 EXPORT bool InitDll(void) { return true; }

@@ -7,13 +7,16 @@
     <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
     <volume-check><allowed-os-versions><os-version min="15.0"/></allowed-os-versions></volume-check>
     <choices-outline>
+        <line choice="app"/>
         <line choice="vst3"/>
         <line choice="au"/>
         <line choice="clap"/>
     </choices-outline>
+    <choice id="app" title="drip" description="The app, to play without a music program."><pkg-ref id="synth.drip.app.pkg"/></choice>
     <choice id="vst3" title="VST3" description="For most music programs."><pkg-ref id="synth.drip.vst3.pkg"/></choice>
     <choice id="au" title="Audio Unit" description="For Logic, GarageBand and MainStage."><pkg-ref id="synth.drip.au.pkg"/></choice>
     <choice id="clap" title="CLAP" description="For Bitwig, REAPER, FL Studio and others."><pkg-ref id="synth.drip.clap.pkg"/></choice>
+    <pkg-ref id="synth.drip.app.pkg" version="VERSION">app.pkg</pkg-ref>
     <pkg-ref id="synth.drip.vst3.pkg" version="VERSION">vst3.pkg</pkg-ref>
     <pkg-ref id="synth.drip.au.pkg" version="VERSION">au.pkg</pkg-ref>
     <pkg-ref id="synth.drip.clap.pkg" version="VERSION">clap.pkg</pkg-ref>

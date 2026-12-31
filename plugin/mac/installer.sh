@@ -1,9 +1,9 @@
 #!/bin/bash
 # Makes the Mac installer. Only runs on a Mac.
 #
-#   plugin/mac/installer.sh FOLDER FILE.pkg    FOLDER holds the signed drip.vst3, drip.component and drip.clap
+#   plugin/mac/installer.sh FOLDER FILE.pkg    FOLDER holds the signed drip.vst3, drip.component, drip.clap and drip.app
 #
-# It installs for one person, in their own Library, so it asks for no password and replaces a copy
+# It installs for one person, in their own Library and Applications, so it asks for no password and replaces a copy
 # they put there by hand.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,13 +21,14 @@ part() { # name, bundle, folder
     plutil -replace 0.BundleIsRelocatable -bool NO "$work/$1.plist"
     plutil -replace 0.BundleIsVersionChecked -bool NO "$work/$1.plist"
     pkgbuild --quiet --root "$work/$1" --component-plist "$work/$1.plist" --identifier "synth.drip.$1.pkg" \
-        --version "$version" --install-location "/Library/Audio/Plug-Ins/$3" "$work/parts/$1.pkg"
+        --version "$version" --install-location "$3" "$work/parts/$1.pkg"
 }
 
 from=$1
-part vst3 drip.vst3 VST3
-part au drip.component Components
-part clap drip.clap CLAP
+part vst3 drip.vst3 /Library/Audio/Plug-Ins/VST3
+part au drip.component /Library/Audio/Plug-Ins/Components
+part clap drip.clap /Library/Audio/Plug-Ins/CLAP
+part app drip.app /Applications
 cp "$here/installer.html" "$work/words/welcome.html"
 cp "$here/installed.html" "$work/words/conclusion.html"
 sed "s/VERSION/$version/" "$here/installer.xml" > "$work/installer.xml"

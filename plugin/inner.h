@@ -112,4 +112,15 @@ void drip_put(Steinberg_Vst_IComponent *component, uint32_t id, double value); /
 void drip_pick(Steinberg_Vst_IComponent *component, double value); // another sound with all its knobs, while no sound is made
 void drip_unload(void);
 
+// And these for app.c, where drip is a program of its own.
+void drip_alone(Steinberg_Vst_IComponent *component, void (*picked)(void *who, int input), void *who); // 0 is all of them
+void drip_inputs(Steinberg_Vst_IComponent *component, const char (*names)[INNER_NAME], int count, int picked); // the keyboards
+void drip_bytes(Steinberg_Vst_IComponent *component, const unsigned char *bytes, size_t length, double time); // MIDI, between two blocks
+void drip_quiet(Steinberg_Vst_IComponent *component); // lets go of every key a keyboard holds, between two blocks
+// `place` is a key by where it is, as the sign it has on an American keyboard, or 1 to 4 for the
+// arrows. `letter` is what it writes, or 8, 13 and 27. 0 is one that drip doesn't know.
+bool drip_press(Steinberg_Vst_IComponent *component, int place, int letter, bool down, bool again);
+void drip_undo(Steinberg_Vst_IComponent *component, bool redo);
+uint32_t drip_corner(Steinberg_Vst_IComponent *component); // the colour around the case, 0xAABBGGRR
+
 #endif

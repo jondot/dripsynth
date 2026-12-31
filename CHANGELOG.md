@@ -1,5 +1,11 @@
 # What changed
 
+## 1.5.0
+
+- drip is a desktop app now, for Mac, Windows and Linux. Open it and play: no music program and no browser needed
+- It plays through your loudspeakers with little delay, hears every MIDI keyboard you plug in, and comes back as you left it
+- The Mac installer brings the app along with the plugins
+
 ## 1.4.1
 
 - An installer for the Mac. It puts the VST3, the Audio Unit and the CLAP where your music programs look, so there is nothing to copy and nothing to type in Terminal

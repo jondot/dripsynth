@@ -88,10 +88,10 @@ jobs:
       - name: Systems from 2021 on must be able to load it
         if: matrix.make == 'linux'
         run: |
-          newest=$(objdump -T out/drip.vst3/Contents/*-linux/drip.so out/clap/*/drip.clap | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          newest=$(objdump -T out/drip.vst3/Contents/*-linux/drip.so out/clap/*/drip.clap out/app/linux/drip-* | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
           echo "$newest"
           [[ $(printf '%s\n' "$newest" GLIBC_2.34 | sort -V | tail -1) == GLIBC_2.34 ]]
-      - run: tar -C out -cf part.tar $(cd out && ls -d drip.html drip.vst3 drip.component clap work/drip.h work/version.h 2>/dev/null)
+      - run: tar -C out -cf part.tar $(cd out && ls -d drip.html drip.vst3 drip.component clap app work/drip.h work/version.h 2>/dev/null)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "part-${{ matrix.part }}", path: part.tar, retention-days: 3 }
 
@@ -139,19 +139,34 @@ jobs:
                           mv "$one" "clap-${name/aarch64/arm64}"
                       done
                   fi
-                  rm -rf clap work
+                  rm -rf clap app work
                   zip -qry "$GITHUB_WORKSPACE/get/drip-$system.zip" *
               )
           }
           pack windows windows
           pack mac mac
-          plugin/mac/installer.sh pack/mac get/drip-mac-installer.pkg
           pack linux linux linux-arm
+
+          mkdir apps
+          for part in windows mac linux linux-arm; do tar -C apps -xf "parts/part-$part/part.tar" app; done
+          cd apps/app
+          cp ../../.github/APP.txt windows/README.txt
+          cp ../../.github/APP.txt linux/README.txt
+          codesign --force --sign - mac/drip.app
+          codesign --verify --strict --verbose mac/drip.app
+          (cd windows && zip -qr ../../../get/drip-app-windows.zip *)
+          (cd mac && zip -qry ../../../get/drip-app-mac.zip drip.app)
+          mv linux drip
+          COPYFILE_DISABLE=1 tar -czf ../../get/drip-app-linux.tar.gz drip
+          cd ../..
+          cp -R apps/app/mac/drip.app pack/mac/
+          plugin/mac/installer.sh pack/mac get/drip-mac-installer.pkg
           tar -C get -xf parts/part-app/part.tar drip.html
           cd get
           shasum -a 256 drip* > SHA256SUMS.txt
           cat SHA256SUMS.txt
           for z in *.zip; do unzip -l "$z"; done
+          tar -tzf drip-app-linux.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: drip, path: get }
 
@@ -208,7 +223,7 @@ jobs:
           if [[ $file == *.zip ]]; then 7z x -ochecker "checker/$file" > /dev/null; else tar -C checker -xzf "checker/$file"; fi
           "$(find checker -type f \( -name clap-validator -o -name clap-validator.exe \))" validate "$plugin" | tee log.txt
           grep -q ' 0 failed' log.txt
-      - name: The Mac installer must put the same plugins in place, ready to load
+      - name: The Mac installer must put the same files in place, ready to load
         if: startsWith(matrix.on, 'macos')
         run: |
           plugins=~/Library/Audio/Plug-Ins
@@ -220,12 +235,59 @@ jobs:
           xattr -rw com.apple.quarantine "$mark" "$plugins/VST3/drip.vst3"
           xattr -w com.apple.quarantine "$mark" get/drip-mac-installer.pkg
           installer -pkg get/drip-mac-installer.pkg -target CurrentUserHomeDirectory
-          for one in VST3/drip.vst3 Components/drip.component CLAP/drip.clap; do
-              diff -r "it/${one#*/}" "$plugins/$one"
-              codesign --verify --strict "$plugins/$one"
-              [[ $(stat -f %Su "$plugins/$one") == "$USER" ]]
-              if xattr -lr "$plugins/$one" | grep quarantine; then exit 1; fi
+          unzip -q get/drip-app-mac.zip -d it
+          for one in "$plugins"/{VST3/drip.vst3,Components/drip.component,CLAP/drip.clap} ~/Applications/drip.app; do
+              diff -r "it/$(basename "$one")" "$one"
+              codesign --verify --strict "$one"
+              [[ $(stat -f %Su "$one") == "$USER" ]]
+              if xattr -lr "$one" | grep quarantine; then exit 1; fi
           done
+      - name: The app must open, sound, and hear a keyboard
+        run: |
+          case $SYSTEM in
+              windows)
+                  7z x -oapp get/drip-app-windows.zip > /dev/null
+                  if [[ $RUNNER_ARCH == ARM64 ]]; then app=app/drip-arm64.exe; else app=app/drip.exe; fi
+                  $app --check | tee log.txt ;;
+              mac)
+                  # A program that is a keyboard, and plays all the time
+                  printf '%s\n' '#include <CoreMIDI/CoreMIDI.h>' '#include <unistd.h>' 'int main(void) {' \
+                      'MIDIClientRef c; MIDIEndpointRef e; MIDIClientCreate(CFSTR("t"), 0, 0, &c); MIDISourceCreate(c, CFSTR("test keys"), &e);' \
+                      'for (int i = 0; i < 200; i++, usleep(100000)) {' \
+                      'MIDIPacketList l = {1, {{0, 3, {0x90, 60, i % 2 ? 0 : 100}}}}; MIDIReceived(e, &l); } }' > keys.c
+                  clang -Wno-deprecated-declarations -framework CoreMIDI -framework CoreFoundation keys.c -o keys
+                  ./keys &
+                  sleep 1
+                  ~/Applications/drip.app/Contents/MacOS/drip --check | tee log.txt
+                  grep -q 'keyboards 1, notes from them [1-9]' log.txt
+                  open ~/Applications/drip.app
+                  sleep 6
+                  screencapture -x "$GITHUB_WORKSPACE/screen.png" || true
+                  pgrep -x drip
+                  osascript -e 'quit app id "synth.drip.app"' || true ;;
+              linux)
+                  sudo apt-get install -qy --no-install-recommends xvfb xauth
+                  tar -xzf get/drip-app-linux.tar.gz
+                  # Keyboards and loudspeakers that aren't there, where the system has such things
+                  if sudo apt-get install -qy --no-install-recommends "linux-modules-extra-$(uname -r)" alsa-utils > /dev/null &&
+                      sudo modprobe snd-virmidi && sudo modprobe snd-dummy; then
+                      sudo chmod a+rw /dev/snd/*
+                      cat /proc/asound/cards
+                      keys=$(amidi -l | awk '/^IO/ {print $2; exit}')
+                      (for i in $(seq 100); do amidi -p "$keys" -S '90 3C 64' || true; sleep 0.1; amidi -p "$keys" -S '90 3C 00' || true; done) &
+                  fi
+                  drip/install.sh
+                  xvfb-run -a ~/.local/bin/drip-synth --check | tee log.txt
+                  if [[ -n ${keys:-} ]]; then grep -q 'notes from them [1-9]' log.txt; fi
+                  drip/install.sh remove
+                  [[ ! -e ~/.local/bin/drip-synth ]] ;;
+          esac
+          grep -q '^sound ok' log.txt
+          grep -q '^picture ok' log.txt
+          grep -q '^memory ok' log.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(matrix.on, 'macos')
+        with: { name: "screen-${{ matrix.on }}", path: screen.png, if-no-files-found: ignore, retention-days: 3 }
       - name: Check the Audio Units
         if: startsWith(matrix.on, 'macos')
         run: |
