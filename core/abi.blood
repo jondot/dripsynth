@@ -86,6 +86,12 @@ pub fn c_panel_init(mut p: Panel) { p.init() }
 @export("drip_panel_pointer")
 pub fn c_panel_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) { p.pointer(kind, x, y, delta, fine) }
 
+/// A finger on glass, before it goes to `drip_panel_pointer`: any number of them can hold keys and
+/// pads at once. `kind` is 0 to move, 1 to press and 2 to let go. Returns 1 when the panel took it, and
+/// only one that it did not take is a pointer.
+@export("drip_panel_touch")
+pub fn c_panel_touch(mut p: Panel, id: i32, kind: i32, x: f32, y: f32) -> i32 { if p.finger(id, kind, x, y) { 1 } else { 0 } }
+
 @export("drip_panel_key")
 pub fn c_panel_key(mut p: Panel, code: i32, down: i32) -> i32 { p.key(code, down) }
 
@@ -95,7 +101,7 @@ pub fn c_panel_blur(mut p: Panel) { p.blur() }
 @export("drip_panel_param")
 pub fn c_panel_param(mut p: Panel, id: i32, value: f32) { p.param(id, value) }
 
-/// Puts on a skin: 0 for plastic, 1 for fm 83, 2 for poly 84, 3 for drip, 4 for walnut. It never changes the sound.
+/// Puts on a skin: 0 for plastic, 1 for fm 83, 2 for poly 84, 3 for drip, 4 for walnut, 5 for anime, 6 for washi, 7 for gold. It never changes the sound.
 @export("drip_panel_skin")
 pub fn c_panel_skin(mut p: Panel, skin: i32) { p.wear(skin) }
 

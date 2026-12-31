@@ -1,0 +1,98 @@
+/// Many fingers at once. Each one that lands on a key of the piano or a pad of the drum machine holds
+/// that note by itself, so chords work, and one more hand is free for the knobs and the patterns.
+namespace drip
+
+@repr(C)
+@derive(Copy)
+pub struct Finger {
+    /// Whose it is, plus one, or 0 while nobody holds a note with it.
+    id: i32,
+    note: i32,
+    /// The piano key it is on, or the pad, counting on from `ON_PADS`.
+    on: i32,
+}
+
+const ON_PADS: i32 = 100
+const NO_FINGER: Finger = Finger { id: 0, note: 0, on: 0 }
+
+/// True once it was used up here.
+fn Panel.finger(mut p: Panel, id: i32, kind: i32, x: f32, y: f32) -> bool {
+    if id < 0 || id > 1000000 || !std.f32.is_finite(x) || !std.f32.is_finite(y) { return false }
+    let at = p.finger_at(id + 1)
+    if kind == DOWN || kind == DOUBLE {
+        if at >= 0 { p.lift_finger(at.to_u64()) }
+        return p.land(id, x, y)
+    }
+    if at < 0 { return false }
+    let i = at.to_u64()
+    if kind == UP { p.lift_finger(i) }
+    if kind == MOVE {
+        // it slides from key to key, and holds the last one when it leaves them
+        let to = p.sounding_at(x, y)
+        if to >= 0 && to != p.fingers[i].on {
+            p.lift_finger(i)
+            p.hold(i, id, to, y)
+        }
+    }
+    true
+}
+
+fn Panel.finger_at(p: Panel, id: i32) -> i32 {
+    for i in 0..10 { if p.fingers[i].id == id { return i.to_i32() } }
+    -1
+}
+
+/// The key of the piano at a point, or the pad, or -1.
+fn Panel.sounding_at(p: Panel, x: f32, y: f32) -> i32 {
+    if drumming(p.deep) {
+        if p.band.making > 0 && within(x, y, KEEP_X, KEEP_Y, KEEP_W, KEEP_H) { return -1 }
+        let k = piece_at(x, y)
+        return if k >= 0 && k < 12 && PADS[k.to_u64()] >= 0 { ON_PADS + k } else { -1 }
+    }
+    let i = p.thing_at(x, y)
+    if i >= W_KEY.to_i32() && i < W_LIB.to_i32() { i - W_KEY.to_i32() } else { -1 }
+}
+
+fn Panel.land(mut p: Panel, id: i32, x: f32, y: f32) -> bool {
+    // a panel that lies open covers what is under it
+    if p.open > 0 && (p.hand > 0 || y < SHEET_Y + SHEET_H + 3.0) { return false }
+    let on = p.sounding_at(x, y)
+    if on < 0 { return false }
+    let free = p.finger_at(0)
+    if free >= 0 { p.hold(free.to_u64(), id, on, y) }
+    true
+}
+
+fn Panel.hold(mut p: Panel, i: u64, id: i32, on: i32, y: f32) {
+    let note = 48 + on + p.shift()
+    let vel = 0.85f32
+    if on >= ON_PADS {
+        let k = (on - ON_PADS).to_u64()
+        let d = piece(k)
+        let lane = PADS[k]
+        p.pads.lane = lane
+        note = LANE_NOTES[lane.to_u64()]
+        // harder towards the top, as with the mouse
+        vel = std.f32.clamp(1.0 - (y - d.y - 10.0) / (d.h - 20.0) * 0.7, 0.3, 1.0)
+    }
+    p.awake_at = p.time
+    p.fingers[i] = Finger { id: id + 1, note, on }
+    p.send(EV_ON, note, vel)
+}
+
+/// Whether a finger is on this key or pad.
+fn Panel.fingered(p: Panel, on: i32) -> bool {
+    for i in 0..10 { if p.fingers[i].id > 0 && p.fingers[i].on == on { return true } }
+    false
+}
+
+/// Lets go, unless another finger still holds the same note.
+fn Panel.lift_finger(mut p: Panel, i: u64) {
+    let note = p.fingers[i].note
+    if p.fingers[i].id == 0 { return }
+    p.fingers[i] = NO_FINGER
+    for k in 0..10 { if p.fingers[k].id > 0 && p.fingers[k].note == note { return } }
+    p.send(EV_OFF, note, 0.0)
+}
+
+fn Panel.lift_fingers(mut p: Panel) { for i in 0..10 { p.lift_finger(i) } }

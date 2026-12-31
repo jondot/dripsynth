@@ -38,7 +38,7 @@ fn draw_cap(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, turn: f32, tone: R
     let dark = k.dark
     let s = c.s
     soft_box(mut fb, c, x - r + 1.0, y - r + 4.0, r * 2.0 - 2.0, r * 2.0 - 1.0, r, 6.0, dark, 0.45)
-    let skirt = if c.skin == PLASTIC || c.skin == JUNO || c.skin == WALNUT { ROCKER } else { mix(z.key, dark, 0.25) }
+    let skirt = if c.skin == PLASTIC || c.skin == JUNO || c.skin == WALNUT || c.skin == GILT { ROCKER } else { mix(z.key, dark, 0.25) }
     paint(mut fb, c, x - r - 1.0, y - r - 1.0, x + r + 1.0, y + r + 1.0) { px, py =>
         let dx = px - x
         let dy = py - y

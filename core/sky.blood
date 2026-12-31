@@ -1,0 +1,234 @@
+/// What the anime skin is painted with: clouds, stars and flames, in tones with hard edges.
+namespace drip
+
+/// Where a painting ends: a box with round corners.
+@derive(Copy)
+struct Frame { cx: f32, cy: f32, hw: f32, hh: f32, r: f32 }
+
+/// The tones of a cloud, from its light to its shadow, and the haze that it stands in.
+@derive(Copy)
+struct Cloud { high: Rgb, mid: Rgb, low: Rgb, haze: Rgb }
+
+/// Noise without corners, from 0 to 1.
+@inline(always)
+fn soft_noise(x: f32, y: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iy = std.f32.floor(y)
+    let u = x - ix
+    let v = y - iy
+    let a = u * u * (3.0 - 2.0 * u)
+    let b = v * v * (3.0 - 2.0 * v)
+    let top = noise_at(ix, iy) * (1.0 - a) + noise_at(ix + 1.0, iy) * a
+    let low = noise_at(ix, iy + 1.0) * (1.0 - a) + noise_at(ix + 1.0, iy + 1.0) * a
+    top * (1.0 - b) + low * b + 0.5
+}
+
+/// The same with smaller and smaller detail in it.
+@inline(always)
+fn rough(x: f32, y: f32) -> f32 { soft_noise(x, y) * 0.56 + soft_noise(x * 2.1 + 17.0, y * 2.1 + 5.0) * 0.28 + soft_noise(x * 4.3 + 3.0, y * 4.3 + 29.0) * 0.16 }
+
+/// A number from 0 to 1 that always belongs to the same place in a row.
+@inline(always)
+fn chance(i: f32) -> f32 {
+    let q = (sin_turn(i * 0.27183 + 0.113) + 1.0) * 437.585
+    q - std.f32.floor(q)
+}
+
+/// A tall summer cloud that stands on `floor`: round heaps from the back to the front, each lit from
+/// the upper left. `size` is how large a heap gets.
+fn heap_cloud(mut fb: [u32], c: Canvas, f: Frame, x: f32, floor: f32, w: f32, h: f32, size: f32, seed: f32, k: Cloud) {
+    let s = c.s
+    let n = 44i32
+    for i in 0..n {
+        let t = (i.to_f32() + 0.5) / n.to_f32()
+        let r = size * (0.4 + t * 0.36 + chance(seed + i.to_f32() * 1.7) * 0.42)
+        // narrow at the top, wide at the foot
+        let wide = w * 0.5 * std.f32.sqrt(t) * (0.75 + 0.25 * t)
+        let px0 = x + (chance(seed * 3.1 + i.to_f32()) * 2.0 - 1.0) * wide
+        let py0 = floor - (h - r) * (1.0 - t)
+        paint(mut fb, c, px0 - r * 1.3, py0 - r * 1.3, px0 + r * 1.3, py0 + r * 1.3) { px, py =>
+            let out = box_distance(px, py, f.cx, f.cy, f.hw, f.hh, f.r)
+            let dx = px - px0
+            let dy = py - py0
+            let bump = soft_noise(px / size * 1.9 + seed, py / size * 1.9) * 0.72 + soft_noise(px / size * 4.4, py / size * 4.4 + seed) * 0.28 - 0.5
+            let d = length(dx, dy) - r * (1.0 + bump * 0.34)
+            if d > 1.0 || out > 1.0 { (k.low, 0.0) } else {
+                let light = (-dx * 0.46 - dy * 0.88) / r + bump * 0.5
+                let down = unit((py - floor + h) / (h + size * 0.5))
+                let high = mix(k.high, k.mid, down * 0.6)
+                let col = mix(k.low, k.mid, unit(0.5 + (light + 0.02) * r * 0.16))
+                col = mix(col, high, unit(0.5 + (light - 0.44) * r * 0.2))
+                col = mix(col, k.haze, down * down * 0.8)
+                // each heap runs out into the ones below it
+                (col, cover(d, s) * cover(out, s) * unit((r * 0.85 - dy) / (r * 0.7)))
+            }
+        }
+    }
+}
+
+/// Small stars all over a part of the sky.
+fn dust(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, n: i32, seed: f32) {
+    for i in 0..n {
+        let k = i.to_f32() + seed
+        let big = chance(k * 2.3)
+        fill_circle(mut fb, c, x + chance(k) * w, y + chance(k * 1.9 + 7.0) * h, 0.5 + big * big * 0.9, WHITE, 0.35 + big * 0.55)
+    }
+}
+
+/// The power around whoever plays: tongues of flame that climb, and lines that rush outwards.
+fn aura(mut fb: [u32], c: Canvas, x: f32, y: f32, loud: f32, time: f32) {
+    if loud < 0.12 { return }
+    let k = 0.42 + 0.58 * unit(loud * 1.4)
+    let s = c.s
+    // it changes on a beat of its own, twelve drawings a second, as film does
+    let frame = std.f32.floor(time * 12.0)
+    for i in 0..14 {
+        let a = (i.to_f32() + chance(frame + i.to_f32() * 3.0) * 0.8) / 14.0
+        let ux = sin_turn(a)
+        let uy = sin_turn(a + 0.25)
+        let near = 98.0 + chance(frame * 1.3 + i.to_f32()) * 16.0
+        let long = 14.0 + chance(frame * 2.1 + i.to_f32() * 5.0) * 34.0 * k
+        line(mut fb, c, x + ux * near, y - 8.0 + uy * near, x + ux * (near + long), y - 8.0 + uy * (near + long), 2.0, WHITE, 0.85 * k - 0.2)
+    }
+    paint(mut fb, c, x - 104.0, y - 134.0, x + 104.0, y + 74.0) { px, py =>
+        let dx = (px - x) / 62.0
+        let dy = (py - y + 13.0) / 76.0
+        let q = length(dx, dy)
+        if q > 1.75 { (WHITE, 0.0) } else {
+            let up = unit(-dy / (q + 0.01) * 0.5 + 0.5)
+            // tongues: the angle, bent by how far out it is so that they all lean upwards
+            let turn = (std.f32.atan2(dx, -dy) * 0.15915494) * (1.0 + (q - 1.0) * 0.55) * 17.0
+            let cell = std.f32.floor(turn + 0.5)
+            let tip = 1.0 - (turn - cell).abs() * 2.0
+            let tall = 0.35 + 0.65 * chance(cell * 1.37 + std.f32.floor(time * 12.0) * 0.61)
+            let edge = 0.9 + k * (0.1 + tip * tall * (0.16 + up * 0.44))
+            let d = (q - edge) * 62.0
+            let col = mix(rgb(255.0, 78.0, 152.0), rgb(255.0, 208.0, 74.0), cover(d + 7.0 * k, s))
+            col = mix(col, rgb(255.0, 250.0, 214.0), cover(d + 17.0 * k, s))
+            (col, cover(d, s) * 0.96)
+        }
+    }
+}
+
+/// Words as on a sticker: white, with ink all around them.
+fn sticker(mut fb: [u32], c: Canvas, words: str, x: f32, y: f32, size: f32, pen: f32) {
+    text(mut fb, c, words, x, y, size, pen + 3.4, INK, 1.0)
+    text(mut fb, c, words, x, y, size, pen, WHITE, 1.0)
+}
+
+fn sticker_mid(mut fb: [u32], c: Canvas, words: str, x: f32, y: f32, size: f32, pen: f32) {
+    text_mid(mut fb, c, words, x, y, size, pen + 3.4, INK, 1.0)
+    text_mid(mut fb, c, words, x, y, size, pen, WHITE, 1.0)
+}
+
+/// Gold dust that sinks through the light of the screen, and now and then a glint.
+fn gold_air(mut fb: [u32], c: Canvas, time: f32) {
+    for i in 0..26 {
+        let k = i.to_f32()
+        let down = time * (0.022 + chance(k * 1.7) * 0.03) + chance(k * 3.1)
+        let v = down - std.f32.floor(down)
+        let x = 78.0 + chance(k * 5.3) * 520.0 + sin_turn(time * 0.07 + chance(k)) * 9.0
+        let y = 64.0 + v * 214.0
+        let turn = 0.5 + 0.5 * sin_turn(time * (0.3 + chance(k * 2.3) * 0.4) + chance(k * 7.0))
+        let a = unit(v * 8.0) * unit((1.0 - v) * 5.0) * (0.12 + turn * turn * 0.6)
+        fill_circle(mut fb, c, x, y, 0.6 + chance(k * 9.1) * 0.9, rgb(255.0, 214.0, 120.0), a)
+    }
+    for i in 0..3 {
+        let round = time / 3.4 + i.to_f32() / 3.0
+        let n = std.f32.floor(round)
+        let t = round - n
+        let up = unit(1.0 - (t - 0.2).abs() * 5.0)
+        if up > 0.0 {
+            let x = 84.0 + chance(n * 3.0 + i.to_f32()) * 500.0
+            let y = 72.0 + chance(n * 7.0 + i.to_f32() * 2.0) * 84.0
+            fill_spark(mut fb, c, x, y, 2.0 + up * 5.0, rgb(255.0, 240.0, 196.0), up * 0.9)
+        }
+    }
+}
+
+/// What moves in the sky of the screen: stars that twinkle, one that falls, and fireflies.
+fn evening_air(mut fb: [u32], c: Canvas, time: f32) {
+    if c.skin == GILT { return gold_air(mut fb, c, time) }
+    if c.skin != ANIME { return }
+    let stars: [[f32; 3]; 5] = [[80.0, 84.0, 7.0], [246.0, 74.0, 5.0], [262.0, 128.0, 8.0], [76.0, 150.0, 4.6], [414.0, 70.0, 5.0]]
+    for i in (if c.groove { 3u64 } else { 0u64 })..5 {
+        let beat = 0.72 + 0.28 * sin_turn(time * 0.4 + i.to_f32() * 0.37)
+        fill_spark(mut fb, c, stars[i][0], stars[i][1], stars[i][2] * beat, rgb(255.0, 248.0, 222.0), 0.95)
+    }
+    // every few seconds one falls
+    let round = time / 4.6
+    let t = (round - std.f32.floor(round)) * 4.6
+    if t < 0.8 {
+        let from = 330.0 + chance(std.f32.floor(round)) * 230.0
+        let x = from - t * 190.0
+        let y = 66.0 + t * 100.0
+        let a = unit((0.8 - t) * 4.0) * unit(t * 8.0)
+        line(mut fb, c, x + 46.0, y - 24.0, x, y, 1.4, rgb(150.0, 220.0, 255.0), 0.5 * a)
+        line(mut fb, c, x + 22.0, y - 11.5, x, y, 2.2, WHITE, 0.9 * a)
+        fill_spark(mut fb, c, x, y, 7.0, WHITE, a)
+    }
+    for i in 0..9 {
+        let k = i.to_f32()
+        let up = time * (0.05 + chance(k) * 0.05) + chance(k * 3.0)
+        let v = up - std.f32.floor(up)
+        let x = 74.0 + chance(k * 5.0 + std.f32.floor(up)) * (if c.groove { 520.0 } else { 190.0 }) + sin_turn(time * 0.13 + k * 0.3) * 9.0
+        let y = 276.0 - v * 110.0
+        let a = unit(v * 6.0) * unit((1.0 - v) * 3.0) * (0.55 + 0.45 * sin_turn(time * 0.7 + k * 0.21))
+        glow(mut fb, c, x, y, 7.0, rgb(255.0, 222.0, 110.0), 0.7 * a)
+        fill_circle(mut fb, c, x, y, 1.3, rgb(255.0, 250.0, 200.0), a)
+    }
+}
+
+/// A headband of the washi skin: a hachimaki, a strip of white cotton with a red sun between
+/// the two signs of the word nihon, tied at one side.
+/// `half` is how far it is from its middle to the edge of the head.
+fn headband(mut fb: [u32], c: Canvas, x: f32, y: f32, half: f32, m: Mood) {
+    if c.skin != WASHI { return }
+    let s = c.s
+    let cloth = rgb(250.0, 246.0, 236.0)
+    let fold = rgb(206.0, 196.0, 180.0)
+    let red = rgb(204.0, 52.0, 40.0)
+    // the two ends blow in the wind
+    let kx = x + half + 9.0
+    let ky = y + 1.0
+    for i in 0..2 {
+        let wave = sin_turn(m.time * 0.45 + i.to_f32() * 0.3) * 3.4
+        let long = 27.0 - i.to_f32() * 6.0
+        let fall = -5.0 + i.to_f32() * 13.0
+        paint(mut fb, c, kx - 4.0, ky - 26.0, kx + 34.0, ky + 32.0) { px, py =>
+            let t = (px - kx) / long
+            let mid = ky + fall * t + sin_turn(t * 0.55 - m.time * 0.5 + i.to_f32() * 0.4) * 3.6 * t + wave * t * t - m.lean * 0.1 * t
+            let wide = 2.6 + unit(t) * 2.8
+            let d = std.f32.max((py - mid).abs() - wide, std.f32.max(-t, t - 1.0) * long)
+            (mix(cloth, fold, unit((py - mid) / wide * 0.7 + 0.1)), cover(d, s))
+        }
+    }
+    paint(mut fb, c, x - half - 1.0, y - 8.0, x + half + 1.0, y + 14.0) { px, py =>
+        let u = (px - x) / half
+        let mid = y + u * u * 5.6
+        let d = std.f32.max((py - mid).abs() - 5.6, (px - x).abs() - half)
+        // it goes round the head, so it gets darker at both sides
+        let v = (py - mid) / 5.6
+        let col = mix(cloth, fold, unit(u * u * u * u * 0.9 + unit(v - 0.45) * 0.9))
+        col = mix(col, fold, cover((py - mid + 2.6 - u * 1.6).abs() - 0.35, s) * 0.6 * unit(u.abs() * 3.0 - 0.7))
+        let under = std.f32.max((py - mid - 1.8).abs() - 5.6, (px - x).abs() - half)
+        (mix(rgb(40.0, 24.0, 20.0), col, cover(d, s)), std.f32.max(cover(d, s), cover(under, s) * 0.25))
+    }
+    fill_circle(mut fb, c, x, y, 4.5, red, 1.0)
+    // ni, the sun, and hon, the root: they lie on the curve of the band
+    let ink = rgb(34.0, 28.0, 32.0)
+    let q = x - half * 0.43
+    let v = y + 1.0
+    line(mut fb, c, q - 2.7, v - 4.0, q - 2.7, v + 4.0, 1.3, ink, 1.0)
+    line(mut fb, c, q + 2.7, v - 4.0, q + 2.7, v + 4.0, 1.3, ink, 1.0)
+    for i in 0..3 { line(mut fb, c, q - 2.7, v - 3.8 + i.to_f32() * 3.7, q + 2.7, v - 3.8 + i.to_f32() * 3.7, 1.1, ink, 1.0) }
+    let h = x + half * 0.43
+    line(mut fb, c, h, v - 4.6, h, v + 4.6, 1.3, ink, 1.0)
+    line(mut fb, c, h - 4.2, v - 2.1, h + 4.2, v - 2.1, 1.2, ink, 1.0)
+    line(mut fb, c, h - 0.3, v - 1.8, h - 4.2, v + 2.3, 1.2, ink, 1.0)
+    line(mut fb, c, h + 0.3, v - 1.8, h + 4.2, v + 2.3, 1.2, ink, 1.0)
+    line(mut fb, c, h - 1.8, v + 2.6, h + 1.8, v + 2.6, 1.1, ink, 1.0)
+    // the knot
+    ellipse(mut fb, c, kx - 1.0, ky, 4.4, 5.4, fold, 1.0)
+    ellipse(mut fb, c, kx - 1.6, ky - 0.7, 3.7, 4.6, cloth, 1.0)
+}

@@ -97,6 +97,8 @@ pub struct Panel {
     key_note: i32,
     /// The note each computer key started, plus one.
     keys: [i32; 128],
+    /// Every finger that holds a note on the glass.
+    fingers: [Finger; 10],
     /// The pitch a step goes back to when you switch it on again.
     memory: [f32; 16],
     focus: i32,
@@ -508,6 +510,7 @@ pub fn Panel.blur(mut p: Panel) {
     if p.open >= ADVANCED { p.drop_dial() } else if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     p.hand = 0
     p.release_key()
+    p.lift_fingers()
     for i in 0..128 {
         if p.keys[i] > 0 {
             let note = p.keys[i] - 1
@@ -664,6 +667,7 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
     l.add(if tele[6] > 0.5 { " host" } else { " bpm" })
     l.draw(mut fb, c, VIEW_R - l.width(7.0), 266.0, 7.0, 1.7, z.soft, 0.9)
 
+    evening_air(mut fb, c, p.time)
     if solo { draw_whale(mut fb, c, p.mood(tele), p.solo.spout, tele[428], p.solo.tail) } else { draw_mascot(mut fb, c, p.mood(tele)) }
     for i in 0..20 {
         let m = p.motes[i]
@@ -747,7 +751,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
             .Key => {
                 let note = 48 + d.index + shift
                 if note >= 0 && note < 128 { lit = tele[8 + note.to_u64()] }
-                if lit > 0.75 { down = true }
+                if lit > 0.75 || p.fingered(d.index) { down = true }
             }
             _ => {}
         }

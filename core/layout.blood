@@ -289,7 +289,7 @@ fn inside(w: Widget, x: f32, y: f32) -> bool {
 }
 
 /// Whether the patterns of the groove box take the place of something on the case.
-fn makes_room(i: u64) -> bool { i == W_TIME + 1 || i == W_TIME + 2 || i == W_ARP || i == W_CHORD || (i >= W_STEP && i < W_STEP + 16) || i == W_GRID }
+fn makes_room(i: u64) -> bool { (i >= W_STEP && i < W_STEP + 16) || i == W_GRID }
 
 const NO_WIDGET: Widget = Widget { kind: .Nothing, x: 0.0, y: 0.0, w: 0.0, h: 0.0, param: 0, index: 0, tone: Rgb { r: 0.0, g: 0.0, b: 0.0 } }
 

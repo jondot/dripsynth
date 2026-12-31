@@ -21,6 +21,7 @@ fn test_hall(mut e: Engine, which: i32) {
     match which {
         0 => all_heard(mut e)
         1 => comes_back(mut e)
+        3 => arp_beside_band(mut e)
         _ => take_from_the_start(mut e)
     }
 }

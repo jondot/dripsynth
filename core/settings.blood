@@ -349,8 +349,8 @@ fn Panel.draw_heard(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
     let words = match p.link.state {
         1 => "drip can play from a midi keyboard. press connect, then say yes."
         2 => "your browser is asking. say yes to midi."
-        3 => "this page may not use midi. allow it next to the address, then press again."
-        4 => "this browser or page can't use midi. open the downloaded page in chrome or edge."
+        3 => "midi is blocked. allow it next to the address, then press again."
+        4 => "no midi here. open the downloaded page in chrome or edge."
         _ => ""
     }
     if words.len() > 0 { return text(mut fb, c, words, 92.0, 77.0, 8.6, 2.0, z.light, 1.0) }

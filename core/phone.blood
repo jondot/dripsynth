@@ -105,6 +105,7 @@ fn phone_light(mut fb: [u32], c: Canvas, x: f32, y: f32, m: Mood) { glow(mut fb,
 
 /// An eye that looks down at the phone: the lid is heavy, and the screen shines in it.
 fn lowered_eye(mut fb: [u32], c: Canvas, x: f32, y: f32, m: Mood) {
+    if c.skin == ANIME { return drawn_eye(mut fb, c, x, y, 1.0, 0.0, 0.0, true) }
     let dark = skin(c.skin).coat.face
     let s = c.s
     let lid = y - 1.2

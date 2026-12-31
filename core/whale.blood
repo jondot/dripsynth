@@ -5,19 +5,22 @@ namespace drip
 @derive(Copy)
 struct Hide { light: Rgb, dark: Rgb, belly: Rgb, groove: Rgb }
 
-const HIDES: [Hide; 5] = [
+const HIDES: [Hide; 8] = [
     Hide { light: Rgb { r: 118.0, g: 178.0, b: 238.0 }, dark: Rgb { r: 40.0, g: 84.0, b: 158.0 }, belly: Rgb { r: 240.0, g: 246.0, b: 250.0 }, groove: Rgb { r: 158.0, g: 190.0, b: 218.0 } },
     Hide { light: Rgb { r: 84.0, g: 84.0, b: 84.0 }, dark: Rgb { r: 236.0, g: 236.0, b: 236.0 }, belly: Rgb { r: 8.0, g: 8.0, b: 8.0 }, groove: Rgb { r: 120.0, g: 120.0, b: 120.0 } },
     Hide { light: Rgb { r: 108.0, g: 162.0, b: 218.0 }, dark: Rgb { r: 32.0, g: 66.0, b: 120.0 }, belly: Rgb { r: 238.0, g: 234.0, b: 222.0 }, groove: Rgb { r: 150.0, g: 176.0, b: 198.0 } },
     Hide { light: Rgb { r: 156.0, g: 206.0, b: 230.0 }, dark: Rgb { r: 62.0, g: 104.0, b: 146.0 }, belly: Rgb { r: 252.0, g: 244.0, b: 232.0 }, groove: Rgb { r: 214.0, g: 184.0, b: 180.0 } },
     Hide { light: Rgb { r: 92.0, g: 176.0, b: 184.0 }, dark: Rgb { r: 22.0, g: 74.0, b: 96.0 }, belly: Rgb { r: 250.0, g: 238.0, b: 214.0 }, groove: Rgb { r: 196.0, g: 180.0, b: 148.0 } },
+    Hide { light: Rgb { r: 120.0, g: 214.0, b: 255.0 }, dark: Rgb { r: 46.0, g: 74.0, b: 186.0 }, belly: Rgb { r: 255.0, g: 255.0, b: 255.0 }, groove: Rgb { r: 170.0, g: 190.0, b: 240.0 } },
+    Hide { light: Rgb { r: 92.0, g: 122.0, b: 176.0 }, dark: Rgb { r: 28.0, g: 44.0, b: 86.0 }, belly: Rgb { r: 250.0, g: 244.0, b: 232.0 }, groove: Rgb { r: 170.0, g: 176.0, b: 190.0 } },
+    Hide { light: Rgb { r: 250.0, g: 204.0, b: 104.0 }, dark: Rgb { r: 150.0, g: 92.0, b: 22.0 }, belly: Rgb { r: 255.0, g: 246.0, b: 218.0 }, groove: Rgb { r: 214.0, g: 172.0, b: 96.0 } },
 ]
 
 /// `blow` is how high the spout goes, `warm` its colour, and `tail` where the tail swings.
 fn draw_whale(mut fb: [u32], c: Canvas, m: Mood, blow: f32, warm: f32, tail: f32) {
     let z = skin(c.skin).screen
     let coat = skin(c.skin).coat
-    let hide = HIDES[std.num.clamp(c.skin, 0, 4).to_u64()]
+    let hide = HIDES[std.num.clamp(c.skin, 0, SKIN_COUNT - 1).to_u64()]
     let s = c.s
     let x = MASCOT_X - 6.0
     let floor = MASCOT_Y + 52.0
@@ -26,6 +29,7 @@ fn draw_whale(mut fb: [u32], c: Canvas, m: Mood, blow: f32, warm: f32, tail: f32
     let cy = MASCOT_Y - m.hop + 44.0 * (1.0 - sy) + 7.0
 
     ellipse(mut fb, c, x + 4.0, floor + 3.0, 56.0 * sx - m.hop * 0.5, 6.5, rgb(0.0, 0.0, 0.0), 0.55)
+    if c.skin == ANIME { aura(mut fb, c, x, cy, m.mouth, m.time) }
     glow(mut fb, c, x, cy, 108.0, mix(coat.halo[0], coat.halo[1], 0.2), 0.2 + m.mouth * 0.24)
 
     // the tail comes round from behind, with its two flukes
@@ -44,7 +48,7 @@ fn draw_whale(mut fb: [u32], c: Canvas, m: Mood, blow: f32, warm: f32, tail: f32
         let one = leaf(u1, v1, -23.0, -13.0 - lift, 7.6)
         let two = leaf(u1, v1, 20.0, -17.0 + lift, 7.6)
         let d = melt(melt(one, two, 5.0), stem, 6.0)
-        if d > 2.0 { (hide.light, 0.0) } else { (mix(hide.dark, hide.light, unit(-d / 15.0 + 0.24 - (py - cy) * 0.006)), cover(d, s)) }
+        if d > 2.0 { (hide.light, 0.0) } else if c.skin == ANIME { (inked(hide.light, d, d + 5.0 + (py - cy) * 0.12, s), cover(d, s)) } else { (mix(hide.dark, hide.light, unit(-d / 15.0 + 0.24 - (py - cy) * 0.006)), cover(d, s)) }
     }
 
     // the spout, behind the head
@@ -85,7 +89,7 @@ fn draw_whale(mut fb: [u32], c: Canvas, m: Mood, blow: f32, warm: f32, tail: f32
         let fy = cy + 18.0
         paint(mut fb, c, fx - 34.0, fy - 34.0, fx + 34.0, fy + 36.0) { px, py =>
             let d = leaf(px - fx, py - fy, way * 25.0, 17.0 - clap, 8.4)
-            (mix(hide.dark, hide.light, unit(-d / 13.0 + 0.1)), cover(d, s))
+            (if c.skin == ANIME { inked(hide.light, d, -100.0, s) } else { mix(hide.dark, hide.light, unit(-d / 13.0 + 0.1)) }, cover(d, s))
         }
     }
 
@@ -103,13 +107,18 @@ fn draw_whale(mut fb: [u32], c: Canvas, m: Mood, blow: f32, warm: f32, tail: f32
             // a soft shine on the forehead
             let shine = unit(1.0 - length((lx + 20.0) / 17.0, (ly + 31.0) / 7.0))
             back = mix(back, rgb(255.0, 255.0, 255.0), shine * 0.34)
+            if c.skin == ANIME {
+                back = mix(inked(hide.light, d, length(lx + 9.0, ly + 9.0) - 53.0, s), WHITE, cover((shine - 0.4) * -9.0, s))
+            }
             let b = (length(lx / 43.0, (ly - 36.0) / 21.0) - 1.0) * 21.0
             let cut = std.f32.max(sin_turn(lx * 0.115 + 0.25), 0.0)
             let fold = cut * cut * cut * cut * unit((ly - 22.0) / 9.0)
             let pale = mix(mix(hide.belly, hide.groove, fold * 0.9), hide.dark, unit(-0.05 - deep * 0.4 + 0.3) * 0.5)
+            if c.skin == ANIME { pale = mix(INK, mix(hide.belly, hide.groove, cover((0.5 - fold) * 9.0, s)), cover(d + 2.4, s)) }
             (mix(back, pale, cover(b, s * 0.55)), cover(d, s))
         }
     }
+    headband(mut fb, c, x, cy - 28.0 * sy, 45.0 * sx, m)
     draw_headphones(mut fb, c, x, cy - 1.0, sx * 1.03, sy * 0.86, m)
     draw_face(mut fb, c, x, cy - 7.0, sx * 1.42, m)
     draw_phone(mut fb, c, x - 36.0, cy + 33.0, m, hide.light, hide.dark)

@@ -43,7 +43,7 @@ const F_BOOK = 2, BIGGEST = 4 << 20;
 // a setting and the answers of the MIDI side, to match core/midi.blood
 const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11, M_DEEP = 14;
 // the table and the ink of each skin, to match core/skins.blood
-const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18'], ['#d6c4ac', '#160c07']];
+const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18'], ['#d6c4ac', '#160c07'], ['#ffd6e4', '#281e5c'], ['#cbcdbe', '#2c1c14'], ['#1c1714', '#f0d9a0']];
 
 // a letter as drip wants it: small and plain, or 0
 const TYPED = { Backspace: 8, Enter: 13, Escape: 27 };
@@ -372,25 +372,58 @@ const start = async () => {
     w.drip_panel_pointer(panel, kind, x, y, delta, e.shiftKey ? 1 : 0);
     drain();
   };
-  let finger = null, lastDown = 0, lastAt = [0, 0];
-  canvas.addEventListener('pointerdown', e => {
-    if (finger !== null || e.button !== 0) return;
-    wishes.clear();
-    finger = e.pointerId;
-    canvas.setPointerCapture(finger);
+  // Any number of fingers hold keys and pads. One pointer more has the rest of the panel: the mouse,
+  // or the finger that came down there last.
+  let finger = null, held = null, lastDown = 0, lastAt = [0, 0];
+  const onKeys = new Map();
+  const touch = (kind, e) => {
+    const used = w.drip_panel_touch(panel, onKeys.get(e.pointerId), kind, ...at(e)) === 1;
+    drain();
+    return used;
+  };
+  const landed = e => {
+    canvas.setPointerCapture(e.pointerId);
     if (document.activeElement !== letters) canvas.focus({ preventScroll: true });
     say.classList.add('gone');
     wake();
+    e.preventDefault();
+  };
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    if (e.pointerType !== 'mouse') {
+      let id = 0;
+      while ([...onKeys.values()].includes(id)) id++;
+      onKeys.set(e.pointerId, id);
+      if (touch(1, e)) return landed(e);
+      onKeys.delete(e.pointerId);
+    }
+    if (finger !== null) {
+      if (e.pointerType === 'mouse') return;
+      point(2, held);
+    }
+    wishes.clear();
+    finger = e.pointerId;
+    held = e;
+    landed(e);
     const p = at(e), twice = e.timeStamp - lastDown < 320 && Math.hypot(p[0] - lastAt[0], p[1] - lastAt[1]) < 14;
     lastDown = e.timeStamp; lastAt = p;
     point(twice ? 3 : 1, e);
-    e.preventDefault();
   });
-  canvas.addEventListener('pointermove', e => { if (finger === null || finger === e.pointerId) point(0, e); });
+  canvas.addEventListener('pointermove', e => {
+    if (onKeys.has(e.pointerId)) return touch(0, e);
+    if (finger === null ? e.pointerType === 'mouse' : finger === e.pointerId) point(0, held = e);
+  });
   for (const name of ['pointerup', 'pointercancel']) canvas.addEventListener(name, e => {
+    if (onKeys.has(e.pointerId)) {
+      touch(2, e);
+      onKeys.delete(e.pointerId);
+      if (name === 'pointerup' && navigator.userActivation?.isActive) grant();
+      if (audio?.state !== 'running') wake();
+      return;
+    }
     if (finger !== e.pointerId) return;
     point(2, e);
-    finger = null;
+    finger = held = null;
     if (name === 'pointercancel') wishes.clear();
     // where a touch only counts as a click a moment later, the click does it
     else if (navigator.userActivation?.isActive) grant();
@@ -458,7 +491,7 @@ const start = async () => {
     if (now.length < 8) letters.value = before = FILL;
   });
   letters.addEventListener('blur', fit);
-  const hush = () => { w.drip_panel_blur(panel); finger = null; drain(); };
+  const hush = () => { w.drip_panel_blur(panel); finger = held = null; onKeys.clear(); drain(); };
   addEventListener('blur', hush); // of the window
   document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); });
 

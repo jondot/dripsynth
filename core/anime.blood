@@ -1,0 +1,484 @@
+/// The anime skin: everything is inked and filled with flat colour, with one hard shadow and one
+/// hard shine, as on a drawn film. In the screen it is a summer evening.
+namespace drip
+
+const INK: Rgb = Rgb { r: 38.0, g: 30.0, b: 88.0 }
+/// Drawn shadows are never grey: they turn towards violet.
+const DUSK: Rgb = Rgb { r: 104.0, g: 78.0, b: 206.0 }
+
+@inline(always)
+fn shadowed(col: Rgb) -> Rgb { mix(col, DUSK, 0.34) }
+
+/// From one colour to another by way of violet. Straight across, sky and rose meet in grey.
+@inline(always)
+fn by_violet(from: Rgb, to: Rgb, violet: Rgb, t: f32) -> Rgb { if t < 0.5 { mix(from, violet, t * 2.0) } else { mix(violet, to, t * 2.0 - 1.0) } }
+
+/// A box with an ink line around it, and a hard shadow of `low` units along its bottom.
+fn ink_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, col: Rgb, low: f32, pen: f32) {
+    let cx = x + w * 0.5
+    let cy = y + h * 0.5
+    let hw = w * 0.5
+    let hh = h * 0.5
+    let s = c.s
+    let under = shadowed(col)
+    paint(mut fb, c, x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0) { px, py =>
+        let d = box_distance(px, py, cx, cy, hw, hh, r)
+        let lit = box_distance(px, py + low, cx, cy, hw, hh, r)
+        (mix(INK, mix(under, col, cover(lit + pen, s)), cover(d + pen, s)), cover(d, s))
+    }
+}
+
+/// A star with four points, as on something new and clean.
+fn fill_spark(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb, a: f32) {
+    let s = c.s
+    paint(mut fb, c, x - r - 1.0, y - r - 1.0, x + r + 1.0, y + r + 1.0) { px, py =>
+        let q = std.f32.sqrt((px - x).abs() / r) + std.f32.sqrt((py - y).abs() / r)
+        (col, cover((q - 1.0) * r * 0.5, s) * a)
+    }
+}
+
+/// The short white stroke, and the dot after it, that say that something shines.
+fn shine(mut fb: [u32], c: Canvas, x: f32, y: f32, long: f32) {
+    line(mut fb, c, x, y, x + long, y, 2.2, WHITE, 0.95)
+    fill_circle(mut fb, c, x + long + 4.4, y, 1.1, WHITE, 0.95)
+}
+
+const CASE_FRAME: Frame = Frame { cx: 600.0, cy: 367.0, hw: 558.0, hh: 336.0, r: 28.0 }
+const GLASS_FRAME: Frame = Frame { cx: SCREEN_X + SCREEN_W * 0.5, cy: SCREEN_Y + SCREEN_H * 0.5, hw: SCREEN_W * 0.5 - 0.6, hh: SCREEN_H * 0.5 - 0.6, r: 20.0 }
+
+/// The colour of the evening, from the night above (0) to the last light (1).
+@inline(always)
+fn evening(t: f32) -> Rgb {
+    if t < 0.36 { mix(rgb(34.0, 34.0, 128.0), rgb(66.0, 74.0, 212.0), t / 0.36) } else if t < 0.62 { mix(rgb(66.0, 74.0, 212.0), rgb(146.0, 88.0, 232.0), (t - 0.36) / 0.26) } else if t < 0.84 { mix(rgb(146.0, 88.0, 232.0), rgb(250.0, 112.0, 184.0), (t - 0.62) / 0.22) } else { mix(rgb(250.0, 112.0, 184.0), rgb(255.0, 196.0, 142.0), (t - 0.84) / 0.16) }
+}
+
+/// The whole case is one painting: the sky just after the sun has gone.
+fn anime_body(mut fb: [u32], c: Canvas) {
+    let s = c.s
+    // one flat shadow on the table
+    fill_box(mut fb, c, 48.0, 48.0, 1120.0, 676.0, 32.0, rgb(236.0, 150.0, 196.0), 0.6)
+    fill_box(mut fb, c, 38.0, 34.0, 1124.0, 680.0, 32.0, INK, 1.0)
+    fill_box(mut fb, c, 38.0, 27.0, 1124.0, 680.0, 32.0, INK, 1.0)
+    paint(mut fb, c, 40.0, 29.0, 1160.0, 705.0) { x, y =>
+        let d = box_distance(x, y, CASE_FRAME.cx, CASE_FRAME.cy, CASE_FRAME.hw, CASE_FRAME.hh, CASE_FRAME.r)
+        let col = evening(unit((y - 31.0) / 672.0 + (x - 600.0) * 0.00006))
+        // a river of stars from the upper right
+        let off = (y - 210.0 + (x - 860.0) * 0.42) / 92.0
+        let mist = rough(x / 74.0, y / 58.0)
+        let river = unit(1.0 - off * off) * unit(mist * 1.9 - 0.5)
+        col = mix(col, rgb(120.0, 176.0, 255.0), river * 0.42)
+        col = mix(col, rgb(244.0, 160.0, 255.0), river * unit(mist * 3.2 - 1.75) * 0.6)
+        (col, cover(d, s))
+    }
+    dust(mut fb, c, 60.0, 36.0, 1080.0, 260.0, 190, 3.0)
+    let far = Cloud { high: rgb(236.0, 150.0, 232.0), mid: rgb(176.0, 104.0, 226.0), low: rgb(122.0, 84.0, 214.0), haze: rgb(178.0, 98.0, 220.0) }
+    let near = Cloud { high: rgb(255.0, 236.0, 222.0), mid: rgb(255.0, 156.0, 196.0), low: rgb(184.0, 92.0, 208.0), haze: rgb(240.0, 116.0, 186.0) }
+    heap_cloud(mut fb, c, CASE_FRAME, 1120.0, 330.0, 250.0, 170.0, 34.0, 4.0, far)
+    heap_cloud(mut fb, c, CASE_FRAME, 700.0, 330.0, 260.0, 92.0, 27.0, 11.0, far)
+    heap_cloud(mut fb, c, CASE_FRAME, 300.0, 560.0, 520.0, 130.0, 34.0, 21.0, far)
+    heap_cloud(mut fb, c, CASE_FRAME, 1010.0, 600.0, 560.0, 160.0, 38.0, 8.0, far)
+    heap_cloud(mut fb, c, CASE_FRAME, 90.0, 720.0, 300.0, 190.0, 42.0, 5.0, near)
+    heap_cloud(mut fb, c, CASE_FRAME, 1150.0, 720.0, 240.0, 210.0, 42.0, 13.0, near)
+    heap_cloud(mut fb, c, CASE_FRAME, 560.0, 730.0, 900.0, 70.0, 34.0, 2.0, near)
+    // the light along the upper edge, and the shadow along the lower one
+    paint(mut fb, c, 40.0, 29.0, 1160.0, 705.0) { x, y =>
+        let high = cover(-box_distance(x, y - 3.4, 600.0, 367.0, 558.0, 336.0, 28.0), s)
+        let low = cover(-box_distance(x, y + 7.0, 600.0, 367.0, 558.0, 336.0, 28.0), s)
+        (if low > 0.0 { rgb(150.0, 62.0, 170.0) } else { WHITE }, std.f32.max(high * 0.7, low * 0.75) * cover(box_distance(x, y, 600.0, 367.0, 558.0, 336.0, 28.0), s))
+    }
+}
+
+/// A night in summer on a cliff over the sea: tall clouds, and a big moon behind whoever is here.
+fn anime_glass(mut fb: [u32], c: Canvas) {
+    let k = skin(ANIME)
+    let s = c.s
+    let bottom = SCREEN_Y + SCREEN_H
+    // with the band, it stands in the middle and lower
+    let moon_x = if c.groove { SCREEN_X + SCREEN_W * 0.5 } else { MASCOT_X }
+    let moon_y = if c.groove { 196.0 } else { 162.0 }
+    let sea = 232.0f32
+    fill_box(mut fb, c, SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H, k.corner, INK, 1.0)
+    let f = GLASS_FRAME
+    paint(mut fb, c, SCREEN_X, SCREEN_Y, SCREEN_X + SCREEN_W, sea + 1.0) { x, y =>
+        let t = (y - SCREEN_Y) / (sea - SCREEN_Y)
+        let col = if t < 0.6 { mix(rgb(17.0, 15.0, 66.0), rgb(48.0, 38.0, 138.0), t / 0.6) } else { mix(rgb(48.0, 38.0, 138.0), rgb(140.0, 66.0, 176.0), (t - 0.6) / 0.4) }
+        let off = (y - 120.0 + (x - 420.0) * 0.36) / 62.0
+        let mist = rough(x / 46.0, y / 36.0)
+        let river = unit(1.0 - off * off) * unit(mist * 1.9 - 0.55)
+        col = mix(col, rgb(84.0, 96.0, 232.0), river * 0.4)
+        (col, cover(box_distance(x, y, f.cx, f.cy, f.hw, f.hh, f.r), s))
+    }
+    dust(mut fb, c, SCREEN_X + 14.0, SCREEN_Y + 10.0, SCREEN_W - 28.0, 120.0, 90, 40.0)
+    // the moon, with seas of its own, and light around it in rings
+    paint(mut fb, c, SCREEN_X, SCREEN_Y, SCREEN_X + SCREEN_W, sea) { x, y =>
+        let m = length(x - moon_x, y - moon_y)
+        let spot = rough(x / 30.0 + 4.0, y / 30.0 + 9.0)
+        let face = mix(rgb(255.0, 250.0, 232.0), rgb(255.0, 224.0, 204.0), cover((0.52 - spot) * 60.0, s) * 0.8)
+        // the side that turns away
+        face = mix(rgb(246.0, 184.0, 206.0), face, cover(length(x - moon_x + 9.0, y - moon_y + 7.0) - 78.0, s))
+        let halo = cover(m - 98.0, s) * 0.13 + cover(m - 116.0, s) * 0.09 + unit(1.0 - m / 210.0) * 0.3
+        let on = cover(m - 84.0, s)
+        (mix(rgb(255.0, 170.0, 214.0), face, on), std.f32.max(on, halo) * cover(box_distance(x, y, f.cx, f.cy, f.hw, f.hh, f.r), s))
+    }
+    let far = Cloud { high: rgb(196.0, 122.0, 224.0), mid: rgb(128.0, 82.0, 204.0), low: rgb(84.0, 60.0, 172.0), haze: rgb(140.0, 72.0, 180.0) }
+    let near = Cloud { high: rgb(255.0, 212.0, 224.0), mid: rgb(240.0, 138.0, 206.0), low: rgb(150.0, 82.0, 196.0), haze: rgb(188.0, 88.0, 186.0) }
+    if c.groove {
+        heap_cloud(mut fb, c, f, 96.0, 236.0, 150.0, 116.0, 21.0, 7.0, near)
+        heap_cloud(mut fb, c, f, 590.0, 236.0, 150.0, 104.0, 21.0, 3.0, near)
+    } else {
+        heap_cloud(mut fb, c, f, 440.0, 238.0, 330.0, 54.0, 17.0, 6.0, far)
+        heap_cloud(mut fb, c, f, 604.0, 238.0, 130.0, 92.0, 18.0, 3.0, near)
+        heap_cloud(mut fb, c, f, 288.0, 238.0, 110.0, 62.0, 16.0, 9.0, near)
+        heap_cloud(mut fb, c, f, 66.0, 238.0, 110.0, 104.0, 20.0, 5.0, near)
+    }
+    // the sea, with the road that the moon makes on it, and the cliff in front
+    paint(mut fb, c, SCREEN_X, sea - 14.0, SCREEN_X + SCREEN_W, bottom) { x, y =>
+        let t = unit((y - sea) / (bottom - sea))
+        let col = mix(rgb(92.0, 58.0, 178.0), rgb(28.0, 24.0, 96.0), t)
+        let row = std.f32.floor((y - sea) / 4.6)
+        let mark = x / (26.0 + row * 5.0) + chance(row * 3.0) * 7.0
+        let dash = (mark - std.f32.floor(mark) - 0.5).abs() * (26.0 + row * 5.0)
+        let at = y - sea - row * 4.6 - 2.3
+        let road = unit(1.4 - (x - moon_x).abs() / (52.0 + t * 90.0))
+        col = mix(col, rgb(255.0, 206.0, 226.0), cover(at.abs() - 0.9, s) * cover(dash - 9.0 * road - 1.0, s) * (0.12 + road * 0.75))
+        col = mix(col, rgb(255.0, 176.0, 216.0), cover((y - sea).abs() - 0.8, s))
+        // the cliff
+        let edge = if c.groove { 241.0 + soft_noise(x / 90.0, 8.0) * 5.0 } else { 253.0 + unit((x - 232.0) / 62.0) * unit((x - 232.0) / 62.0) * 52.0 }
+        let land = (edge - y) * 0.7
+        let on = cover(land, s)
+        let soil = mix(rgb(66.0, 48.0, 150.0), rgb(28.0, 22.0, 84.0), unit((y - edge) / 24.0))
+        soil = mix(soil, rgb(150.0, 112.0, 236.0), 1.0 - cover(land + 1.6, s))
+        (mix(col, soil, on), std.f32.max(cover(sea - y, s), on) * cover(box_distance(x, y, f.cx, f.cy, f.hw, f.hh, f.r), s))
+    }
+}
+
+fn anime_case(mut fb: [u32], c: Canvas) {
+    let z = skin(ANIME).panel
+    let u = suit(ANIME)
+    anime_body(mut fb, c)
+    fill_box(mut fb, c, SCREEN_X - 5.0, SCREEN_Y - 5.0, SCREEN_W + 10.0, SCREEN_H + 10.0, 25.0, INK, 1.0)
+    fill_box(mut fb, c, SCREEN_X - 3.0, SCREEN_Y - 3.0, SCREEN_W + 6.0, SCREEN_H + 6.0, 23.0, WHITE, 1.0)
+    draw_glass(mut fb, c)
+    text(mut fb, c, "drip", 641.0, 90.0, 19.0, 11.0, INK, 1.0)
+    text(mut fb, c, "drip", 641.0, 90.0, 19.0, 5.2, WHITE, 1.0)
+
+    // the speaker is made of dots too: big in the middle, small at the ends
+    for gy in 0..5 {
+        for gx in 0..17 {
+            let x = 954.0 + gx.to_f32() * 8.2 + (gy % 2).to_f32() * 4.1
+            let y = 57.0 + gy.to_f32() * 8.2
+            let r = 3.7 - length((x - 1022.0) / 19.0, (y - 73.4) / 11.0) * 0.86
+            if r > 0.6 { fill_circle(mut fb, c, x, y, r + 0.4, WHITE, 1.0) }
+        }
+    }
+
+    // the morph's track. What lies in it moves, so the widget draws that.
+    ink_box(mut fb, c, 638.0, 104.0, 500.0, 72.0, 36.0, WHITE, 0.0, 2.2)
+
+    // two panels
+    ink_box(mut fb, c, 62.0, 304.0, 478.0, 168.0, 18.0, u.board, 5.0, 2.2)
+    ink_box(mut fb, c, 546.0, 304.0, 592.0, 168.0, 18.0, z.deep, 5.0, 2.2)
+    fill_spark(mut fb, c, 86.0, 322.0, 7.4, z.hot, 1.0)
+    text(mut fb, c, either(c, "glass", "oscillators"), 97.0, 326.0, 7.6, 1.8, INK, 1.0)
+    if !c.solo { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.2, z.deep, 1.0) }
+    fill_spark(mut fb, c, 568.0, 322.0, 7.4, z.warm, 1.0)
+    text(mut fb, c, either(c, "velvet", "mixer"), 579.0, 326.0, 7.6, 1.8, WHITE, 1.0)
+    text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 326.0, 5.4, 1.2, z.soft, 1.0)
+    solo_words(mut fb, c, INK, 1.0, z.soft, 326.0)
+
+    if !c.groove { ink_box(mut fb, c, 366.0, 480.0, 776.0, 75.0, 15.0, z.deep, 0.0, 2.2) }
+    ink_box(mut fb, c, 170.0, 557.0, 972.0, 142.0, 15.0, z.deep, 0.0, 2.2)
+
+    for i in 0..WIDGETS {
+        let w = c.thing(i, ANIME)
+        let cx = w.x + w.w * 0.5
+        let cy = w.y + w.h * 0.5
+        match w.kind {
+            .Knob => {
+                let r = w.w * 0.5
+                // on the sky itself, or on a panel
+                let bare = w.y < 304.0 || w.y > 472.0
+                fill_circle(mut fb, c, cx + 1.4, cy + 4.0, r, INK, 0.28)
+                for t in 0..3 {
+                    let a = (t.to_f32() * 135.0 - 225.0) * 0.017453293
+                    fill_circle(mut fb, c, cx + std.f32.cos(a) * (r + 4.4), cy + std.f32.sin(a) * (r + 4.4), 1.5, if bare { WHITE } else { INK }, 1.0)
+                }
+                if bare { sticker_mid(mut fb, c, widget_name(i, c), cx, w.y + w.h + 15.0, 5.8, 1.4) } else { text_mid(mut fb, c, widget_name(i, c), cx, w.y + w.h + 15.0, 5.8, 1.3, INK, 1.0) }
+            }
+            .Slider => {
+                fill_box(mut fb, c, cx - 4.0, w.y, 8.0, w.h, 4.0, INK, 1.0)
+                fill_box(mut fb, c, cx - 2.2, w.y + 1.8, 4.4, w.h - 3.6, 2.2, rgb(58.0, 48.0, 130.0), 1.0)
+                text_mid(mut fb, c, widget_name(i, c), cx, 454.0, 5.6, 1.25, WHITE, 1.0)
+            }
+            .Voice | .Wave | .Range | .Toggle | .Chorus | .Cycle | .Octave | .Menu => fill_box(mut fb, c, w.x, w.y + 3.6, w.w + 1.4, w.h + 0.6, 9.0, INK, 0.4)
+            .Play => fill_circle(mut fb, c, cx + 1.0, cy + 4.6, w.w * 0.5, INK, 0.4)
+            _ => {}
+        }
+    }
+    sticker_mid(mut fb, c, "octave", 111.0, 646.0, 5.8, 1.4)
+}
+
+/// A button: it stands on its own ink line, and goes down onto it.
+fn anime_key(mut fb: [u32], c: Canvas, w: Widget, tone: Rgb, k: Look) -> f32 {
+    let down = k.press * 2.6
+    let r = std.f32.min(10.0, w.h * 0.34)
+    fill_box(mut fb, c, w.x, w.y + 2.8, w.w, w.h, r, INK, 1.0)
+    ink_box(mut fb, c, w.x, w.y + down, w.w, w.h, r, mix(tone, WHITE, k.hover * 0.35), std.f32.min(4.4, w.h * 0.12), 2.0)
+    down
+}
+
+/// Lines that burst out from a point, for what sounds now.
+fn burst(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb) {
+    for i in 0..8 {
+        let t = i.to_f32() * 0.125 + 0.0625
+        let ux = sin_turn(t)
+        let uy = sin_turn(t + 0.25)
+        line(mut fb, c, x + ux * r * 0.66, y + uy * r * 0.66, x + ux * r, y + uy * r, 1.8, col, 0.95)
+    }
+}
+
+fn anime_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
+    let z = skin(ANIME).panel
+    let cx = w.x + w.w * 0.5
+    let cy = w.y + w.h * 0.5
+    let on = k.lit > 0.5
+    let night = rgb(104.0, 92.0, 196.0)
+    match w.kind {
+        .Knob => {
+            let r = w.w * 0.5
+            let s = c.s
+            let turn = (k.value * 270.0 - 225.0) * 0.017453293
+            let ux = std.f32.cos(turn)
+            let uy = std.f32.sin(turn)
+            let ink = w.tone.r + w.tone.g + w.tone.b < 240.0
+            let base = mix(if ink { night } else { w.tone }, WHITE, k.hover * 0.25)
+            paint(mut fb, c, cx - r - 1.0, cy - r - 1.0, cx + r + 1.0, cy + r + 1.0) { x, y =>
+                let dx = x - cx
+                let dy = y - cy
+                let d = length(dx, dy)
+                // the light sits up and to the left, so the shadow is a crescent
+                let lit = cover(length(dx + r * 0.13, dy + r * 0.17) - r * 0.84, s)
+                let col = mix(shadowed(base), base, lit)
+                let gleam = cover((length(dx, dy) - r * 0.68).abs() - r * 0.055, s) * unit((-dx * 0.62 - dy * 0.78) / (d + 0.01) * 14.0 - 11.4)
+                (mix(INK, mix(col, WHITE, gleam), cover(d - r + 2.1, s)), cover(d - r, s))
+            }
+            line(mut fb, c, cx + ux * r * 0.24, cy + uy * r * 0.24, cx + ux * r * 0.74, cy + uy * r * 0.74, r * 0.19, if ink { WHITE } else { INK }, 1.0)
+        }
+        .Slider => {
+            let y = w.y + 8.0 + (1.0 - k.value) * (w.h - 16.0)
+            fill_box(mut fb, c, cx - 2.2, y, 4.4, w.y + w.h - y - 1.8, 2.2, w.tone, 1.0)
+            fill_box(mut fb, c, cx - 12.0, y - 5.2, 24.0, 16.0, 6.0, INK, 1.0)
+            ink_box(mut fb, c, cx - 12.0, y - 8.0, 24.0, 16.0, 6.0, mix(w.tone, WHITE, k.hover * 0.4), 3.0, 1.9)
+            line(mut fb, c, cx - 4.4, y - 1.2, cx + 4.4, y - 1.2, 1.9, INK, 1.0)
+        }
+        .Morph => anime_morph(mut fb, c, w, k)
+        .Voice => {
+            let y = anime_key(mut fb, c, w, if on { z.hot } else { z.light }, k)
+            voice_icon(mut fb, c, w.index, cx, cy + y - 1.0, if on { WHITE } else { INK })
+        }
+        .Chorus => {
+            let y = anime_key(mut fb, c, w, if on { z.warm } else { night }, k)
+            chorus_mark(mut fb, c, cx, cy + y - 1.0, w.index, if on { INK } else { WHITE })
+        }
+        .Play => {
+            let down = k.press * 2.4
+            let r = w.w * 0.5
+            fill_circle(mut fb, c, cx, cy + 2.6, r, INK, 1.0)
+            ink_box(mut fb, c, cx - r, cy - r + down, r * 2.0, r * 2.0, r, mix(if on { z.warm } else { z.hot }, WHITE, k.hover * 0.25), 5.0, 2.1)
+            shine(mut fb, c, cx - 11.0, cy - 18.0 + down, 7.0)
+            play_mark(mut fb, c, cx, cy + down, on, if on { INK } else { WHITE })
+        }
+        .Wave | .Range | .Toggle => {
+            let sends = w.kind == .Toggle && w.index >= 3
+            let small = w.h < 30.0
+            let y = anime_key(mut fb, c, w, if on { if sends || small { z.warm } else { z.hot } } else if sends { night } else { z.light }, k)
+            if small { return release_words(mut fb, c, w, on, y - 0.6, INK, z.hot) }
+            solo_mark(mut fb, c, w, k, cx, cy + y - 1.0, if sends { if on { INK } else { WHITE } } else if on { WHITE } else { INK })
+        }
+        .Cycle => {
+            let n = choice(k.value, 4)
+            let y = anime_key(mut fb, c, w, if n == 0 { z.light } else if w.param == P_ARP { z.warm } else { z.cool }, k)
+            cycle_words(mut fb, c, w, n, y - 0.6, INK, if w.param == P_ARP { z.hot } else { WHITE })
+        }
+        .Step => {
+            let pitch = choice(k.value, 26)
+            let base = if (w.index / 4) % 2 == 0 { z.light } else { rgb(222.0, 226.0, 255.0) }
+            let down = anime_key(mut fb, c, w, if on { z.warm } else { base }, k)
+            let low = w.y + w.h - 13.0 + down
+            if pitch > 0 {
+                let y = low - (pitch - 1).to_f32() / 24.0 * (w.h - 25.0)
+                line(mut fb, c, cx, low + 3.0, cx, y, 2.0, INK, 0.28)
+                fill_box(mut fb, c, cx - 12.0, y - 4.4, 24.0, 8.8, 4.4, INK, 1.0)
+                fill_box(mut fb, c, cx - 10.2, y - 2.6, 20.4, 5.2, 2.6, if on { WHITE } else { z.hot }, 1.0)
+            } else {
+                fill_circle(mut fb, c, cx, low, 1.9, INK, 0.45)
+            }
+        }
+        .Grid => {
+            let y = cy + anime_key(mut fb, c, w, if on { z.warm } else { z.light }, k)
+            grow_mark(mut fb, c, cx, y - 1.0, if on { INK } else { z.hot })
+        }
+        .Menu => {
+            let y = cy + anime_key(mut fb, c, w, if on { z.warm } else { z.light }, k)
+            menu_mark(mut fb, c, cx, y - 1.0, INK, z.hot)
+        }
+        .Octave => {
+            let y = cy - 1.0 + anime_key(mut fb, c, w, z.light, k)
+            line(mut fb, c, cx - 5.5, y, cx + 5.5, y, 2.6, INK, 1.0)
+            if w.index > 0 { line(mut fb, c, cx, y - 5.5, cx, y + 5.5, 2.6, INK, 1.0) }
+        }
+        .Key => {
+            let black = is_black(w.index.to_u64())
+            let tone = if k.lit > 0.75 { z.hot } else if k.lit > 0.25 { rgb(255.0, 176.0, 206.0) } else if black { rgb(62.0, 50.0, 134.0) } else { w.tone }
+            let down = anime_key(mut fb, c, w, tone, k)
+            if k.lit > 0.25 { burst(mut fb, c, cx, cy + down - 1.0, if black { 18.0 } else { 21.0 }, WHITE) } else { shine(mut fb, c, w.x + 9.0, w.y + 7.6 + down, if black { 9.0 } else { 12.0 }) }
+            draw_code(mut fb, c, k.key, cx, cy + down + 3.4, 6.4, 1.5, if black || k.lit > 0.75 { WHITE } else { INK }, 0.85)
+            if w.index % 12 == 0 { fill_spark(mut fb, c, cx, w.y + w.h - 15.0 + down, 6.4, if k.lit > 0.25 { WHITE } else { z.hot }, 1.0) }
+        }
+        _ => {}
+    }
+}
+
+/// The long slider: a comet. Its tail goes from sky to rose, in bands with hard edges.
+fn anime_morph(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
+    let z = skin(ANIME).panel
+    let s = c.s
+    let cy = w.y + w.h * 0.5
+    let x = w.x + 34.0 + k.value * (w.w - 68.0)
+    paint(mut fb, c, w.x + 2.0, w.y + 2.0, w.x + w.w - 2.0, w.y + w.h - 2.0) { px, py =>
+        let d = box_distance(px, py, w.x + w.w * 0.5, cy, w.w * 0.5 - 3.0, w.h * 0.5 - 3.0, w.h * 0.5 - 3.0)
+        let off = (py - cy).abs()
+        // the night that the comet flies through
+        let col = mix(rgb(24.0, 20.0, 84.0), rgb(74.0, 52.0, 176.0), unit((py - w.y) / w.h))
+        let gx = std.f32.floor(px / 13.0)
+        let gy = std.f32.floor(py / 13.0)
+        let lot = chance(gx * 1.7 + gy * 31.3)
+        let near = length(px - (gx + 0.25 + lot * 0.5) * 13.0, py - (gy + 0.25 + chance(gx + gy * 7.0) * 0.5) * 13.0)
+        if lot > 0.45 { col = mix(col, WHITE, cover(near - lot * 1.15, s) * lot) }
+        col = mix(col, rgb(150.0, 110.0, 255.0), unit(1.0 - length(px - x, py - cy) / 74.0) * 0.7)
+        // speed lines on the way that is still ahead
+        let row = std.f32.floor((py - w.y) / 7.0)
+        let mark = (px + row * 97.0) / 118.0
+        let dash = mark - std.f32.floor(mark)
+        if px > x && dash < 0.3 { col = mix(col, rgb(128.0, 118.0, 232.0), cover((py - w.y - row * 7.0 - 3.5).abs() - 0.9, s)) }
+        // the tail is thin where it began
+        let t = unit((px - w.x) / (x - w.x + 1.0))
+        let wide = 28.0 * std.f32.sqrt(t)
+        if px <= x {
+            let hue = unit((px - w.x) / w.w)
+            let outer = by_violet(rgb(140.0, 224.0, 255.0), rgb(255.0, 170.0, 206.0), rgb(206.0, 184.0, 255.0), hue)
+            let inner = by_violet(z.cool, z.hot, rgb(150.0, 104.0, 246.0), hue)
+            col = mix(col, outer, cover(off - wide, s))
+            col = mix(col, inner, cover(off - wide * 0.62, s))
+            col = mix(col, WHITE, cover(off - wide * 0.2, s) * 0.95)
+        }
+        (col, cover(d, s))
+    }
+    cutoff_word(mut fb, c, 128.0, WHITE)
+    let r = 28.0
+    fill_circle(mut fb, c, x, cy + 2.2, r, INK, 1.0)
+    ink_box(mut fb, c, x - r, cy - r - 1.0, r * 2.0, r * 2.0, r, mix(z.warm, WHITE, k.hover * 0.35), 5.0, 2.2)
+    if c.solo { return cutoff_mark(mut fb, c, x, cy - 1.0, INK) }
+    star(mut fb, c, x, cy - 0.4, 17.5, INK)
+    star(mut fb, c, x, cy - 0.4, 13.8, WHITE)
+}
+
+/// A star with five round points.
+fn star(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb) {
+    let s = c.s
+    paint(mut fb, c, x - r - 1.0, y - r - 1.0, x + r + 1.0, y + r + 1.0) { px, py =>
+        let turn = std.f32.atan2(px - x, y - py) * 0.15915494 * 5.0
+        let f = (turn - std.f32.floor(turn + 0.5)).abs() * 2.0
+        // the edge from a point to the notch beside it is a straight line
+        let a = f * 0.1
+        let d = length(px - x, py - y)
+        let qx = d * sin_turn(a)
+        let qy = d * sin_turn(a + 0.25)
+        let nx = 0.56 * 0.58778525
+        let ny = 0.56 * 0.80901699
+        let ex = nx
+        let ey = ny - 1.0
+        let long = length(ex, ey)
+        let off = (qx * -ey + (qy - r) * ex) / long
+        (col, cover(off, s))
+    }
+}
+
+// ---- whoever is in the screen
+
+/// The drop in flat colours: ink, a base, one shadow with a hard edge, and one shine.
+@inline(always)
+fn inked_body(lx: f32, ly: f32, d: f32, r: f32, velvet: f32, s: f32) -> Rgb {
+    let coat = skin(ANIME).coat
+    let base = by_violet(coat.glass[0], coat.velvet[0], rgb(178.0, 138.0, 255.0), velvet)
+    let pale = mix(base, WHITE, 0.85)
+    // the head is lit from the upper left, and the tip along its left side
+    let lit = std.f32.min(length(lx + 9.0, ly + 10.0) - r * 0.98, std.f32.max(lx - 3.0, ly + 10.0))
+    let col = mix(shadowed(base), base, cover(lit, s))
+    col = mix(col, pale, cover(length((lx + 24.0) / 1.0, (ly + 27.0) / 1.35) - 8.0, s))
+    mix(INK, col, cover(d + 2.6, s))
+}
+
+/// The other animals in flat colours: `d` is how far outside the body a point is, and `lit` how far
+/// outside its bright part.
+@inline(always)
+fn inked(col: Rgb, d: f32, lit: f32, s: f32) -> Rgb { mix(INK, mix(shadowed(col), col, cover(lit, s)), cover(d + 2.4, s)) }
+
+/// The ears on the headphones.
+fn cat_ears(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, sy: f32) {
+    let s = c.s
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let ex = x + way * 37.0 * sx
+        let ey = cy - 46.0 * sy
+        paint(mut fb, c, ex - 18.0, ey - 20.0, ex + 18.0, ey + 14.0) { px, py =>
+            // turned outwards with the band
+            let u = (px - ex) * way
+            let v = py - ey
+            let qx = u * 0.82 + v * 0.57
+            let qy = v * 0.82 - u * 0.57
+            let d = std.f32.max(qx.abs() * 0.87 + (-qy - 15.0) * 0.5, qy - 5.0) - 2.0
+            let col = mix(INK, WHITE, cover(d + 2.2, s))
+            (mix(col, rgb(255.0, 132.0, 182.0), cover(std.f32.max(qx.abs() * 0.87 + (-qy - 15.0) * 0.5, qy - 5.0) + 3.6, s)), cover(d, s))
+        }
+    }
+}
+
+/// A drawn eye: big, with a lash, an iris that is dark above and bright below, and two lights.
+/// When it is `lowered`, a heavy lid covers its upper half, and it looks down.
+fn drawn_eye(mut fb: [u32], c: Canvas, x: f32, y: f32, open: f32, look_x: f32, look_y: f32, lowered: bool) {
+    let s = c.s
+    let rx = 8.4
+    let ry = 11.6 * open
+    if open < 0.4 {
+        // a blink
+        return smile(mut fb, c, x, y - 1.0, 7.0, 3.2, false, INK, 1.0)
+    }
+    let lid = if lowered { y - 1.0 } else { y - 40.0 }
+    paint(mut fb, c, x - 11.0, y - 14.0, x + 11.0, y + 14.0) { px, py =>
+        let u = px - x
+        let v = py - y
+        let d = std.f32.max((length(u / rx, v / ry) - 1.0) * rx, lid - py)
+        let iris = (length(u / (rx - 1.9), (v - 0.4) / (ry - 2.2)) - 1.0) * (rx - 2.0)
+        let t = unit(v / ry * 0.5 + 0.5)
+        let glowing = if t < 0.46 { rgb(74.0, 48.0, 168.0) } else if t < 0.72 { rgb(58.0, 124.0, 236.0) } else { rgb(96.0, 226.0, 255.0) }
+        let col = mix(INK, glowing, cover(iris, s))
+        col = mix(col, INK, cover((length(u / 2.9, (v - 0.6) / 4.4) - 1.0) * 3.0, s))
+        (col, cover(d, s))
+    }
+    if lowered {
+        line(mut fb, c, x - 9.4, lid, x + 9.4, lid, 3.6, INK, 1.0)
+        fill_circle(mut fb, c, x - 3.4, y + 3.6, 1.9, WHITE, 1.0)
+        return
+    }
+    // the upper lash is heavy
+    smile(mut fb, c, x, y - 2.4 * open, 8.2, 3.4, true, INK, 1.0)
+    fill_circle(mut fb, c, x - 2.7 + look_x, y - 4.2 * open + look_y, 3.0, WHITE, 1.0)
+    fill_circle(mut fb, c, x + 3.0 + look_x, y + 4.4 * open, 1.6, WHITE, 1.0)
+}
+
+/// A cap of the drum machine: ink around it, and ink below it where it is thick.
+fn ink_cap(mut fb: [u32], c: Canvas, d: Piece, y: f32, h: f32, r: f32, col: Rgb, low: f32) {
+    fill_box(mut fb, c, d.x - 0.6, d.y + 2.8, d.w + 1.2, h + 0.4, r, INK, 1.0)
+    ink_box(mut fb, c, d.x - 0.6, y - 0.6, d.w + 1.2, h + 1.0, r, col, low, 1.6)
+}

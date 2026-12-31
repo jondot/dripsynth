@@ -10,8 +10,8 @@ const M_GO: i32 = 30
 const FACE_Y: f32 = 108.0
 const FACE_W: f32 = 346.0
 const FACE_H: f32 = 112.0
-const COAT_Y: f32 = 240.0
-const COAT_W: f32 = 200.0
+const COAT_Y: f32 = 262.0
+const COAT_W: f32 = 126.0
 /// How much smaller than the panel a picture of it is.
 const COAT_K: f32 = COAT_W / PANEL_W
 const COAT_H: f32 = PANEL_H * COAT_K
@@ -26,7 +26,7 @@ const GO_TO: [i32; 3] = [1, ADVANCED, 2]
 
 fn face_x(i: i32) -> f32 { 66.0 + i.to_f32() * 361.0 }
 
-fn coat_x(i: i32) -> f32 { 66.0 + i.to_f32() * 217.0 }
+fn coat_x(i: i32) -> f32 { 66.0 + i.to_f32() * 134.5 }
 
 /// The drums have no library and no advanced page, so there is one button.
 fn Panel.first_go(p: Panel) -> i32 { if p.face() == FACE_DRUMS { 2 } else { 0 } }

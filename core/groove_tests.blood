@@ -278,3 +278,22 @@ fn take_from_the_start(mut e: Engine) {
     // it stands where it was played, counted from the start of that bar
     assert e.band.played[0] / 128 / 8 / 64 == 8
 }
+
+test "the arpeggiator runs through the keys you hold while the band plays" { provide { std.Unsafe } { provide { Hall } { with_engine(3) } } }
+
+fn arp_beside_band(mut e: Engine) {
+    e.go_deep(G_MODE.to_i32(), 1.0)
+    e.go_deep(G_ON.to_i32(), 1.0 / 4.0)
+    e.set(P_ARP.to_i32(), 1.0 / 3.0)
+    e.set(P_PLAY.to_i32(), 1.0)
+    e.note_on(48, 0.8)
+    e.note_on(55, 0.8)
+    let low = false
+    let high = false
+    for n in 0..200 {
+        loudest(mut e, 1)
+        if e.arp_note == 48 { low = true }
+        if e.arp_note == 55 { high = true }
+    }
+    assert low && high && e.band.at[0] == 1
+}

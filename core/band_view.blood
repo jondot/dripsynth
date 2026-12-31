@@ -134,7 +134,7 @@ fn Panel.draw_spot(p: Panel, mut fb: [u32], c: Canvas, i: i32, tele: [f32]) {
         if on { lit_box(mut fb, c, s.x, s.y, s.w, s.h - 0.6, 13.0, shade(z.key, 0.06, dark), shade(z.key, -0.04, dark), 0.26) }
         let l = words(if i == GP_GROOVE { "groove" } else { "solo" })
         let col = if on { z.key_ink } else { mix(z.soft, z.ink, hover) }
-        if on { fill_circle(mut fb, c, s.x + (s.w - l.width(8.0)) * 0.5 - 5.0, s.y + s.h * 0.5, 2.5, hot, 1.0) }
+        if on { fill_circle(mut fb, c, s.x + (s.w - l.width(8.0)) * 0.5 - 5.0, s.y + s.h * 0.5, 2.5, if c.skin == GILT { COPPER } else { hot }, 1.0) }
         l.draw(mut fb, c, s.x + (s.w - l.width(8.0)) * 0.5 + (if on { 2.5 } else { 0.0 }), s.y + s.h * 0.5 + 3.7, 8.0, 1.8, col, 1.0)
         return
     }
@@ -142,7 +142,7 @@ fn Panel.draw_spot(p: Panel, mut fb: [u32], c: Canvas, i: i32, tele: [f32]) {
     if i >= GP_GROW {
         let on = p.band.sheet == i - GP_GROW + 1
         key_box(mut fb, c, plain_piece(s), 7.0, if on { hot } else { z.key }, press, hover)
-        grow_mark(mut fb, c, s.x + s.w * 0.5, s.y + s.h * 0.5 + y, if on { on_accent(c.skin) } else { hot })
+        grow_mark(mut fb, c, s.x + s.w * 0.5, s.y + s.h * 0.5 + y, if on { on_accent(c.skin) } else if c.skin == GILT { z.key_ink } else { hot })
         return
     }
     let key = i - GP_KEY
@@ -154,11 +154,11 @@ fn Panel.draw_spot(p: Panel, mut fb: [u32], c: Canvas, i: i32, tele: [f32]) {
     let tone = crew_tone(c.skin, part)
     key_box(mut fb, c, plain_piece(s), 7.0, if lit { tone } else { z.key }, press, hover)
     let ink = if lit { ink_on(tone) } else { mix(z.key_ink, z.key, 0.12) }
-    draw_riff(mut fb, c, t, s.x + 8.0, s.y + 9.0 + y, s.w - 16.0, 19.0, ink, 1.0, if state == 1 { step } else { -1 })
-    let size = std.f32.min(5.3, 5.3 * (s.w - 8.0) / std.f32.max(t.name.width(5.3), 1.0))
+    draw_riff(mut fb, c, t, s.x + 6.0, s.y + 9.0 + y, s.w - 12.0, 19.0, ink, 1.0, if state == 1 { step } else { -1 })
+    let size = std.f32.min(4.7, 4.7 * (s.w - 5.0) / std.f32.max(t.name.width(4.7), 1.0))
     t.name.draw(mut fb, c, s.x + (s.w - t.name.width(size)) * 0.5, s.y + 42.0 + y, size, size * 0.21, ink, if lit { 1.0 } else { 0.78 })
     if state == 0 { fill_circle(mut fb, c, s.x + s.w - 6.4, s.y + 6.0 + y, 1.7, tone, 1.0) }
-    if p.band.sheet > 0 && p.band.key == key { frame_box(mut fb, c, s.x + 0.9, s.y + 0.9 + y, s.w - 1.8, s.h - 3.0, 6.4, 1.8, z.ink, 1.0) }
+    if p.band.sheet > 0 && p.band.key == key { frame_box(mut fb, c, s.x + 0.9, s.y + 0.9 + y, s.w - 1.8, s.h - 3.0, 6.4, 1.8, suit(c.skin).ink, 1.0) }
 }
 
 fn plain_piece(s: Place) -> Piece {
@@ -504,6 +504,7 @@ fn Panel.draw_groove_screen(p: Panel, mut fb: [u32], c: Canvas, tele: [f32], vie
 
 fn Panel.draw_crew(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
     let z = skin(c.skin).screen
+    evening_air(mut fb, c, p.time)
     for i in 0i32..4 {
         let k = i.to_u64()
         let x = crew_x(i)

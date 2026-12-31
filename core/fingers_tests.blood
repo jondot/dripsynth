@@ -1,0 +1,87 @@
+namespace drip
+
+/// How many notes went on, less those that went off, since the last look.
+fn notes_left(mut p: Panel) -> i32 {
+    let n = 0i32
+    let e = p.poll()
+    while e.kind != 0 {
+        if e.kind == EV_ON { n += 1 }
+        if e.kind == EV_OFF { n -= 1 }
+        e = p.poll()
+    }
+    n
+}
+
+fn key_x(semi: i32) -> f32 {
+    let w = widget(W_KEY + semi.to_u64(), PLASTIC, false)
+    w.x + w.w * 0.5
+}
+
+fn beside(mut p: Panel, drums: bool) {
+    if drumming(p.deep) != drums { p.put(B_MODE, if drums { 1.0 } else { 0.0 }) }
+}
+
+fn fingers_touch(mut p: Panel) {
+    notes_left(mut p)
+    // a chord, each finger with its own note
+    assert p.finger(0, DOWN, key_x(0), 660.0) && p.finger(1, DOWN, key_x(4), 660.0) && p.finger(2, DOWN, key_x(7), 660.0)
+    assert notes_left(mut p) == 3
+    // meanwhile a knob turns, and no note stops for it
+    assert !p.finger(3, DOWN, 1093.0, 221.0)
+    let was = p.params[P_MASTER]
+    p.pointer(DOWN, 1093.0, 221.0, 0.0, 0)
+    p.pointer(MOVE, 1093.0, 260.0, 0.0, 0)
+    p.pointer(UP, 1093.0, 260.0, 0.0, 0)
+    assert p.params[P_MASTER] < was && notes_left(mut p) == 0
+    // one slides on, two on a key sound once, and the last to leave ends it
+    assert p.finger(0, MOVE, key_x(2), 660.0) && notes_left(mut p) == 0
+    assert p.finger(1, MOVE, key_x(2), 660.0) && p.finger(1, UP, 0.0, 0.0) && notes_left(mut p) == 0
+    assert p.finger(0, UP, 0.0, 0.0) && notes_left(mut p) == -1
+    p.blur()
+    assert notes_left(mut p) == -1 && !p.finger(2, UP, 0.0, 0.0)
+    // the same in the groove box, where arp and chord are at hand
+    p.groove_mode(true)
+    for i in [W_TIME + 1, W_TIME + 2, W_ARP, W_CHORD] {
+        let w = widget(i, PLASTIC, false)
+        assert p.thing_at(w.x + w.w * 0.5, w.y + w.h * 0.5) == i.to_i32()
+        for k in GP_KEY..GP_KEY + 12 { assert case_spot(k).x > w.x + w.w }
+    }
+    let arp = widget(W_ARP, PLASTIC, false)
+    click(mut p, arp.x + arp.w * 0.5, arp.y + arp.h * 0.5)
+    assert choice(p.params[P_ARP], 4) == 1
+    assert p.finger(0, DOWN, key_x(0), 660.0) && p.finger(1, DOWN, key_x(4), 660.0)
+    p.blur()
+    // and on the pads
+    beside(mut p, true)
+    notes_left(mut p)
+    let a = piece(0)
+    let b = piece(5)
+    assert p.finger(0, DOWN, a.x + 20.0, a.y + 40.0) && p.finger(1, DOWN, b.x + 20.0, b.y + 40.0)
+    assert notes_left(mut p) == 2 && p.fingered(ON_PADS) && p.fingered(ON_PADS + 5)
+    p.blur()
+    assert notes_left(mut p) == -2
+}
+
+/// Whatever the fingers do, no note is left hanging.
+fn fingers_wild(mut p: Panel, seed: u64) {
+    let s = seed | 1u64
+    let on: [i32; 128] = [0; 128]
+    for i in 0..600 {
+        s = s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let x = ((s >> 20u64) % 1200u64).to_f32()
+        let y = 400.0 + ((s >> 33u64) % 330u64).to_f32()
+        p.finger(((s >> 45u64) % 12u64).to_i32(), ((s >> 51u64) % 3u64).to_i32(), x, y)
+        if i % 90 == 89 { beside(mut p, !drumming(p.deep)) }
+        if i == 599 { p.blur() }
+        let e = p.poll()
+        while e.kind != 0 {
+            if e.kind == EV_ON { on[e.id.to_u64()] = 1 }
+            if e.kind == EV_OFF { on[e.id.to_u64()] = 0 }
+            e = p.poll()
+        }
+    }
+    for i in 0..128 { assert on[i] == 0 }
+}
+
+test "every finger holds its own note" { provide { std.Unsafe } { provide { Room } { with_panel(39, 0u64) } } }
+test "wild fingers leave no note behind" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(40, seed) } } }

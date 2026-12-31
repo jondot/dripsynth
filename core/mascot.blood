@@ -42,14 +42,21 @@ pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
     let cy = y + r * (1.0 - sy)
 
     ellipse(mut fb, c, x, floor + 3.0, 44.0 * sx - m.hop * 0.5, 6.5, Rgb { r: 0.0, g: 0.0, b: 0.0 }, 0.55)
+    if c.skin == ANIME { aura(mut fb, c, x, cy, m.mouth, m.time) }
     glow(mut fb, c, x, cy, 104.0, mix(coat.halo[0], coat.halo[1], m.morph), 0.2 + m.mouth * 0.25)
     // feet
     let shoe = mix(coat.shoes[0], coat.shoes[1], m.morph)
+    if c.skin == ANIME {
+        ellipse(mut fb, c, x - 18.0 * sx, floor - m.hop * 0.7, 13.0, 8.0, INK, 1.0)
+        ellipse(mut fb, c, x + 18.0 * sx, floor - m.hop * 0.7 - m.tap * 4.0, 13.0, 8.0, INK, 1.0)
+    }
     ellipse(mut fb, c, x - 18.0 * sx, floor - m.hop * 0.7, 11.0, 6.0, shoe, 1.0)
     ellipse(mut fb, c, x + 18.0 * sx, floor - m.hop * 0.7 - m.tap * 4.0, 11.0, 6.0, shoe, 1.0)
 
     draw_body(mut fb, c, x, cy, r, sx, sy, m)
+    headband(mut fb, c, x, cy - 20.0 * sy, 46.0 * sx, m)
     draw_headphones(mut fb, c, x, cy, sx, sy, m)
+    if c.skin == ANIME { cat_ears(mut fb, c, x, cy, sx, sy) }
     draw_face(mut fb, c, x, cy, sx, m)
     draw_phone(mut fb, c, x - 31.0, cy + 40.0, m, mix(shoe, z.light, 0.22), shade(shoe, -0.22, coat.face))
 
@@ -67,6 +74,7 @@ fn draw_body(mut fb: [u32], c: Canvas, x: f32, cy: f32, r: f32, sx: f32, sy: f32
     let coat = skin(c.skin).coat
     let s = c.s
     let velvet = ramp(0.25, 0.75, m.morph)
+    let inked = c.skin == ANIME
     let lean = m.lean
     let tall = 86.0f32
     paint(mut fb, c, x - 74.0, cy - 112.0, x + 74.0, cy + 60.0) { px, py =>
@@ -77,7 +85,7 @@ fn draw_body(mut fb: [u32], c: Canvas, x: f32, cy: f32, r: f32, sx: f32, sy: f32
             (z.ink, 0.0)
         } else {
             // only velvet has a pile
-            let grain = noise_at(px * 2.6, py * 2.6)
+            let grain = if inked { 0.0 } else { noise_at(px * 2.6, py * 2.6) }
             let d = drop_distance(lx, ly, r, 5.0, tall) + grain * 1.8 * velvet
             if d > 2.0 {
                 (z.ink, 0.0)
@@ -92,10 +100,11 @@ fn draw_body(mut fb: [u32], c: Canvas, x: f32, cy: f32, r: f32, sx: f32, sy: f32
                 // velvet: dark in the middle, a pale sheen at the edge
                 let sheen = rim * rim * rim * 0.75 + unit(light - 0.45) * 0.3
                 let v = mix(coat.velvet[0], coat.velvet[1], unit(sheen + grain * 0.1))
-                (mix(g, v, velvet), cover(d, s))
+                if inked { (inked_body(lx, ly, d, r, velvet, s), cover(d, s)) } else { (mix(g, v, velvet), cover(d, s)) }
             }
         }
     }
+    if inked { return }
     // the shine on the glass
     let shine = 1.0 - velvet * 0.86
     ellipse(mut fb, c, x - 25.0 * sx, cy - 20.0 * sy, 5.4, 11.5, z.light, 0.92 * shine)
@@ -123,12 +132,12 @@ fn draw_headphones(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, sy: f32, 
     paint(mut fb, c, x - rx - 6.0, cy - ry - 6.0, x + rx + 6.0, cy) { px, py =>
         let q = length((px - x) / rx, (py - cy) / ry)
         let d = (q - 1.0).abs() * 53.0 - 3.0
-        (shade(band, (1.0 - q) * 2.4 - 0.06, night), cover(d, s))
+        (if c.skin == ANIME { mix(INK, band, cover(d + 2.0, s)) } else { shade(band, (1.0 - q) * 2.4 - 0.06, night) }, cover(d - (if c.skin == ANIME { 1.0 } else { 0.0 }), s))
     }
     for side in 0..2 {
         let way = side.to_f32() * 2.0 - 1.0
         let ex = x + way * 54.0 * sx
-        lit_box(mut fb, c, ex - 9.0, cy - 17.0, 18.0, 34.0, 9.0, coat.cups[0], coat.cups[1], 0.7)
+        if c.skin == ANIME { ink_box(mut fb, c, ex - 10.0, cy - 18.0, 20.0, 36.0, 10.0, coat.cups[0], 5.0, 2.2) } else { lit_box(mut fb, c, ex - 9.0, cy - 17.0, 18.0, 34.0, 9.0, coat.cups[0], coat.cups[1], 0.7) }
         // sound leaks out when it is loud
         if m.mouth > 0.12 {
             let k = unit(m.mouth * 1.4)
@@ -172,6 +181,10 @@ fn draw_eyes(mut fb: [u32], c: Canvas, x: f32, cy: f32, sx: f32, m: Mood) {
         for side in 0..2 {
             let cx = gx + (side.to_f32() * 2.0 - 1.0) * ex
             let open = std.f32.max(m.eyes, 0.13)
+            if c.skin == ANIME {
+                drawn_eye(mut fb, c, cx, gy, open, m.look_x, m.look_y, false)
+                continue
+            }
             ellipse(mut fb, c, cx, gy, 6.8, 9.2 * open, dark, 1.0)
             if m.eyes > 0.5 {
                 fill_circle(mut fb, c, cx - 2.0 + m.look_x, gy - 3.6 + m.look_y, 2.6, z.light, 1.0)

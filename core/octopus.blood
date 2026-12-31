@@ -4,12 +4,15 @@ namespace drip
 @derive(Copy)
 struct Skinny { light: Rgb, dark: Rgb, pale: Rgb }
 
-const TENTACLES: [Skinny; 5] = [
+const TENTACLES: [Skinny; 8] = [
     Skinny { light: Rgb { r: 255.0, g: 150.0, b: 176.0 }, dark: Rgb { r: 176.0, g: 48.0, b: 104.0 }, pale: Rgb { r: 255.0, g: 222.0, b: 226.0 } },
     Skinny { light: Rgb { r: 66.0, g: 66.0, b: 66.0 }, dark: Rgb { r: 236.0, g: 236.0, b: 236.0 }, pale: Rgb { r: 12.0, g: 12.0, b: 12.0 } },
     Skinny { light: Rgb { r: 226.0, g: 138.0, b: 160.0 }, dark: Rgb { r: 122.0, g: 42.0, b: 84.0 }, pale: Rgb { r: 246.0, g: 216.0, b: 214.0 } },
     Skinny { light: Rgb { r: 214.0, g: 172.0, b: 250.0 }, dark: Rgb { r: 104.0, g: 58.0, b: 156.0 }, pale: Rgb { r: 246.0, g: 230.0, b: 255.0 } },
     Skinny { light: Rgb { r: 224.0, g: 146.0, b: 122.0 }, dark: Rgb { r: 122.0, g: 50.0, b: 52.0 }, pale: Rgb { r: 250.0, g: 226.0, b: 204.0 } },
+    Skinny { light: Rgb { r: 255.0, g: 160.0, b: 208.0 }, dark: Rgb { r: 150.0, g: 52.0, b: 150.0 }, pale: Rgb { r: 255.0, g: 232.0, b: 244.0 } },
+    Skinny { light: Rgb { r: 226.0, g: 112.0, b: 88.0 }, dark: Rgb { r: 126.0, g: 34.0, b: 30.0 }, pale: Rgb { r: 250.0, g: 226.0, b: 206.0 } },
+    Skinny { light: Rgb { r: 248.0, g: 182.0, b: 150.0 }, dark: Rgb { r: 152.0, g: 78.0, b: 48.0 }, pale: Rgb { r: 255.0, g: 234.0, b: 212.0 } },
 ]
 
 /// One arm: from the skirt out to a knee, and up to a tip that curls. It gets thinner on its way.
@@ -32,7 +35,7 @@ fn tapered(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, ra: f32, rb: f3
 pub fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
     let z = skin(c.skin).screen
     let coat = skin(c.skin).coat
-    let hide = TENTACLES[std.num.clamp(c.skin, 0, 4).to_u64()]
+    let hide = TENTACLES[std.num.clamp(c.skin, 0, SKIN_COUNT - 1).to_u64()]
     let s = c.s
     let x = MASCOT_X
     let floor = MASCOT_Y + 52.0
@@ -42,6 +45,7 @@ pub fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
     let sway = m.lean * 0.25
 
     ellipse(mut fb, c, x, floor + 3.0, 60.0 * sx - m.hop * 0.5, 6.5, rgb(0.0, 0.0, 0.0), 0.55)
+    if c.skin == ANIME { aura(mut fb, c, x, cy, m.mouth, m.time) }
     glow(mut fb, c, x, cy, 108.0, mix(coat.halo[0], coat.halo[1], 0.5), 0.18 + m.mouth * 0.24)
 
     // the arms behind: these play. Each lifts a light for the note it holds
@@ -58,7 +62,7 @@ pub fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
         let a = [x + way * 28.0 * sx, cy + 26.0, kx, ky, ex, ey, ex - way * (8.0 - up * 3.0), ey - 8.0 - up * 3.0]
         paint(mut fb, c, x + (if way < 0.0 { -96.0 } else { 6.0 }), cy - 62.0, x + (if way < 0.0 { -6.0 } else { 96.0 }), floor + 4.0) { px, py =>
             let d = arm_distance(px, py, a, 9.4)
-            if d > 2.0 { (hide.light, 0.0) } else { (mix(hide.dark, hide.light, unit(-d / 11.0 + 0.16 - (py - cy) * 0.004)), cover(d, s)) }
+            if d > 2.0 { (hide.light, 0.0) } else { (if c.skin == ANIME { inked(hide.light, d, d + 4.6 + (py - cy) * 0.06, s) } else { mix(hide.dark, hide.light, unit(-d / 11.0 + 0.16 - (py - cy) * 0.004)) }, cover(d, s)) }
         }
         if up > 0.04 {
             let col = if i % 2 == 0 { z.warm } else { z.cool }
@@ -81,6 +85,9 @@ pub fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
             let o = mix(hide.dark, hide.light, unit(deep * 0.66 + light * 0.62))
             let shine = unit(1.0 - length((lx - lean + 20.0) / 17.0, (ly + 40.0) / 8.0))
             o = mix(o, rgb(255.0, 255.0, 255.0), shine * 0.36)
+            if c.skin == ANIME {
+                o = mix(inked(hide.light, d, length(lx - lean + 9.0, ly + 13.0) - 51.0, s), WHITE, cover((shine - 0.4) * -9.0, s))
+            }
             // three freckles on the brow
             let f = std.f32.min(length(lx - lean - 24.0, ly + 38.0) - 4.4, std.f32.min(length(lx - lean - 33.0, ly + 28.0) - 2.8, length(lx - lean - 15.0, ly + 45.0) - 2.4))
             o = mix(o, hide.dark, cover(f, s) * 0.34)
@@ -104,7 +111,7 @@ pub fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
         paint(mut fb, c, x - 90.0, by - 14.0, x + 90.0, floor + 5.0) { px, py =>
             let d = arm_distance(px, py, a, 11.0)
             if d > 2.0 { (hide.light, 0.0) } else {
-                let o = mix(hide.dark, hide.light, unit(-d / 11.0 + 0.3 - (py - by) * 0.006))
+                let o = if c.skin == ANIME { inked(hide.light, d, py - by - 24.0, s) } else { mix(hide.dark, hide.light, unit(-d / 11.0 + 0.3 - (py - by) * 0.006)) }
                 (o, cover(d, s) * unit((py - by + 14.0) / 12.0))
             }
         }
@@ -114,6 +121,7 @@ pub fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
         } }
     }
 
+    headband(mut fb, c, x, cy - 27.0 * sy, 46.5 * sx, m)
     draw_headphones(mut fb, c, x, cy - 10.0, sx * 0.96, sy * 0.95, m)
     draw_face(mut fb, c, x, cy - 6.0, sx * 1.18, m)
     draw_phone(mut fb, c, x - 36.0, cy + 36.0, m, hide.light, hide.dark)

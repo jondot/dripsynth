@@ -81,11 +81,11 @@ const GP_KEY: i32 = 2
 const GP_GROW: i32 = 14
 const GP_COUNT: i32 = 17
 
-const TRAY_X: f32 = 204.0
+const TRAY_X: f32 = 372.0
 const TRAY_Y: f32 = 488.0
-const TRAY_W: f32 = 304.0
+const TRAY_W: f32 = 248.0
 const TRAY_H: f32 = 61.0
-const TRAY_STEP: f32 = 314.0
+const TRAY_STEP: f32 = 258.0
 
 fn tray_x(part: i32) -> f32 { TRAY_X + part.to_f32() * TRAY_STEP }
 
@@ -93,9 +93,9 @@ fn case_spot(i: i32) -> Place {
     if i < GP_KEY { return at_spot(734.0 + i.to_f32() * 84.0, 68.0, 84.0, 26.0) }
     if i < GP_GROW {
         let k = i - GP_KEY
-        return at_spot(tray_x(k / 4) + 5.0 + (k % 4).to_f32() * 66.0, TRAY_Y + 5.0, 62.0, TRAY_H - 11.0)
+        return at_spot(tray_x(k / 4) + 5.0 + (k % 4).to_f32() * 53.0, TRAY_Y + 5.0, 50.0, TRAY_H - 11.0)
     }
-    at_spot(tray_x(i - GP_GROW) + 269.0, TRAY_Y + 5.0, 30.0, TRAY_H - 11.0)
+    at_spot(tray_x(i - GP_GROW) + 217.0, TRAY_Y + 5.0, 26.0, TRAY_H - 11.0)
 }
 
 fn case_spot_at(x: f32, y: f32, on: bool) -> i32 {

@@ -168,6 +168,9 @@ fn well(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32) {
 /// The dark glass of the screen, with a faint light behind the mascot.
 fn draw_glass(mut fb: [u32], c: Canvas) {
     let k = skin(c.skin)
+    if c.skin == ANIME { return anime_glass(mut fb, c) }
+    if c.skin == WASHI { return washi_glass(mut fb, c) }
+    if c.skin == GILT { return gold_glass(mut fb, c) }
     let night = k.dark
     let s = c.s
     paint(mut fb, c, SCREEN_X, SCREEN_Y, SCREEN_X + SCREEN_W, SCREEN_Y + SCREEN_H) { x, y =>

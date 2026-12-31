@@ -16,6 +16,9 @@ pub fn draw_widget(mut fb: [u32], full: Canvas, i: u64, k: Look) {
         DX => return dx_widget(mut fb, c, w, k)
         JUNO => return juno_widget(mut fb, c, w, k)
         WALNUT => return walnut_widget(mut fb, c, w, k)
+        ANIME => return anime_widget(mut fb, c, w, k)
+        WASHI => return washi_widget(mut fb, c, w, k)
+        GILT => return gold_widget(mut fb, c, w, k)
         _ => {}
     }
     let z = skin(DRIP).panel
