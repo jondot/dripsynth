@@ -159,7 +159,14 @@ fn shelf_files(mut p: Panel) {
     let sent = p.tk.shelf.own[p.tk.shelf.send.to_u64()].clone()
     p.kept_drop(p.tk.shelf.send)
     assert p.tk.shelf.own_count == 3
+    p.shelf_shut()
     assert p.take_file(one[0..long]) == 1
+    // and the shelf opens where it is
+    assert p.tk.pop == 3 && p.tk.shelf.tab == 1 && p.tk.shelf.sel == FROM_OWN + 3
+    p.tk.shelf.sel = -1
+    let (ox, oy) = spot_middle(p.shelf_key(SK_OPEN))
+    click(mut p, ox, oy)
+    assert count_events(mut p, EV_OPEN) == 1
     assert p.tk.shelf.own_count == 4 && same_kept(p.tk.shelf.own[3], sent)
     assert p.take_file(one[0..long]) == 1 && p.tk.shelf.own_count == 4
     // broken ones do no harm

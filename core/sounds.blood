@@ -523,6 +523,7 @@ fn Panel.take_sounds(mut p: Panel, bytes: [u8]) -> i32 {
     }
     if bytes[5].to_i32() == F_KEPT {
         p.say(if kept == 0 { N_FULL } else { N_CAME }, kept)
+        if kept > 0 { p.shelf_came(p.tk.shelf.came) }
         return kept
     }
     if bytes[5].to_i32() == F_RIFF {

@@ -133,7 +133,7 @@ fn Panel.draw_spot(p: Panel, mut fb: [u32], c: Canvas, i: i32, tele: [f32]) {
     if i < GP_KEY || i == GP_TRACK {
         let on = p.face_of_case() == i
         if on { lit_box(mut fb, c, s.x, s.y, s.w, s.h - 0.6, 13.0, shade(z.key, 0.06, dark), shade(z.key, -0.04, dark), 0.26) }
-        let l = words(if i == GP_GROOVE { "groove" } else if i == GP_TRACK { "track" } else { "solo" })
+        let l = words(if i == GP_GROOVE { "groove" } else if i == GP_TRACK { "song" } else { "solo" })
         let col = if on { z.key_ink } else { mix(z.soft, z.ink, hover) }
         if on && c.skin != MOD { fill_circle(mut fb, c, s.x + (s.w - l.width(7.2)) * 0.5 - 4.2, s.y + s.h * 0.5, 2.5, if c.skin == GILT { COPPER } else { hot }, 1.0) }
         l.draw(mut fb, c, s.x + (s.w - l.width(7.2)) * 0.5 + (if on { 2.5 } else { 0.0 }), s.y + s.h * 0.5 + 3.4, 7.2, 1.7, col, 1.0)

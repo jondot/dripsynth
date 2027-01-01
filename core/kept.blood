@@ -574,7 +574,12 @@ fn Panel.read_all_kept(mut p: Panel, b: [u8]) -> i32 {
         at = to
         if tag != A_KEPT { continue }
         let (t, ok) = read_kept(b[from..to])
-        if ok && p.kept_add(t) >= 0 { count += 1 }
+        if !ok { continue }
+        let n = p.kept_add(t)
+        if n >= 0 {
+            p.tk.shelf.came = n
+            count += 1
+        }
     }
     count
 }

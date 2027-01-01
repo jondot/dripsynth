@@ -20,6 +20,7 @@ const SK_MORE: i32 = 13
 const SK_KEEP: i32 = 14
 const SK_SEND: i32 = 15
 const SK_DROP: i32 = 16
+const SK_OPEN: i32 = 17
 const SK_REST: i32 = 60
 
 const SAY_NOTHING: i32 = 0
@@ -27,7 +28,8 @@ const SAY_KEPT: i32 = 1
 const SAY_EMPTY: i32 = 2
 const SAY_FULL: i32 = 3
 const SAY_ROOM: i32 = 4
-const SHELF_SAYS: [str; 5] = ["keep this one", "kept", "nothing in there yet", "the shelf is full", "no room in the song"]
+const SAY_CAME: i32 = 5
+const SHELF_SAYS: [str; 6] = ["keep this one", "kept", "nothing in there yet", "the shelf is full", "no room in the song", "here it is"]
 
 @repr(C)
 struct Shelf {
@@ -55,6 +57,8 @@ struct Shelf {
     /// The block that went into the song last, where to, and how far back that was.
     sel: i32,
     put_place: i32,
+    /// The block that came in last from a file.
+    came: i32,
     put_part: i32,
     put_at: i32,
     sure_until: f32,
@@ -189,9 +193,10 @@ fn Panel.shelf_key(p: Panel, k: i32) -> Place {
         SK_MINE => at_spot(SH_X + 123.0, 89.0, 66.0, 26.0)
         SK_LESS => if p.shelf_pages() > 1 { at_spot(SH_X + 340.0, 89.0, 30.0, 26.0) } else { NO_SPOT }
         SK_MORE => if p.shelf_pages() > 1 { at_spot(SH_X + 410.0, 89.0, 30.0, 26.0) } else { NO_SPOT }
-        SK_KEEP => at_spot(SH_X + 8.0, 436.0, if p.shelf_owned() { 212.0 } else { 432.0 }, 27.0)
+        SK_KEEP => at_spot(SH_X + 8.0, 436.0, if p.shelf_owned() { 212.0 } else if p.tk.shelf.tab == 1 { 322.0 } else { 432.0 }, 27.0)
         SK_SEND => if p.shelf_owned() { at_spot(SH_X + 228.0, 436.0, 102.0, 27.0) } else { NO_SPOT }
         SK_DROP => if p.shelf_owned() { at_spot(SH_X + 338.0, 436.0, 102.0, 27.0) } else { NO_SPOT }
+        SK_OPEN => if p.tk.shelf.tab == 1 && !p.shelf_owned() { at_spot(SH_X + 338.0, 436.0, 102.0, 27.0) } else { NO_SPOT }
         _ => NO_SPOT
     }
 }
@@ -203,7 +208,7 @@ fn Panel.shelf_over(p: Panel, x: f32, y: f32) -> i32 {
         let s = shelf_card(i)
         if at_spot(s.x, s.y, s.w, s.h + 18.0).has(x, y) { return SG_SONGS + i }
     } }
-    for k in SK_READY..SK_DROP + 1 { if p.shelf_key(k).has(x, y) { return SG_SONGS + k } }
+    for k in SK_READY..SK_OPEN + 1 { if p.shelf_key(k).has(x, y) { return SG_SONGS + k } }
     SG_SONGS + SK_REST
 }
 
@@ -250,12 +255,27 @@ fn Panel.shelf_keep(mut p: Panel, place: i32, part: u64) {
     let n = p.kept_add(b)
     if n < 0 { return p.shelf_say(SAY_FULL) }
     if p.tk.who != part.to_i32() { p.song_who(part.to_i32()) }
+    p.shelf_show(n)
+    p.shelf_say(SAY_KEPT)
+}
+
+/// Turns to one of your own blocks.
+fn Panel.shelf_show(mut p: Panel, n: i32) {
     p.tk.shelf.tab = 1
     p.shelf_fill()
     for i in 0i32..p.tk.shelf.count { if p.tk.shelf.list[i.to_u64()] == FROM_OWN + n { p.tk.shelf.page = i / 8 } }
     p.tk.shelf.sel = FROM_OWN + n
     p.shelf_fill()
-    p.shelf_say(SAY_KEPT)
+}
+
+/// A block came in from a file, and the shelf has it.
+fn Panel.shelf_came(mut p: Panel, n: i32) {
+    if p.open != TRACKER || n < 0 || n >= p.tk.shelf.own_count { return }
+    if p.tk.pop != 3 { p.shelf_open() }
+    let part = p.tk.shelf.own[n.to_u64()].part
+    if p.tk.who != part { p.song_who(part) }
+    p.shelf_show(n)
+    p.shelf_say(SAY_CAME)
 }
 
 fn Panel.shelf_press(mut p: Panel, i: i32) {
@@ -280,6 +300,7 @@ fn Panel.shelf_press(mut p: Panel, i: i32) {
             p.tk.shelf.page = (p.tk.shelf.page + (if k == SK_MORE { 1 } else { n - 1 })) % n
             p.shelf_fill()
         }
+        SK_OPEN => p.send(EV_OPEN, 0, 0.0)
         SK_KEEP => p.shelf_keep(p.tk.order, p.tk.who.to_u64())
         SK_SEND => {
             p.tk.shelf.send = p.tk.shelf.sel - FROM_OWN
@@ -492,8 +513,9 @@ fn Panel.draw_shelf(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
             text_mid(mut fb, r, "pull a tile from your song over here", SH_X + x + SH_W * 0.5, 256.0, 9.0, 2.0, q.ink, 0.7)
         }
         let told = p.time < sh.note_until
-        p.draw_shelf_key(mut fb, r, q, SK_KEEP, x, SHELF_SAYS[(if told { sh.note } else { 0 }).to_u64()], told && sh.note == SAY_KEPT)
+        p.draw_shelf_key(mut fb, r, q, SK_KEEP, x, SHELF_SAYS[(if told { sh.note } else { 0 }).to_u64()], told && (sh.note == SAY_KEPT || sh.note == SAY_CAME))
         p.draw_shelf_key(mut fb, r, q, SK_SEND, x, "send", false)
+        p.draw_shelf_key(mut fb, r, q, SK_OPEN, x, "open", false)
         p.draw_shelf_key(mut fb, r, q, SK_DROP, x, if p.time < sh.sure_until { "sure?" } else { "remove" }, p.time < sh.sure_until)
     }
     // what you carry
