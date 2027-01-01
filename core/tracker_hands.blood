@@ -289,6 +289,8 @@ fn Panel.open_tracker(mut p: Panel) {
     p.tk.hand = 0
     p.tk.pop = 0
     p.tk.seen = 0
+    // the sheet covers the switch that opened it, so the switch never hears the finger lift
+    p.band.held = -1
     p.stale = 1
     p.focus = -1
     p.song_who(p.tk.who)

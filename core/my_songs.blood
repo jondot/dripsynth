@@ -345,8 +345,8 @@ fn Panel.draw_mine(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
     let naming = p.mine_naming()
     if naming || over == SG_NAMING { fill_box(mut fb, c, MINE_X, 92.0, 196.0, 32.0, 9.0, q.cells[if naming { 0u64 } else { 1u64 }], 1.0) }
     let name = if naming { p.track_named() } else { p.song_called() }
-    name.draw(mut fb, c, MINE_X + 10.0, 112.6, 11.0, 2.5, q.ink, 1.0)
-    if naming { fill_box(mut fb, c, MINE_X + 13.0 + name.width(11.0), 99.0, 2.0, 18.0, 1.0, q.ink, 1.0) } else { share_pencil(mut fb, c, MINE_X + 178.0, 108.0, if over == SG_NAMING { q.ink } else { q.soft }) }
+    name.draw(mut fb, c, MINE_X + 10.0, 112.0, 9.6, 2.3, q.ink, 1.0)
+    if naming { fill_box(mut fb, c, MINE_X + 13.0 + name.width(9.6), 99.0, 2.0, 18.0, 1.0, q.ink, 1.0) } else { share_pencil(mut fb, c, MINE_X + 182.0, 108.0, if over == SG_NAMING { q.ink } else { q.soft }) }
     // the key: full while there is something to keep
     let kept = p.tk.mine.same == 1 && p.tk.mine.at > 0
     let k = at_spot(MINE_X + 202.0, 92.0, 98.0, 32.0)

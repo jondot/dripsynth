@@ -836,7 +836,7 @@ fn Panel.draw_pop(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
         }
         let k = n.to_u64()
         fill_circle(mut fb, c, s.x + 14.0, s.y + 15.5, 4.4, q.tones[k % 4], 1.0)
-        text(mut fb, c, TUNES[k].name, s.x + 28.0, s.y + 19.4, 9.6, 2.2, ink, 1.0)
-        text_end(mut fb, c, TUNES[k].style, s.x + s.w - 12.0, s.y + 19.0, 7.6, 1.7, ink, 0.6)
+        text(mut fb, c, TUNES[k].name, s.x + 28.0, s.y + 19.2, 8.8, 2.1, ink, 1.0)
+        text_end(mut fb, c, TUNES[k].style, s.x + s.w - 10.0, s.y + 19.0, 6.6, 1.55, ink, 0.6)
     }
 }

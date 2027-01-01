@@ -131,3 +131,16 @@ fn mine_taps(mut p: Panel, seed: u64) {
         let _ = count_events(mut p, 0)
     }
 }
+
+/// A tap on the song switch of the case and then one on play, as the very first two.
+fn first_tap(mut p: Panel) {
+    for kind in 1i32..3 { p.pointer(kind, 906.0, 81.0, 0.0, 0) }
+    assert p.open == TRACKER && !p.track_going()
+    wait_frames(mut p, 2)
+    for n in 0..3 {
+        for kind in 0i32..3 { p.pointer(kind, 94.0, 516.0, 0.0, 0) }
+        assert p.track_going() == (n % 2 == 0)
+    }
+}
+
+test "the first tap on play after the song switch counts" { provide { std.Unsafe } { provide { Room } { with_panel(80, 0u64) } } }

@@ -160,6 +160,8 @@ pub fn Panel.init(mut p: Panel) {
     p.pads.focus = -1
     p.band.hot = -1
     p.band.held = -1
+    p.tk.held = -1
+    p.tk.hot = -1
     p.key_note = -1
     p.focus = -1
     p.focus_at = -10.0
