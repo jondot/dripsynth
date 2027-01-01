@@ -1,0 +1,456 @@
+/// A song as a file that a friend can open: every note, who plays it, the sounds that are your own,
+/// and its name. It comes from strangers, so it is read twice: the first time only to see that all
+/// of it is right, and only then does it take the place of what is here.
+namespace drip
+
+pub const F_SONG: i32 = 5
+
+const SONG_LIMIT: u64 = 60000
+/// The most sounds one song has: one for each track, and the one on the case.
+const SONG_SOUNDS: u64 = 9
+
+const SF_NAME: i32 = 16
+const SF_TEMPO: i32 = 17
+const SF_VALUES: i32 = 18
+const SF_CASE: i32 = 19
+/// The notes come last, so a file that was cut off never looks whole.
+const SF_CELLS: i32 = 20
+
+/// What a column of 64 rows says first.
+const CO_ROWS: i32 = 128
+const CO_SAME: i32 = 129
+
+// ---- writing
+
+/// Whether a value travels with the song. What you look at and where it plays stays yours.
+fn song_keeps(id: u64) -> bool {
+    if id < TK_PUMP || id >= DEEP || (id >= TK_CELL && id < TK_LANES) { return false }
+    if id == TK_STEP || id == TK_HAND || id == TK_REC || id == TK_AT || id == TK_PAT { return false }
+    id < TK_NAME || id >= TK_LENGTH
+}
+
+fn cell_bits(v: f32) -> i32 { if std.f32.is_finite(v) { (std.f32.clamp(v, 0.0, 1.0) * CELL_SIZE + 0.5).to_i32() & 8388607 } else { 0 } }
+
+fn cell_at(c: u64, r: u64) -> u64 { TK_CELL + (c / TRACKS * TRACK_ROWS + r) * TRACKS + c % TRACKS }
+
+fn same_rows(a: [i32; 64], b: [i32; 64]) -> bool {
+    for r in 0..64 { if a[r] != b[r] { return false } }
+    true
+}
+
+fn Panel.song_column(p: Panel, c: u64, mut out: [i32; 64]) -> bool {
+    let any = false
+    for r in 0..64 {
+        out[r] = cell_bits(p.deep[cell_at(c, r)])
+        if out[r] != 0 { any = true }
+    }
+    any
+}
+
+/// Writes 64 rows: what is empty, what came before in the same column, and what is new.
+fn ink_rows(mut out: [u8], mut at: u64, rows: [i32; 64]) {
+    let last = 0i32
+    let r = 0u64
+    while r < 64 {
+        let none = 0u64
+        while r + none < 64 && rows[r + none] == 0 { none += 1 }
+        if none > 0 {
+            ink(mut out, mut at, (none - 1).to_u32())
+            r += none
+            continue
+        }
+        let best = 0u64
+        let back = 0u64
+        let most = 1i32
+        for d in 1..r + 1 {
+            let n = 0u64
+            let notes = 0i32
+            while r + n < 64 && rows[r + n - d] == rows[r + n] {
+                if rows[r + n] != 0 { notes += 1 }
+                n += 1
+            }
+            if notes > most {
+                most = notes
+                best = n
+                back = d
+            }
+        }
+        if best > 0 {
+            ink(mut out, mut at, 64u32 | (best - 1).to_u32())
+            ink(mut out, mut at, back.to_u32())
+            r += best
+            continue
+        }
+        let k = rows[r]
+        let differs = k ^ last
+        last = k
+        let bits = 128i32
+        if differs & 127 != 0 { bits = bits | 64 }
+        if differs >> 7 & 255 != 0 { bits = bits | 32 }
+        if differs >> 15 & 255 != 0 { bits = bits | 16 }
+        r += 1
+        while r < 64 && rows[r] == 0 && none < 15 {
+            none += 1
+            r += 1
+        }
+        ink(mut out, mut at, bits.to_u32() | none.to_u32())
+        if bits & 64 > 0 { ink(mut out, mut at, (k & 127).to_u32()) }
+        if bits & 32 > 0 { ink(mut out, mut at, (k >> 7 & 255).to_u32()) }
+        if bits & 16 > 0 { ink(mut out, mut at, (k >> 15 & 255).to_u32()) }
+    }
+}
+
+fn Panel.ink_cells(p: Panel, mut out: [u8], mut at: u64) {
+    let rows = [0i32; 64]
+    let other = [0i32; 64]
+    let empty = 0u64
+    for c in 0..TRACK_PATTERNS * TRACKS {
+        if !p.song_column(c, mut rows) {
+            empty += 1
+            continue
+        }
+        if empty > 0 { ink(mut out, mut at, (empty - 1).to_u32()) }
+        empty = 0
+        let twin = c
+        for o in 0..c {
+            p.song_column(o, mut other)
+            if same_rows(rows, other) {
+                twin = o
+                break
+            }
+        }
+        if twin < c {
+            ink(mut out, mut at, CO_SAME.to_u32())
+            ink(mut out, mut at, twin.to_u32())
+            continue
+        }
+        ink(mut out, mut at, CO_ROWS.to_u32())
+        ink_rows(mut out, mut at, rows)
+    }
+    if empty > 0 { ink(mut out, mut at, (empty - 1).to_u32()) }
+}
+
+/// The knobs a sound has when you load it.
+fn Panel.song_base(p: Panel, slot: i32, mut row: [f32; 74], mut deep: [f32; 384]) {
+    if p.has_sound(slot) {
+        let k = (slot - OWN_FIRST).to_u64()
+        row = p.book.rows[k]
+        deep = p.book.deeps[k]
+    } else if slot < OWN_FIRST {
+        sound_row(slot, p.params, mut row)
+        sound_deeps(slot, mut deep)
+    } else {
+        preset(OWN_FIRST, mut row)
+        for i in 0..D_PATTERN { deep[i] = deep_rest(i) }
+    }
+}
+
+fn Panel.ink_case(p: Panel, mut out: [u8], mut at: u64) {
+    let slot = p.playing()
+    let row: [f32; 74] = [0.0; 74]
+    let deep: [f32; 384] = [0.0; 384]
+    p.song_base(slot, mut row, mut deep)
+    ink2(mut out, mut at, slot.to_u32())
+    for i in 0..74 {
+        if of_song(i) || i == P_PRESET || p.params[i] == row[i] { continue }
+        ink2(mut out, mut at, i.to_u32())
+        ink4(mut out, mut at, p.params[i].to_bits())
+    }
+    for i in 0..D_PATTERN {
+        if !deep_of_sound(i) || p.deep[i] == deep[i] { continue }
+        ink2(mut out, mut at, 74u32 + i.to_u32())
+        ink4(mut out, mut at, p.deep[i].to_bits())
+    }
+}
+
+fn Panel.ink_values(p: Panel, mut out: [u8], mut at: u64) {
+    for id in TK_PUMP..DEEP {
+        if !song_keeps(id) { continue }
+        // what a fresh song starts with may change one day, and this song shouldn't
+        if p.deep[id] == track_rest(id) && id != TK_PUMP && (id < TK_SOUND || id >= TK_MUTE) { continue }
+        ink2(mut out, mut at, (id - TK_MODE).to_u32())
+        let n = track_choices(id)
+        if n > 0 { ink2(mut out, mut at, choice(p.deep[id], n).to_u32()) } else { ink4(mut out, mut at, p.deep[id].to_bits()) }
+    }
+}
+
+/// Writes a field whose size shows when it is written.
+fn Panel.ink_part(p: Panel, mut out: [u8], mut at: u64, tag: i32) {
+    let scrap: [u8; 1] = [0u8; 1]
+    let size = 0u64
+    p.ink_body(mut scrap, mut size, tag)
+    ink_field(mut out, mut at, tag, size)
+    p.ink_body(mut out, mut at, tag)
+}
+
+fn Panel.ink_body(p: Panel, mut out: [u8], mut at: u64, tag: i32) {
+    match tag {
+        SF_VALUES => p.ink_values(mut out, mut at)
+        SF_CASE => p.ink_case(mut out, mut at)
+        _ => p.ink_cells(mut out, mut at)
+    }
+}
+
+/// Writes the song to `out` and returns how long it is. What doesn't fit isn't written, so ask with a
+/// short `out` first.
+pub fn Panel.song_give(p: Panel, mut out: [u8]) -> u64 {
+    let at = 0u64
+    let magic = "drip"
+    for i in 0..4 { ink(mut out, mut at, magic.byte(i).to_u32()) }
+    ink(mut out, mut at, FILE_VERSION.to_u32())
+    ink(mut out, mut at, F_SONG.to_u32())
+    let name = p.song_called()
+    let size = std.num.min(name.n, 12)
+    ink_field(mut out, mut at, SF_NAME, size)
+    for i in 0..size { ink(mut out, mut at, name.b[i].to_u32()) }
+    ink_field(mut out, mut at, SF_TEMPO, 4)
+    ink4(mut out, mut at, p.params[P_BPM].to_bits())
+    // the sounds of your own that play in it, each once
+    for t in 0..SONG_SOUNDS {
+        let slot = if t < TRACKS { choice(p.deep[TK_SOUND + t], 1025) - 1 } else { p.playing() }
+        if t < DRUM_TRACKS || !p.has_sound(slot) { continue }
+        let twice = false
+        for o in DRUM_TRACKS..t { if choice(p.deep[TK_SOUND + o], 1025) - 1 == slot { twice = true } }
+        if twice { continue }
+        let k = (slot - OWN_FIRST).to_u64()
+        ink_sound(mut out, mut at, p.book.names[k], p.book.kinds[k] - 1, slot, false, p.book.rows[k], p.book.deeps[k])
+    }
+    p.ink_part(mut out, mut at, SF_VALUES)
+    p.ink_part(mut out, mut at, SF_CASE)
+    p.ink_part(mut out, mut at, SF_CELLS)
+    at
+}
+
+/// The whole name of the song.
+fn Panel.song_called(p: Panel) -> Label {
+    let n = p.track_song()
+    if n >= 0 { return words(TUNES[n.to_u64()].name) }
+    let l = p.track_named()
+    while l.n > 0 && l.b[l.n - 1] == 32u8 { l.n -= 1 }
+    if l.n == 0 { words("my song") } else { l }
+}
+
+// ---- reading
+
+/// Reads the rows of one column into the scratch of the panel. Gives where it ends, or 0 when it is broken.
+fn Panel.read_rows(mut p: Panel, b: [u8], from: u64, c: u64) -> u64 {
+    let at = from
+    let to = c * 64
+    let last = 0i32
+    let r = 0u64
+    while r < 64 {
+        if at >= b.len() { return 0 }
+        let x = b[at].to_i32()
+        at += 1
+        if x < 64 {
+            r += x.to_u64() + 1
+            if r > 64 { return 0 }
+            continue
+        }
+        if x < 128 {
+            if at >= b.len() { return 0 }
+            let d = b[at].to_u64()
+            at += 1
+            let n = (x & 63).to_u64() + 1
+            if d == 0 || d > r || r + n > 64 { return 0 }
+            for i in r..r + n { p.tk.share.cells[to + i] = p.tk.share.cells[to + i - d] }
+            r += n
+            continue
+        }
+        for part in 0i32..3 {
+            if x & 64 >> part == 0 { continue }
+            if at >= b.len() { return 0 }
+            let v = b[at].to_i32()
+            at += 1
+            if part == 0 {
+                if v > 127 { return 0 }
+                last = last & ~127 | v
+            } else if part == 1 { last = last & ~(255 << 7) | v << 7 } else { last = last & 32767 | v << 15 }
+        }
+        p.tk.share.cells[to + r] = last
+        r += 1 + (x & 15).to_u64()
+        if r > 64 { return 0 }
+    }
+    at
+}
+
+fn Panel.read_cells(mut p: Panel, b: [u8]) -> bool {
+    for i in 0..8192 { p.tk.share.cells[i] = 0 }
+    let at = 0u64
+    let c = 0u64
+    while at < b.len() {
+        let x = b[at].to_i32()
+        at += 1
+        if x < CO_ROWS {
+            c += x.to_u64() + 1
+            if c > 128 { return false }
+            continue
+        }
+        if c >= 128 || x > CO_SAME { return false }
+        if x == CO_SAME {
+            if at >= b.len() { return false }
+            let from = b[at].to_u64()
+            at += 1
+            if from >= c { return false }
+            for r in 0..64 { p.tk.share.cells[c * 64 + r] = p.tk.share.cells[from * 64 + r] }
+        } else {
+            at = p.read_rows(b, at, c)
+            if at == 0 { return false }
+        }
+        c += 1
+    }
+    c == 128
+}
+
+fn read_part(b: [u8], at: u64) -> (bool, f32) {
+    let v = std.f32.from_bits(read4(b, at))
+    (std.f32.is_finite(v) && v >= 0.0 && v <= 1.0, v)
+}
+
+/// Reads the song into the one that waits, or only looks at it when `keep` is false. `slots` has the
+/// numbers its own sounds had and the ones they have here.
+fn Panel.read_song(mut p: Panel, b: [u8], keep: bool) -> bool {
+    if b.len() < 6 || b.len() > SONG_LIMIT { return false }
+    let magic = "drip"
+    for i in 0..4 { if b[i] != magic.byte(i) { return false } }
+    if b[4] == 0u8 || b[5].to_i32() != F_SONG { return false }
+    if keep {
+        for i in TK_MODE..DEEP { p.tk.spare[i - TK_MODE] = if i >= TK_CELL && i < TK_LANES { 0.0 } else { track_rest(i) } }
+        p.tk.spare[0] = 1.0
+        p.tk.spare[TK_HAND - TK_MODE] = choice_value(TRACK_LEAD.to_i32(), 8)
+        p.tk.spare[TK_STEP - TK_MODE] = p.deep[TK_STEP]
+        p.tk.spare_bpm = 0.5
+        preset(0, mut p.tk.spare_row)
+        sound_deeps(0, mut p.tk.spare_deep)
+    }
+    let was = [-1i32; 9]
+    let now = [-1i32; 9]
+    let own = 0u64
+    let notes = false
+    let first = 1i32
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { return false }
+        at = to
+        let size = to - from
+        match tag {
+            SF_NAME => {
+                if size > 12 { return false }
+                if keep {
+                    let l = label()
+                    for i in from..to { l.letter(if letter(b[i].to_i32()) == 0u8 { 32u8 } else { letter(b[i].to_i32()) }) }
+                    for i in 0..4 { p.tk.spare[TK_NAME - TK_MODE + i] = title_part(l, i) }
+                }
+            }
+            SF_TEMPO => {
+                if size != 4 { return false }
+                let (ok, v) = read_part(b, from)
+                if !ok { return false }
+                if keep { p.tk.spare_bpm = v }
+            }
+            A_SOUND => {
+                let f = read_sound(b[from..to])
+                if !f.ok || own >= SONG_SOUNDS || f.slot < OWN_FIRST || f.slot >= SOUND_SLOTS { return false }
+                was[own] = f.slot
+                // with no room for it, a sound of the factory plays
+                if keep { now[own] = p.add_sound(f.name, f.kind, f.row, f.deep) }
+                own += 1
+            }
+            SF_VALUES => {
+                let i = from
+                while i < to {
+                    if i + 4 > to { return false }
+                    let id = TK_MODE + read2(b, i).to_u64()
+                    i += 2
+                    if !song_keeps(id) { return false }
+                    let n = track_choices(id)
+                    if n == 0 {
+                        if i + 4 > to { return false }
+                        let (ok, v) = read_part(b, i)
+                        if !ok { return false }
+                        i += 4
+                        if keep { p.tk.spare[id - TK_MODE] = v }
+                        continue
+                    }
+                    let k = read2(b, i).to_i32()
+                    i += 2
+                    if k >= n { return false }
+                    if id == TK_ORDER { first = k }
+                    if id >= TK_SOUND && id < TK_LEVEL && k > OWN_FIRST { k = moved_slot(was, now, k - 1) + 1 }
+                    if keep { p.tk.spare[id - TK_MODE] = choice_value(k, n) }
+                }
+            }
+            SF_CASE => {
+                if size < 2 || (size - 2) % 6 != 0 { return false }
+                let slot = read2(b, from).to_i32()
+                if slot >= SOUND_SLOTS { return false }
+                if keep {
+                    if slot >= OWN_FIRST { slot = std.num.max(moved_slot(was, now, slot), 0) }
+                    let row: [f32; 74] = [0.0; 74]
+                    let deep: [f32; 384] = [0.0; 384]
+                    p.song_base(slot, mut row, mut deep)
+                    p.tk.spare_row = row
+                    p.tk.spare_deep = deep
+                    p.tk.spare_row[P_PRESET] = choice_value(slot, SOUND_SLOTS)
+                }
+                for k in 0..(size - 2) / 6 {
+                    let id = read2(b, from + 2 + k * 6).to_u64()
+                    let (ok, v) = read_part(b, from + 4 + k * 6)
+                    if !ok || id >= 74 + D_PATTERN || (id < 74 && (of_song(id) || id == P_PRESET)) || (id >= 74 && !deep_of_sound(id - 74)) { return false }
+                    if !keep { continue }
+                    if id < 74 { p.tk.spare_row[id] = v } else { p.tk.spare_deep[id - 74] = tidy_deep(id - 74, v) }
+                }
+            }
+            SF_CELLS => {
+                if notes || !p.read_cells(b[from..to]) { return false }
+                notes = true
+                if keep { for c in 0..128 { for r in 0..64 { p.tk.spare[cell_at(c, r) - TK_MODE] = p.tk.share.cells[c * 64 + r].to_f32() / CELL_SIZE } } }
+            }
+            _ => {}
+        }
+    }
+    notes && first > 0
+}
+
+/// Where a sound that came with a song is here, or a factory one that stands in for it.
+fn moved_slot(was: [i32; 9], now: [i32; 9], slot: i32) -> i32 {
+    for i in 0..9 { if was[i] == slot && now[i] >= 0 { return now[i] } }
+    FIRST_VOICES[1]
+}
+
+/// Takes in a song and opens it on the sheet. The one that was here comes back with undo. Returns
+/// false for a broken file, and then nothing has changed.
+pub fn Panel.song_take(mut p: Panel, b: [u8]) -> bool {
+    if !p.read_song(b, false) { return false }
+    if p.open > 0 { p.shut_library() }
+    if drumming(p.deep) { p.put(B_MODE, 0.0) }
+    p.track_mode(true)
+    p.run_clock(false)
+    p.release_key()
+    if p.open > 0 { p.shut_library() }
+    p.read_song(b, true)
+    p.tk.spare_on = 2
+    p.track_swap()
+    p.tk.view = V_BLOCKS
+    p.open_tracker()
+    p.focus = -1
+    true
+}
+
+/// Puts a song where undo finds it, such as the one you had before a friend's came. Nothing else changes.
+pub fn Panel.song_wait(mut p: Panel, b: [u8]) -> bool {
+    if !p.read_song(b, false) { return false }
+    p.read_song(b, true)
+    let same = true
+    for i in TK_CELL..TK_LANES { if p.tk.spare[i - TK_MODE] > 0.0 { same = false } }
+    // one with no notes is nothing to go back to
+    if same {
+        p.tk.spare_on = 0
+        return false
+    }
+    same = p.tk.spare_bpm == p.params[P_BPM]
+    for i in TK_PUMP..DEEP { if (song_keeps(i) || i >= TK_NAME && i < TK_LENGTH || i >= TK_CELL && i < TK_LANES) && p.tk.spare[i - TK_MODE] != p.deep[i] { same = false } }
+    p.tk.spare_on = if same { 0 } else { 1 }
+    true
+}

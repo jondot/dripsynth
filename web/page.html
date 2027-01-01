@@ -39,7 +39,9 @@ const ctx = canvas.getContext('2d', { alpha: false });
 const bytes = Uint8Array.from(atob($('wasm').textContent), c => c.charCodeAt(0));
 const COUNT = 74, PRESET = 39, PLAY = 34, SAVED = 'drip.panel.1', SKIN = 'drip.skin', RULES = 'drip.midi.1', INPUT = 'drip.midi.in', DEEPS = 'drip.deep.1', BOOK = 'drip.book.1';
 // the kinds of files, to match core/files.blood, and more bytes than any file of sounds has
-const F_BOOK = 2, BIGGEST = 4 << 20;
+const F_BOOK = 2, F_SONG = 5, F_WAVE = 6, BIGGEST = 4 << 20;
+// the song that was here before a friend's, and where drip lives for everyone
+const BEFORE = 'drip.song.before', HOME = 'https://jondot.github.io/dripsynth/', WEEK = 7 * 24 * 3600e3;
 // a setting and the answers of the MIDI side, to match core/midi.blood
 const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11, M_DEEP = 14;
 // the table and the ink of each skin, to match core/skins.blood
@@ -48,6 +50,14 @@ const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#06
 // a letter as drip wants it: small and plain, or 0
 const TYPED = { Backspace: 8, Enter: 13, Escape: 27 };
 const letter = c => { const n = c.toLowerCase().charCodeAt(0); return n >= 32 && n < 127 ? n : 0; };
+
+const isSong = data => data.length > 6 && String.fromCharCode(...data.subarray(0, 4)) === 'drip' && data[5] === F_SONG;
+const toText = data => {
+  let text = '';
+  for (let i = 0; i < data.length; i += 8192) text += String.fromCharCode(...data.subarray(i, i + 8192));
+  return btoa(text);
+};
+const fromText = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
 
 const tell = text => { say.textContent = text; say.classList.remove('gone'); };
 
@@ -90,9 +100,7 @@ const start = async () => {
     const data = giveBytes(F_BOOK);
     try {
       if (!data) return localStorage.removeItem(BOOK);
-      let text = '';
-      for (let i = 0; i < data.length; i += 8192) text += String.fromCharCode(...data.subarray(i, i + 8192));
-      localStorage.setItem(BOOK, btoa(text));
+      localStorage.setItem(BOOK, toText(data));
       warned = false;
     } catch {
       if (!warned) tell('This browser has no room to keep your sounds. Save them as a file.');
@@ -104,7 +112,7 @@ const start = async () => {
     try {
       const text = localStorage.getItem(BOOK);
       if (!text) return;
-      const data = Uint8Array.from(atob(text), c => c.charCodeAt(0)), at = block(data.length);
+      const data = fromText(text), at = block(data.length);
       new Uint8Array(w.memory.buffer, at, data.length).set(data);
       // one that can't be read is put aside, not written over
       if (w.drip_panel_restore(panel, at, data.length) < 0) localStorage.setItem(BOOK + '.old', text);
@@ -246,6 +254,8 @@ const start = async () => {
       if (kind === 6) { dress(id); try { localStorage.setItem(SKIN, id); } catch {} }
       if (kind === 10) { deep[id] = value; post(T_DEEP, id, value); save(); }
       if (kind === 11) wish(0);
+      if (kind === 18) wish(LINK);
+      if (kind === 19) bounce(id);
       if (kind === 12 || kind === 13) wish(id);
       if (kind === 14) keepBook();
       if (kind === 17) post(T_BEND, value);
@@ -255,52 +265,193 @@ const start = async () => {
 
   // ---- files
   const takeFiles = async list => {
-    let sounds = 0, read = 0, big = 0;
+    let sounds = 0, read = 0, big = 0, songs = 0, torn = false;
     for (const f of [...list].slice(0, 64)) {
       if (f.size > BIGGEST) { big++; continue; }
       try {
-        sounds += Math.max(0, takeBytes(new Uint8Array(await f.arrayBuffer())));
+        const data = new Uint8Array(await f.arrayBuffer());
+        if (isSong(data)) { if (takeSong(data)) songs++; else torn = true; } else sounds += Math.max(0, takeBytes(data));
         read++;
         drain();
       } catch {} // a folder, or a file that went away
     }
-    tell(sounds ? `${sounds} came in.` : big && !read ? 'That file is too big.' : 'Nothing for drip in there. Try a .syx or a .drip file.');
+    if (songs && !sounds) return tell('A song came in.');
+    if (torn && !sounds) return tell('That song is broken, or from a newer drip.');
+    tell(sounds ? `${sounds} came in.` : big && !read ? 'That file is too big.' : 'Nothing for drip in there. Try a .dripsong, .drip or .syx file.');
   };
   files.addEventListener('change', () => { takeFiles(files.files); files.value = ''; });
   // A phone may grey out endings it has never heard of.
-  if (!matchMedia('(pointer:coarse)').matches) files.accept = '.syx,.drip';
+  if (!matchMedia('(pointer:coarse)').matches) files.accept = '.syx,.drip,.dripsong';
   // Some pages that show drip save files only in their own way, and only of kinds they know. A zip is one.
   let keeper = null;
   window.claude?.use?.('downloads').then(k => { keeper = k; }, () => {});
-  const zip = (name, data) => {
-    let crc = -1;
-    for (const b of data) { crc ^= b; for (let i = 0; i < 8; i++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0); }
-    const title = new TextEncoder().encode(name), n = title.length, size = data.length;
-    const all = new Uint8Array(30 + n + size + 46 + n + 22), v = new DataView(all.buffer), two = 30 + n + size, end = two + 46 + n;
-    // the same facts stand before the file and in the list at the end: names in utf-8, stored as they are, 1 january 1980
-    const facts = at => { v.setUint16(at, 20, true); v.setUint16(at + 2, 2048, true); v.setUint16(at + 8, 33, true); v.setUint32(at + 10, ~crc, true); v.setUint32(at + 14, size, true); v.setUint32(at + 18, size, true); v.setUint16(at + 22, n, true); };
-    v.setUint32(0, 0x04034b50, true); facts(4); all.set(title, 30); all.set(data, 30 + n);
-    v.setUint32(two, 0x02014b50, true); v.setUint16(two + 4, 20, true); facts(two + 6); all.set(title, two + 46);
-    v.setUint32(end, 0x06054b50, true); v.setUint16(end + 8, 1, true); v.setUint16(end + 10, 1, true); v.setUint32(end + 12, 46 + n, true); v.setUint32(end + 16, two, true);
+  const sums = Uint32Array.from({ length: 256 }, (_, n) => { for (let i = 0; i < 8; i++) n = n >>> 1 ^ (n & 1 ? 0xedb88320 : 0); return n; });
+  const zip = files => {
+    const list = files.map(([name, data]) => {
+      let crc = -1;
+      for (const b of data) crc = crc >>> 8 ^ sums[(crc ^ b) & 255];
+      return { title: new TextEncoder().encode(name), data, crc: ~crc };
+    });
+    const two = list.reduce((n, f) => n + 30 + f.title.length + f.data.length, 0), end = two + list.reduce((n, f) => n + 46 + f.title.length, 0);
+    const all = new Uint8Array(end + 22), v = new DataView(all.buffer);
+    let one = 0, at = two;
+    for (const { title, data, crc } of list) {
+      const n = title.length, size = data.length;
+      // the same facts stand before the file and in the list at the end: names in utf-8, stored as they are, 1 january 1980
+      const facts = at => { v.setUint16(at, 20, true); v.setUint16(at + 2, 2048, true); v.setUint16(at + 8, 33, true); v.setUint32(at + 10, crc, true); v.setUint32(at + 14, size, true); v.setUint32(at + 18, size, true); v.setUint16(at + 22, n, true); };
+      v.setUint32(one, 0x04034b50, true); facts(one + 4); all.set(title, one + 30); all.set(data, one + 30 + n);
+      v.setUint32(at, 0x02014b50, true); v.setUint16(at + 4, 20, true); facts(at + 6); v.setUint32(at + 42, one, true); all.set(title, at + 46);
+      one += 30 + n + size; at += 46 + n;
+    }
+    v.setUint32(end, 0x06054b50, true); v.setUint16(end + 8, list.length, true); v.setUint16(end + 10, list.length, true); v.setUint32(end + 12, end - two, true); v.setUint32(end + 16, two, true);
     return all;
   };
-  const saveFile = kind => {
-    const data = giveBytes(kind);
-    if (!data) return tell('There is nothing to save yet.');
+  const fileName = kind => {
     const n = w.drip_panel_file_name(panel, kind, mail, 256);
     // only what every system allows in the name of a file
     let name = new TextDecoder().decode(new Uint8Array(w.memory.buffer, mail, n).slice()).replace(/[^\p{L}\p{N} ._+#()-]/gu, ' ').trim();
     if (/^(\.|(con|prn|aux|nul|com\d|lpt\d) *\.)/i.test(name)) name = 'drip ' + name;
-    if (keeper) return keeper.save({ filename: name.replace(/\.\w+$/, '') + '.zip', data: zip(name, data) }).then(
+    return name;
+  };
+  // Gives one file to whoever sits here. `data` is its bytes, or a list of pieces.
+  const deliver = async (name, data) => {
+    if (keeper && Array.isArray(data)) data = new Uint8Array(await new Blob(data).arrayBuffer());
+    if (keeper) return keeper.save({ filename: name.replace(/\.\w+$/, '') + '.zip', data: name.endsWith('.zip') ? data : zip([[name, data]]) }).then(
       () => tell('Saved. Your file is inside the zip.'),
       e => { if (e?.code !== 'declined') tell('This page could not save the file. Try again in a moment.'); });
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([data], { type: name.endsWith('.mid') ? 'audio/midi' : 'application/octet-stream' }));
+    link.href = URL.createObjectURL(new Blob(Array.isArray(data) ? data : [data], { type: { mid: 'audio/midi', wav: 'audio/wav' }[name.split('.').pop()] ?? 'application/octet-stream' }));
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     // A page inside another one can't tell whether it may save.
     if (self !== top) tell('If no file came, open drip in a window of its own to save.');
+  };
+  const phone = matchMedia('(pointer:coarse)').matches;
+  const saveFile = async kind => {
+    const data = giveBytes(kind);
+    if (!data) return tell('There is nothing to save yet.');
+    const name = fileName(kind);
+    // a phone hands a song straight to a friend: the file, or the link where files of this kind can't go
+    if (kind === F_SONG && phone && navigator.share) {
+      const title = name.replace(/\.\w+$/, ''), file = new File([data], name, { type: 'application/octet-stream' });
+      try { return await navigator.share(navigator.canShare?.({ files: [file] }) ? { title, files: [file] } : { title, url: songLink() }); }
+      catch (e) { if (e?.name === 'AbortError') return; }
+    }
+    return deliver(name, data);
+  };
+
+  // ---- a song in a link: all of it stands behind the #, so it goes to no server
+  const LINK = -1;
+  const songLink = () => (/^https?:$/.test(location.protocol) && self === top ? location.origin + location.pathname : HOME)
+    + '#s=' + toText(giveBytes(F_SONG)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const copyLink = async () => {
+    const link = songLink();
+    let done = false;
+    try { await navigator.clipboard.writeText(link); done = true; } catch {
+      // the old way, for where the new one isn't allowed
+      const box = document.createElement('textarea'), was = document.activeElement;
+      box.value = link;
+      box.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+      document.body.append(box);
+      box.select();
+      try { done = document.execCommand('copy'); } catch {}
+      box.remove();
+      was?.focus?.({ preventScroll: true });
+    }
+    w.drip_panel_told(panel, 2, done ? 1 : 0);
+  };
+  // Takes in a song. The one that was here waits behind undo, also when the page is opened again.
+  const takeSong = data => {
+    const was = giveBytes(F_SONG);
+    if (!takeBytes(data)) return false;
+    try { localStorage.setItem(BEFORE, JSON.stringify([Date.now(), toText(was)])); } catch {}
+    return true;
+  };
+  const songWaits = () => {
+    try {
+      const [at, text] = JSON.parse(localStorage.getItem(BEFORE)) ?? [];
+      if (!text) return;
+      if (!(Date.now() - at < WEEK)) return localStorage.removeItem(BEFORE);
+      const data = fromText(text), here = block(data.length);
+      new Uint8Array(w.memory.buffer, here, data.length).set(data);
+      w.drip_panel_wait(panel, here, data.length);
+      w.blood_free(here, data.length, 16);
+    } catch {}
+  };
+  const openLink = () => {
+    const text = /^#s=([A-Za-z0-9_-]{8,90000})$/.exec(location.hash)?.[1];
+    if (!location.hash.startsWith('#s=')) return;
+    // opening the page again should bring what was done since, not the link's song
+    try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+    try {
+      const data = fromText(text.replace(/-/g, '+').replace(/_/g, '/'));
+      if (!isSong(data) || !takeSong(data)) throw 0;
+      say.classList.add('gone');
+      drain();
+    } catch { tell('This link has no song that drip can read. Maybe a piece of it is missing.'); }
+  };
+
+  // ---- the song as sound. A worker makes it, or the page itself, a little at a time.
+  const RATE = 48000, PARTS = [[-1], [0, 1, 2, 3]];
+  let worker = null, turn = 0;
+  const bounce = what => {
+    const mine = ++turn;
+    worker?.terminate();
+    worker = null;
+    if (!PARTS[what - 1]) return;
+    const song = Float32Array.from([...values, ...deep]), parts = PARTS[what - 1];
+    const names = parts.map(k => fileName(F_WAVE + 1 + k));
+    const far = value => { if (mine === turn) w.drip_panel_told(panel, 1, value); };
+    const ready = async made => {
+      if (mine !== turn) return;
+      worker?.terminate();
+      worker = null;
+      try {
+        if (made.length === 1) await deliver(names[0], made[0]);
+        else { // four files at once make a browser ask, so the parts travel in one
+          const files = [];
+          for (const [i, pieces] of made.entries()) files.push([names[i], new Uint8Array(await new Blob(pieces).arrayBuffer())]);
+          await deliver(fileName(F_WAVE).replace(/\.wav$/, ' parts.zip'), zip(files));
+        }
+        far(2);
+      } catch { far(-1); }
+    };
+    const here = () => {
+      if (mine !== turn) return;
+      let run;
+      const go = () => {
+        if (mine !== turn) return;
+        try {
+          run ??= dripBounce(bytes, RATE, song, parts);
+          for (const t = performance.now(); performance.now() - t < 10;) {
+            const { done, value } = run.next();
+            if (done) return ready(value);
+            far(value);
+          }
+          setTimeout(go, 4);
+        } catch { far(-1); }
+      };
+      go();
+    };
+    try {
+      const code = $('sound').textContent + `
+onmessage = ({ data: [bytes, rate, song, parts] }) => {
+  const run = dripBounce(bytes, rate, song, parts);
+  let told = 0;
+  for (;;) {
+    const { done, value } = run.next();
+    if (done) return postMessage(value);
+    if (value - told > 0.004) postMessage(told = value);
+  }
+};`;
+      const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      worker = new Worker(url);
+      worker.onmessage = ({ data }) => { if (typeof data === 'number') far(data); else ready(data); };
+      worker.onerror = e => { e.preventDefault?.(); worker?.terminate(); worker = null; here(); };
+      worker.postMessage([bytes, RATE, song, parts]);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch { here(); }
   };
   // Browsers open and save only right after a click, and a window for files that opens while the
   // button is down swallows the letting go. So a wish waits for the hand: 0 opens, the rest save.
@@ -308,11 +459,11 @@ const start = async () => {
   const grant = () => {
     const all = [...wishes];
     wishes.clear();
-    for (const kind of all) if (kind) saveFile(kind); else files.click();
+    for (const kind of all) if (kind === LINK) copyLink(); else if (kind) saveFile(kind); else files.click();
   };
   const wish = kind => { wishes.add(kind); if (finger === null) grant(); };
   const carries = e => e.dataTransfer?.types.includes('Files');
-  addEventListener('dragover', e => { if (carries(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; tell('Let go to add the sounds.'); } });
+  addEventListener('dragover', e => { if (carries(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; tell('Let go to add it.'); } });
   addEventListener('dragleave', e => { if (!e.relatedTarget) say.classList.add('gone'); });
   addEventListener('drop', e => { if (carries(e)) { e.preventDefault(); takeFiles(e.dataTransfer.files); } });
 
@@ -581,6 +732,11 @@ const start = async () => {
   // Someone who said yes before needn't say it again.
   navigator.permissions?.query({ name: 'midi' }).then(p => { if (p.state === 'granted') connect(); }).catch(() => {});
   addEventListener('pointerdown', () => { if (!access) connect(); }, { once: true });
+
+  w.drip_panel_told(panel, 0, 3); // here are links, and songs become sound
+  songWaits();
+  openLink();
+  addEventListener('hashchange', openLink);
 };
 // ---- as an installed desktop app: its own window size and icon
 const install = async () => {

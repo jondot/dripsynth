@@ -58,6 +58,9 @@ pub struct TkPage {
     spare_on: i32,
     spare_bpm: f32,
     spare: [f32; 8464],
+    /// The sound that was on the case with it.
+    spare_row: [f32; 74],
+    spare_deep: [f32; 384],
     undo: [Swap; 2048],
     undo_at: i32,
     undo_count: i32,
@@ -149,6 +152,8 @@ fn Panel.track_redo(mut p: Panel) {
 fn Panel.track_spare(mut p: Panel) {
     for i in 0..8464 { p.tk.spare[i] = p.deep[TK_MODE + i] }
     p.tk.spare_bpm = p.params[P_BPM]
+    p.tk.spare_row = p.params
+    for i in 0..D_PATTERN { p.tk.spare_deep[i] = p.deep[i] }
     p.tk.spare_on = 1
 }
 
@@ -164,23 +169,37 @@ fn Panel.track_swap(mut p: Panel) {
     }
     p.set(P_BPM, p.tk.spare_bpm)
     p.tk.spare_bpm = bpm
+    for i in 0..74 {
+        if of_song(i) { continue }
+        let now = p.params[i]
+        p.set(i, p.tk.spare_row[i])
+        p.tk.spare_row[i] = now
+    }
+    for i in 0..D_PATTERN {
+        if !deep_of_sound(i) { continue }
+        let now = p.deep[i]
+        p.put(i, p.tk.spare_deep[i])
+        p.tk.spare_deep[i] = now
+    }
+    p.focus = -1
     p.tk.spare_on = 3 - on
     p.tk.undo_at = 0
     p.tk.undo_count = 0
     p.track_home()
 }
 
-fn Panel.track_title(mut p: Panel, l: Label) {
-    for i in 0..4 {
-        let x = 0i32
-        for j in 0..3 {
-            let k = i * 3 + j
-            if k >= l.n { continue }
-            for s in 0..LETTERS.len() { if LETTERS.byte(s) == l.b[k] { x = x | (s.to_i32() + 1) << (6 * j.to_i32()) } }
-        }
-        p.track_put(TK_NAME + i, choice_value(x, 262144))
+/// Three letters of a name in one value.
+fn title_part(l: Label, i: u64) -> f32 {
+    let x = 0i32
+    for j in 0..3 {
+        let k = i * 3 + j
+        if k >= l.n { continue }
+        for s in 0..LETTERS.len() { if LETTERS.byte(s) == l.b[k] { x = x | (s.to_i32() + 1) << (6 * j.to_i32()) } }
     }
+    choice_value(x, 262144)
 }
+
+fn Panel.track_title(mut p: Panel, l: Label) { for i in 0..4 { p.track_put(TK_NAME + i, title_part(l, i)) } }
 
 fn Panel.track_named(p: Panel) -> Label {
     let l = label()

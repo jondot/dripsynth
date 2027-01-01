@@ -43,6 +43,31 @@ class DripSound {
   }
 }
 
+// Makes the song in `values`, all of the panel and then all that lies deeper, into WAV files: one for
+// each of `parts`, which are 0 to 3, or -1 for all at once. A generator, so that whoever runs it can
+// breathe in between: it gives how far it is, from 0 to 1, and at the end the files, as lists of bytes.
+function* dripBounce(bytes, rate, values, parts) {
+  const w = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
+  w.__wasm_call_ctors?.();
+  const size = w.drip_bounce_size(), room = 1 << 15, files = [];
+  const song = w.blood_alloc(size, 16) >>> 0, out = w.blood_alloc(room, 16) >>> 0, all = w.blood_alloc(values.length * 4, 16) >>> 0;
+  new Float32Array(w.memory.buffer, all, values.length).set(values);
+  for (const [i, part] of parts.entries()) {
+    new Uint8Array(w.memory.buffer, song, size).fill(0);
+    if (!w.drip_bounce_begin(song, rate, all, values.length, part)) throw new Error('nothing to play');
+    const file = [new Uint8Array(44)];
+    let long = 0;
+    for (let n; (n = w.drip_bounce_step(song, out, room)) > 0; long += n) {
+      file.push(new Uint8Array(w.memory.buffer, out, n).slice());
+      yield (i + w.drip_bounce_progress(song)) / parts.length;
+    }
+    w.drip_wave_head(long, rate, out, 44);
+    file[0].set(new Uint8Array(w.memory.buffer, out, 44));
+    files.push(file);
+  }
+  return files;
+}
+
 if (typeof registerProcessor === 'function') {
   registerProcessor('drip', class extends AudioWorkletProcessor {
     constructor(options) {

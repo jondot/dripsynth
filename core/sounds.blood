@@ -671,11 +671,19 @@ pub fn answer_from(book: [u8], was: i32, mut row: [f32]) -> i32 {
 fn Panel.sounds_type(mut p: Panel, code: i32) -> i32 {
     if p.link.asking > 0 { return p.take_key(code) }
     let box = p.book.typing
+    if box == TYPE_SONG && !p.share_naming() {
+        p.stop_typing()
+        return 0
+    }
     if box == 0 { return 0 }
     if code == 0 { return 1 }
     p.stale = 1
     if box == 3 {
         p.type_riff(code)
+        return 1
+    }
+    if box == TYPE_SONG {
+        p.type_song(code)
         return 1
     }
     if code == 27 {

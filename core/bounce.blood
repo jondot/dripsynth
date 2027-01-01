@@ -1,0 +1,121 @@
+/// The whole song as sound, faster than you hear it. A second band plays it from the top to the end
+/// and lets the last notes ring out, while the first one goes on with what you do.
+namespace drip
+
+/// The longest the end may ring.
+const RING_MOST: f32 = 8.0
+const RING_FADE: f32 = 1.5
+const BOUNCE_BLOCK: u64 = 128
+
+@repr(C)
+pub struct Bounce {
+    crew: Crew,
+    sr: f32,
+    /// Frames made, and how many the notes take.
+    made: u64,
+    long: u64,
+    /// How long it has been still, in frames.
+    still: u64,
+    over: i32,
+}
+
+/// How long the song is from the top to the end, in seconds.
+fn song_seconds(deep: [f32; 13848], bpm: f32) -> f32 {
+    let rows = 0i32
+    for i in 0..order_len(deep).to_u64() { rows += track_rows(deep, choice(deep[TK_ORDER + i], 17) - 1) }
+    rows.to_f32() * 15.0 / std.f32.max(bpm, 20.0)
+}
+
+/// Gets ready to make the sound of the song in `values`: all of the panel, then all that lies deeper.
+/// `only` is one part, from 0 to 3, or -1 for all of them.
+pub fn Bounce.begin(mut b: Bounce, sr: f32, values: [f32], only: i32) -> bool {
+    b.over = 1
+    if values.len() < 74 + DEEP { return false }
+    b.crew.init(sr)
+    b.sr = b.crew.lead.sr
+    for i in 0..74 {
+        if i == P_PLAY || i == P_MASTER { continue }
+        b.crew.lead.set(i.to_i32(), values[i])
+    }
+    b.crew.lead.set(P_MASTER.to_i32(), 0.7)
+    for i in 0..DEEP {
+        if i == TK_MODE || i == TK_AT || i == TK_LOOP || i == TK_REC || i == B_MODE { continue }
+        b.crew.lead.go_deep(i.to_i32(), values[74 + i])
+    }
+    if only >= 0 && only < 4 {
+        let k = only.to_u64()
+        for t in 0..TRACKS { if t < PART_FROM[k] || t >= PART_TO[k] { b.crew.lead.go_deep((TK_MUTE + t).to_i32(), 1.0) } }
+    }
+    b.crew.lead.go_deep(B_MODE.to_i32(), 0.0)
+    b.crew.lead.go_deep(TK_AT.to_i32(), 0.0)
+    b.crew.lead.go_deep(TK_MODE.to_i32(), 1.0)
+    b.made = 0
+    b.still = 0
+    b.long = (song_seconds(b.crew.lead.deep, b.crew.lead.bpm()) * b.sr).to_u64()
+    if b.long == 0 { return false }
+    // every knob gets where it should be before the first note
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    for i in 0..(b.sr * 0.25).to_u64() / BOUNCE_BLOCK { b.crew.render(mut left, mut right) }
+    b.crew.lead.set(P_PLAY.to_i32(), 1.0)
+    b.over = 0
+    true
+}
+
+fn wave_word(v: f32) -> u32 {
+    let x = if std.f32.is_finite(v) { std.f32.clamp(v, -1.0, 1.0) * 32767.0 } else { 0.0 }
+    (x + 32768.5).to_i32().to_u32() ^ 32768u32
+}
+
+/// Writes the next frames, 16 bits for the left and the right, and returns how many bytes. 0 is the end.
+pub fn Bounce.step(mut b: Bounce, mut out: [u8]) -> u32 {
+    let at = 0u64
+    let left: [f32; 128] = [0.0; 128]
+    let right: [f32; 128] = [0.0; 128]
+    while b.over == 0 && at + BOUNCE_BLOCK * 4 <= out.len() {
+        let n = BOUNCE_BLOCK
+        if b.made < b.long && b.long - b.made < n { n = b.long - b.made }
+        if b.made == b.long { b.crew.lead.set(P_PLAY.to_i32(), 0.0) }
+        b.crew.render(mut left[0..n], mut right[0..n])
+        let peak = 0.0f32
+        for i in 0..n {
+            let fade = if b.made + i > b.long { std.f32.clamp((RING_MOST - (b.made + i - b.long).to_f32() / b.sr) / RING_FADE, 0.0, 1.0) } else { 1.0 }
+            let l = wave_word(left[i] * fade)
+            let r = wave_word(right[i] * fade)
+            ink2(mut out, mut at, l)
+            ink2(mut out, mut at, r)
+            peak = std.f32.max(peak, std.f32.max(left[i].abs(), right[i].abs()))
+        }
+        b.made += n
+        if b.made <= b.long { continue }
+        b.still = if peak < 0.0003 { b.still + n } else { 0 }
+        if b.still.to_f32() > b.sr * 0.4 || (b.made - b.long).to_f32() > b.sr * RING_MOST { b.over = 1 }
+    }
+    at.to_u32()
+}
+
+/// How far it is, from 0 to 1.
+pub fn Bounce.progress(b: Bounce) -> f32 {
+    if b.over == 1 { return 1.0 }
+    std.f32.min(b.made.to_f32() / (b.long.to_f32() + b.sr * 2.0), 0.99)
+}
+
+/// The 44 bytes before the sound in a WAV file with that many bytes of it.
+fn wave_head(bytes: u32, rate: u32, mut out: [u8]) {
+    let at = 0u64
+    let a = "RIFF"
+    for i in 0..4 { ink(mut out, mut at, a.byte(i).to_u32()) }
+    ink4(mut out, mut at, bytes.wrapping_add(36u32))
+    let w = "WAVEfmt "
+    for i in 0..8 { ink(mut out, mut at, w.byte(i).to_u32()) }
+    ink4(mut out, mut at, 16u32)
+    ink2(mut out, mut at, 1u32)
+    ink2(mut out, mut at, 2u32)
+    ink4(mut out, mut at, rate)
+    ink4(mut out, mut at, rate.wrapping_mul(4u32))
+    ink2(mut out, mut at, 4u32)
+    ink2(mut out, mut at, 16u32)
+    let d = "data"
+    for i in 0..4 { ink(mut out, mut at, d.byte(i).to_u32()) }
+    ink4(mut out, mut at, bytes)
+}

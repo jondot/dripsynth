@@ -518,7 +518,10 @@ fn Panel.song_press(mut p: Panel, i: i32) {
         SG_UNDO => p.track_undo()
         SG_REDO => p.track_redo()
         SG_SHELF => { p.tk.pop = 3 }
-        SG_SHARE => { p.tk.pop = 2 }
+        SG_SHARE => {
+            p.tk.pop = 2
+            p.tk.share.came = 0
+        }
         SG_SHUT => p.shut_library()
         _ => p.pop_press(i)
     }
@@ -738,6 +741,7 @@ fn Panel.track_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh:
         return add_rect(mut rects, first, if fresh { c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0) } else { inside })
     }
     let r = inside.clip(SHEET_X + 4.0, VIEW_Y, SHEET_W - 8.0, VIEW_H - 2.0)
+    let first = if p.tk.pop == 2 { p.share_frame(mut fb, r, tele, mut rects, first) } else { first }
     match p.tk.view {
         V_BLOCKS => p.blocks_frame(mut fb, r, tele, mut rects, first)
         V_ROLL => p.roll_frame(mut fb, r, tele, mut rects, first)

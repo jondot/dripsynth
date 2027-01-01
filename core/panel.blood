@@ -28,6 +28,10 @@ const EV_BOOK: i32 = 14
 const EV_DEEP_BEGIN: i32 = 15
 const EV_DEEP_END: i32 = 16
 const EV_BEND: i32 = 17
+/// Copy a link to the song.
+const EV_LINK: i32 = 18
+/// Make a sound file of the song: 1 the whole, 2 each of its four parts, and 0 to stop.
+const EV_BOUNCE: i32 = 19
 
 /// Something the panel tells its host: a parameter moved, or a note started or stopped.
 @repr(C)
