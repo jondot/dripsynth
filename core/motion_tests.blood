@@ -1,12 +1,12 @@
 namespace drip
 
-fn resting() -> [f32; 13704] {
-    let d: [f32; 13704] = [0.0; 13704]
+fn resting() -> [f32; 13848] {
+    let d: [f32; 13848] = [0.0; 13848]
     for i in 0..DEEP { d[i] = deep_rest(i) }
     d
 }
 
-fn wire_up(mut d: [f32; 13704], slot: u64, from: i32, to: i32, amount: f32) {
+fn wire_up(mut d: [f32; 13848], slot: u64, from: i32, to: i32, amount: f32) {
     d[M_SLOT + slot * 4] = choice_value(from, 16)
     d[M_SLOT + slot * 4 + 1] = choice_value(to, 40)
     d[M_SLOT + slot * 4 + 2] = amount

@@ -99,6 +99,7 @@ fn Panel.shut_library(mut p: Panel) {
     if p.open == ADVANCED || p.open == SEQUENCER { p.drop_dial() }
     if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     if p.hand >= O_SOUND && p.hand < O_KNOB { p.release_key() }
+    if p.open == TRACKER { p.song_shut() }
     p.open = 0
     p.over = 0
     p.hand = 0

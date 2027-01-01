@@ -55,6 +55,7 @@ fn Panel.track_load(mut p: Panel, n: i32) {
         p.track_put(TK_LENGTH + page, 0.0)
     }
     for i in TK_LOOP..TK_CELL { if i != TK_HAND && (i < TK_LENGTH || i >= TK_ORDER) { p.track_put(i, track_rest(i)) } }
+    for i in TK_LANES..DEEP { p.track_put(i, track_rest(i)) }
     p.track_put(TK_HAND, choice_value(TRACK_LEAD.to_i32(), 8))
     let title = words("my song")
     if n >= 0 {

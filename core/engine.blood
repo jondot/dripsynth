@@ -14,7 +14,7 @@ pub struct Engine {
     now: [f32; 74],
     /// `now` with the movement of the motion page added, for this block.
     live: [f32; 74],
-    deep: [f32; 13704],
+    deep: [f32; 13848],
     /// Whether the operators have to be looked up again.
     new_patch: i32,
     motion: Motion,

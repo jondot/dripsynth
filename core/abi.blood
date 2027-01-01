@@ -33,7 +33,10 @@ pub fn c_render(mut e: Crew, mut left: [f32], mut right: [f32]) { e.render(mut l
 pub fn c_telemetry_size() -> u32 { TELEMETRY.to_u32() }
 
 @export("drip_telemetry")
-pub fn c_telemetry(e: Crew, mut out: [f32]) { e.lead.telemetry(mut out) }
+pub fn c_telemetry(e: Crew, mut out: [f32]) {
+    e.lead.telemetry(mut out)
+    if tracking(e.lead.deep) { for i in 0..TK_HANDS { out[T_BAND + 22 + i] = e.seats[i].peak } }
+}
 
 @export("drip_param_count")
 pub fn c_param_count() -> u32 { P_COUNT.to_u32() }
@@ -183,10 +186,10 @@ pub fn c_panel_deep(mut p: Panel, id: i32, value: f32) { p.dive(id, value) }
 
 /// The value that changes nothing.
 @export("drip_deep_rest")
-pub fn c_deep_rest(id: i32) -> f32 { if id < 0 || id >= 13704 { 0.0 } else { deep_rest(id.to_u64()) } }
+pub fn c_deep_rest(id: i32) -> f32 { if id < 0 || id >= 13848 { 0.0 } else { deep_rest(id.to_u64()) } }
 
 @export("drip_deep_choices")
-pub fn c_deep_choices(id: i32) -> i32 { if id < 0 || id >= 13704 { 0 } else { deep_choices(id.to_u64()) } }
+pub fn c_deep_choices(id: i32) -> i32 { if id < 0 || id >= 13848 { 0 } else { deep_choices(id.to_u64()) } }
 
 /// How many deep values belong to a sound, from 0. The rest belong to a song.
 @export("drip_deep_sound")
@@ -195,7 +198,7 @@ pub fn c_deep_sound() -> u32 { D_PATTERN.to_u32() }
 /// Its name for automation. One without a name isn't worth automating.
 @export("drip_deep_name")
 pub fn c_deep_name(id: i32, mut out: [u8]) -> u32 {
-    if id < 0 || id >= 13704 { return 0u32 }
+    if id < 0 || id >= 13848 { return 0u32 }
     let l = label()
     deep_name(id.to_u64(), mut l)
     copy_label(l, mut out)
@@ -203,7 +206,7 @@ pub fn c_deep_name(id: i32, mut out: [u8]) -> u32 {
 
 @export("drip_deep_text")
 pub fn c_deep_text(id: i32, value: f32, mut out: [u8]) -> u32 {
-    if id < 0 || id >= 13704 { return 0u32 }
+    if id < 0 || id >= 13848 { return 0u32 }
     let l = label()
     deep_text(id.to_u64(), value, mut l)
     copy_label(l, mut out)

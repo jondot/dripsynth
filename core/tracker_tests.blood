@@ -39,74 +39,106 @@ test "the sheet writes, turns, copies and takes back" { provide { std.Unsafe } {
 test "every song of the tracker loads, and the last one comes back" { provide { std.Unsafe } { provide { Room } { with_panel(45, 0u64) } } }
 test "wild hands do the tracker no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(46, seed) } } }
 
+test "blocks go in, grow, move and go, one step back for each" { provide { std.Unsafe } { provide { Room } { with_panel(47, 0u64) } } }
+test "the whole song: repeat, rest, copy, one more place" { provide { std.Unsafe } { provide { Room } { with_panel(48, 0u64) } } }
+
 fn open_track(mut p: Panel) {
     click(mut p, 906.0, 81.0)
     assert p.deep[TK_MODE] >= 0.5
-    click(mut p, 1118.0, 510.0)
     assert p.open == TRACKER
 }
 
-fn tap_track(mut p: Panel, i: i32) {
-    let (x, y) = spot_middle(track_place(i))
+fn tap_song(mut p: Panel, i: i32) {
+    p.time += 0.5
+    let (x, y) = spot_middle(song_spot(i))
     click(mut p, x, y)
 }
 
-/// The engine tells that a note was played while the song stands still.
-fn hear_note(mut p: Panel, mut tele: [f32; 480], note: i32, level: i32) {
+fn tap_tray(mut p: Panel, i: i32) {
+    p.time += 0.5
+    let (x, y) = spot_middle(p.tray_spot(i))
+    click(mut p, x, y)
+}
+
+fn pull(mut p: Panel, x: f32, y: f32, tx: f32, ty: f32) {
+    p.time += 0.5
+    p.pointer(1, x, y, 0.0, 0)
+    for i in 1i32..13 { p.pointer(0, x + (tx - x) * i.to_f32() / 12.0, y + (ty - y) * i.to_f32() / 12.0, 0.0, 0) }
+    p.pointer(2, tx, ty, 0.0, 0)
+}
+
+/// Lets the view arrive.
+fn song_rest(mut p: Panel, tele: [f32]) {
+    for i in 0..80 {
+        p.time += 0.03
+        p.track_watch(tele, 0.03)
+    }
+}
+
+/// The engine tells that a note was played.
+fn hear_note(mut p: Panel, mut tele: [f32; 480], note: i32, level: i32, row: i32) {
     p.time += 0.5
     p.track_watch(tele, 0.01)
     let n = tele[T_BAND + 12].to_i32()
-    tele[T_BAND + 13 + (n % 8).to_u64()] = (note + 2 | level << 7).to_f32()
+    tele[T_BAND + 13 + (n % 8).to_u64()] = (note + 2 | level << 7 | row << 11 | 1i32 << 22).to_f32()
     tele[T_BAND + 12] = (n + 1).to_f32()
     p.track_watch(tele, 0.01)
 }
 
-fn track_writes(mut p: Panel) {
+fn brick_middle(p: Panel, row: i32, n: i32) -> (f32, f32) {
+    let who = p.tk.who.to_u64()
+    spot_middle(bit_spot(Brick { row: row, n: n, long: 1, track: 0, s: NO_BRICK.s }, who, p.place_rows(p.tk.order), tile_spot(p.lens(), p.tk.order, who)))
+}
+
+fn tap_brick(mut p: Panel, row: i32, n: i32) {
+    p.time += 0.5
+    let (x, y) = brick_middle(p, row, n)
+    click(mut p, x, y)
+}
+
+fn new_song(mut p: Panel) {
     open_track(mut p)
-    tap_track(mut p, TI_SONG)
-    tap_track(mut p, TI_SONGS + TRACK_SONGS)
-    assert p.deep[TK_REC] >= 0.5 && order_len(p.deep) == 1
-    for i in TK_CELL..DEEP { assert p.deep[i] == 0.0 }
-    // a press on the grid, then three notes: each goes on a row
-    click(mut p, TG_X + 4.0 * TG_W + 12.0, TG_Y + 5.0)
-    assert p.tk.track == 4 && p.tk.row == 0 && p.tk.col == 0
+    tap_song(mut p, SG_NAME)
+    let (x, y) = spot_middle(pop_song(TRACK_SONGS))
+    click(mut p, x, y)
+    assert order_len(p.deep) == 1 && p.tk.pop == 0
+}
+
+fn track_writes(mut p: Panel) {
+    new_song(mut p)
+    for i in TK_CELL..TK_LANES { assert p.deep[i] == 0.0 }
     let tele = [0.0f32; 480]
     tele[T_BAND] = 2.0
+    // the keys play into the tile you are in, while the song goes
+    tap_tray(mut p, 3)
+    tap_tray(mut p, 8)
+    song_rest(mut p, tele)
+    assert p.tk.blocks.zoom == 1 && p.tk.who == 3
     let notes: [i32; 3] = [60, 64, 67]
-    for i in 0..3 { hear_note(mut p, mut tele, notes[i], 13) }
-    assert p.tk.row == 3
-    for i in 0..3 { assert spot_at(p.deep, 0, i.to_i32(), 4).note == notes[i] + 2 }
-    // one step back for each of them, and forth again
-    tap_track(mut p, TI_UNDO)
-    assert spot_at(p.deep, 0, 2, 4).note == 0 && spot_at(p.deep, 0, 1, 4).note == 66
-    tap_track(mut p, TI_REDO)
-    assert spot_at(p.deep, 0, 2, 4).note == 69
-    // the keys of the computer: up, an effect and its number, and away with it
-    p.track_look(1)
-    p.tk.col = 2
-    assert p.track_type(97) == 1
-    assert p.track_type(51) == 1 && p.track_type(99) == 1
-    let s = spot_at(p.deep, 0, 1, 4)
-    assert s.fx == FX_ARP && s.num == 60 && s.note == 66
-    // mark two rows, copy them and put them further down
-    p.track_look(0)
-    p.tk.mark_row = 1
-    p.tk.mark_track = 4
-    p.tk.marked = 1
-    tap_track(mut p, TI_COPY)
-    p.tk.marked = 0
-    p.track_look(8)
-    tap_track(mut p, TI_PASTE)
-    assert spot_at(p.deep, 0, 8, 4).note == 62 && spot_at(p.deep, 0, 9, 4).fx == FX_ARP
-    tap_track(mut p, TI_UNDO)
-    assert spot_at(p.deep, 0, 8, 4).note == 0 && spot_at(p.deep, 0, 9, 4).fx == 0
-    // a twin of the pattern has the same in it, and the song gets longer
-    tap_track(mut p, TI_CLONE)
-    assert order_len(p.deep) == 2 && p.tk.page == 1 && spot_at(p.deep, 1, 0, 4).note == 62
-    tap_track(mut p, TI_OUT)
-    assert order_len(p.deep) == 1
+    for i in 0..3 {
+        hear_note(mut p, mut tele, notes[i], 13, i.to_i32() * 4)
+        hear_note(mut p, mut tele, notes[i], 0, i.to_i32() * 4 + 3)
+    }
+    for i in 0..3 {
+        assert spot_at(p.deep, 0, i.to_i32() * 4, 4).note == notes[i] + 2
+        assert spot_at(p.deep, 0, i.to_i32() * 4 + 3, 4).note == 1
+    }
+    tap_song(mut p, SG_UNDO)
+    assert spot_at(p.deep, 0, 8, 4).note == 69 && spot_at(p.deep, 0, 10, 4).note == 1
+    tap_song(mut p, SG_UNDO)
+    assert spot_at(p.deep, 0, 8, 4).note == 0 && spot_at(p.deep, 0, 4, 4).note == 66
+    tap_song(mut p, SG_REDO)
+    assert spot_at(p.deep, 0, 8, 4).note == 69
+    // every view opens, and the song stays what it is
+    for v in 0i32..VIEWS {
+        tap_song(mut p, SG_TAB + v)
+        assert p.tk.view == v
+        song_rest(mut p, tele)
+        wait_frames(mut p, 2)
+    }
+    tap_song(mut p, SG_TAB)
     // other ways to play turn the tracker off, and it keeps what is in it
-    tap_track(mut p, TI_CLOSE)
+    tap_song(mut p, SG_SHUT)
     assert p.open == 0
     click(mut p, 837.0, 81.0)
     assert p.deep[TK_MODE] < 0.5 && grooving(p.deep)
@@ -114,11 +146,121 @@ fn track_writes(mut p: Panel) {
     assert p.deep[TK_MODE] >= 0.5 && !grooving(p.deep) && spot_at(p.deep, 0, 0, 4).note == 62
 }
 
+fn blocks_change(mut p: Panel) {
+    new_song(mut p)
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    for who in 0i32..4 {
+        tap_tray(mut p, who)
+        if p.tk.blocks.zoom == 0 { tap_tray(mut p, 8) }
+        song_rest(mut p, tele)
+        assert p.tk.blocks.zoom == 1 && p.tk.who == who
+        let before = p.deep
+        tap_brick(mut p, 4, 3)
+        let page = p.blocks_page()
+        assert p.part_plays(page, who.to_u64()) == 1
+        let list = [NO_BRICK; 192]
+        let key = p.tk.blocks.key
+        assert bricks_of(p.deep, key, p.tk.blocks.base, page, who.to_u64(), 64, mut list) == 1
+        assert list[0].row == 4 && list[0].n == 3 && list[0].long == [1i32, 2, 16, 2][who.to_u64()]
+        // along and up
+        let (x, y) = brick_middle(p, 4, 3)
+        let (tx, ty) = brick_middle(p, 9, 5)
+        pull(mut p, x, y, tx, ty)
+        assert bricks_of(p.deep, key, p.tk.blocks.base, page, who.to_u64(), 64, mut list) == 1
+        assert list[0].row == 9 && list[0].n == 5
+        tap_song(mut p, SG_UNDO)
+        assert bricks_of(p.deep, key, p.tk.blocks.base, page, who.to_u64(), 64, mut list) == 1
+        assert list[0].row == 4 && list[0].n == 3
+        tap_song(mut p, SG_UNDO)
+        for i in TK_CELL..TK_LANES { assert p.deep[i] == before[i] }
+        tap_song(mut p, SG_REDO)
+        // a tap takes it away
+        tap_brick(mut p, 4, 3)
+        assert bricks_of(p.deep, key, p.tk.blocks.base, page, who.to_u64(), 64, mut list) == 0
+        // a surprise is never silent, and it goes back in one step
+        tap_tray(mut p, 4)
+        assert p.part_plays(page, who.to_u64()) >= 1
+        assert bricks_of(p.deep, key, p.tk.blocks.base, page, who.to_u64(), 64, mut list) > 3
+        tap_song(mut p, SG_UNDO)
+        assert bricks_of(p.deep, key, p.tk.blocks.base, page, who.to_u64(), 64, mut list) == 0
+    }
+    // drums that are painted, and a long note
+    tap_tray(mut p, 0)
+    song_rest(mut p, tele)
+    let (x, y) = brick_middle(p, 0, 3)
+    let (tx, ty) = brick_middle(p, 11, 3)
+    pull(mut p, x, y, tx, ty)
+    for r in 0i32..12 { assert spot_at(p.deep, 0, r, 2).note == 5 + 1 }
+    tap_tray(mut p, 1)
+    song_rest(mut p, tele)
+    let (bx, by) = brick_middle(p, 0, 2)
+    let (ex, ey) = brick_middle(p, 11, 2)
+    pull(mut p, bx, by, ex, ey)
+    assert spot_at(p.deep, 0, 0, 3).note > 1 && spot_at(p.deep, 0, 12, 3).note == 1
+}
+
+fn blocks_song(mut p: Panel) {
+    open_track(mut p)
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    let n = order_len(p.deep)
+    let l = p.lens()
+    let (x, y) = spot_middle(tile_spot(l, 1, 1))
+    let (x4, y4) = spot_middle(tile_spot(l, 4, 1))
+    let page = lane_page(p.deep, 1, 1)
+    let was = lane_page(p.deep, 4, 1)
+    let beat = lane_page(p.deep, 4, 0)
+    // along the lane it repeats, and only there
+    pull(mut p, x, y, x4, y4)
+    for i in 1i32..5 { assert lane_page(p.deep, i, 1) == page }
+    assert lane_page(p.deep, 4, 0) == beat
+    tap_song(mut p, SG_UNDO)
+    assert lane_page(p.deep, 4, 1) == was
+    // off the lane it rests, a tap brings a copy
+    pull(mut p, x, y, x, y + 80.0)
+    assert lane_page(p.deep, 1, 1) == -1
+    p.time += 0.5
+    click(mut p, x, y)
+    assert lane_page(p.deep, 1, 1) >= 0 && p.tk.blocks.zoom == 0
+    // one more place, which goes again when nobody plays there
+    let (nx, ny) = spot_middle(tile_spot(l, n, 1))
+    p.time += 0.5
+    click(mut p, nx, ny)
+    assert order_len(p.deep) == n + 1
+    for k in 0..CAST {
+        let (ax, ay) = spot_middle(tile_spot(p.lens(), n, k))
+        if lane_page(p.deep, n, k) >= 0 { pull(mut p, ax, ay, ax, ay + (if k == 3 { -80.0 } else { 80.0 })) }
+    }
+    assert order_len(p.deep) <= n
+    // into a tile and only there
+    p.time += 0.5
+    let (ix, iy) = spot_middle(tile_spot(p.lens(), 5, 3))
+    click(mut p, ix, iy)
+    assert p.tk.blocks.zoom == 1 && p.tk.order == 5 && p.tk.who == 3
+    song_rest(mut p, tele)
+    let old = lane_page(p.deep, 5, 3)
+    assert p.part_plays(old, 3) > 1
+    tap_tray(mut p, 5)
+    assert lane_page(p.deep, 5, 3) != old && p.part_plays(lane_page(p.deep, 5, 3), 3) == 1
+    for r in 0i32..64 { assert spot_at(p.deep, old, r, 4).note == spot_at(p.deep, lane_page(p.deep, 5, 3), r, 4).note }
+    tap_tray(mut p, 8)
+    assert p.tk.blocks.zoom == 0
+    // a friend rests, and wakes
+    song_rest(mut p, tele)
+    click(mut p, 94.0, FY0 + 40.0)
+    assert p.part_asleep(0)
+    p.time += 0.5
+    click(mut p, 94.0, FY0 + 40.0)
+    assert !p.part_asleep(0)
+}
+
 fn track_songs_load(mut p: Panel) {
     open_track(mut p)
     for n in 0i32..TRACK_SONGS {
-        tap_track(mut p, TI_SONG)
-        tap_track(mut p, TI_SONGS + n)
+        tap_song(mut p, SG_NAME)
+        let (x, y) = spot_middle(pop_song(n))
+        click(mut p, x, y)
         assert p.track_song() == n && p.track_going()
         assert ((60.0 + p.params[P_BPM] * 120.0) - TUNES[n.to_u64()].bpm.to_f32()).abs() < 0.01
         assert order_len(p.deep) == TUNES[n.to_u64()].order.len().to_i32()
@@ -128,9 +270,9 @@ fn track_songs_load(mut p: Panel) {
             assert full > 0
         }
     }
-    tap_track(mut p, TI_UNDO)
+    tap_song(mut p, SG_UNDO)
     assert p.track_song() == TRACK_SONGS - 2
-    tap_track(mut p, TI_REDO)
+    tap_song(mut p, SG_REDO)
     assert p.track_song() == TRACK_SONGS - 1
 }
 
@@ -138,7 +280,7 @@ fn track_wild(mut p: Panel, seed: u64) {
     open_track(mut p)
     let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
     let tele = [0.0f32; 480]
-    for i in 0..500 {
+    for i in 0..600 {
         let x = 30.0 + (next(mut s) % 1140).to_f32()
         let y = 40.0 + (next(mut s) % 520).to_f32()
         p.pointer((next(mut s) % 5).to_i32(), x, y, (next(mut s) % 9).to_f32() - 4.0, 0)
@@ -148,15 +290,16 @@ fn track_wild(mut p: Panel, seed: u64) {
         tele[4] = (next(mut s) % 2).to_f32()
         for k in 1..12 { tele[T_BAND + k] = (next(mut s) % 90).to_f32() - 9.0 }
         tele[T_BAND + 12] = (next(mut s) % 20).to_f32()
-        for k in 13..21 { tele[T_BAND + k] = (next(mut s) % 4194304).to_f32() }
+        for k in 13..21 { tele[T_BAND + k] = (next(mut s) % 8388608).to_f32() }
         p.track_watch(tele, 0.02)
         wait_frames(mut p, 1)
         count_events(mut p, 0)
         if p.open != TRACKER && i % 20 == 0 {
             p.track_mode(true)
-            p.open = TRACKER
+            p.open_tracker()
         }
-        assert p.tk.page >= 0 && p.tk.page < 16 && p.tk.row >= 0 && p.tk.row < 64 && p.tk.track >= 0 && p.tk.track < 8 && p.tk.top >= 0
+        assert p.tk.page >= 0 && p.tk.page < 16 && p.tk.view >= 0 && p.tk.view < VIEWS && p.tk.who >= 0 && p.tk.who < 4
+        assert p.tk.order >= 0 && p.tk.order < 32
     }
     for i in TK_MODE..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
 }

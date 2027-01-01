@@ -16,23 +16,23 @@ test "no two things a host can automate have the same name" {
         for j in 0..i { assert names[i].n == 0 || !same(names[i], names[j]) }
     }
     // the notes of your own patterns are kept with the song, and are nothing to turn
-    let track: [Label; 32] = [label(); 32]
+    let track: [Label; 64] = [label(); 64]
     let n = 0u64
     for i in G_OWN..DEEP {
         let l = label()
         deep_name(i, mut l)
         if l.n == 0 { continue }
-        assert i >= D_TRACK && i < TK_CELL
+        assert i >= D_TRACK && (i < TK_CELL || i >= TK_SOLO)
         for j in 0..2322 { assert !same(l, names[j]) }
         for j in 0..n { assert !same(l, track[j]) }
         track[n] = l
         n += 1
     }
-    assert n == 27
+    assert n == 59
 }
 
 test "every value has a folder" {
-    for i in 0u64..13778u64 {
+    for i in 0u64..13922u64 {
         let g = host_group(i)
         assert g >= 0 && g < 9
     }

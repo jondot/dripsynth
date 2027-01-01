@@ -333,6 +333,10 @@ pub struct Seat {
     sweep: f32,
     low: [f32; 2],
     band: [f32; 2],
+    /// What the tone knob takes away below.
+    thin: [f32; 4],
+    /// How loud it was just now, for the meter.
+    peak: f32,
     /// The echo and space its sound asks for.
     echo: f32,
     space: f32,
@@ -356,7 +360,7 @@ pub fn Crew.init(mut c: Crew, sr: f32) {
     c.lead.init(sr)
     for i in 0..TK_HANDS {
         c.hands[i].init(sr)
-        c.seats[i] = Seat { still: 1.0e9, loud: 0.0, trim: 1.0, gain: 1.0, side: 0.5, sides: [1.0; 2], sweep: 1.0, low: [0.0; 2], band: [0.0; 2], echo: 0.0, space: 0.0, mine: 0 }
+        c.seats[i] = Seat { still: 1.0e9, loud: 0.0, trim: 1.0, gain: 1.0, side: 0.5, sides: [1.0; 2], sweep: 1.0, low: [0.0; 2], band: [0.0; 2], thin: [0.0; 4], peak: 0.0, echo: 0.0, space: 0.0, mine: 0 }
         c.hands[i].dress_band(FIRST_VOICES[if i == 0 { 1 } else { 2 }])
     }
 }
@@ -463,9 +467,26 @@ fn Crew.play_part(mut c: Crew, k: u64, from: u64, n: u64, mut cue: u64, mut left
     let s = c.seats[k]
     let pan = if tracking(c.lead.deep) { std.f32.clamp(c.lead.deep[TK_PAN + DRUM_TRACKS + k] + s.side - 0.5, 0.0, 1.0) * 2.0 - 1.0 } else { 0.0 }
     let to = [if pan > 0.0 { 1.0 - pan } else { 1.0 }, if pan < 0.0 { 1.0 + pan } else { 1.0 }]
-    if s.sweep < 0.995 {
+    let tone = if tracking(c.lead.deep) { c.lead.deep[TK_TONE + DRUM_TRACKS + k] } else { 0.5 }
+    let open = s.sweep * std.f32.min(0.28 + tone * 1.44, 1.0)
+    if tone > 0.505 {
+        let f = 1.0 - std.f32.exp2(-9.064720 * 30.0 * std.f32.exp2((tone - 0.5) * 11.0) / c.lead.sr)
+        for i in 0..n {
+            for j in 0..2 {
+                let x = if j == 0 { l[i] } else { r[i] }
+                s.thin[j] += f * (x - s.thin[j])
+                x -= s.thin[j]
+                s.thin[j + 2] += f * (x - s.thin[j + 2])
+                x -= s.thin[j + 2]
+                if j == 0 { l[i] = x } else { r[i] = x }
+            }
+        }
+    } else {
+        s.thin = [0.0; 4]
+    }
+    if open < 0.995 {
         // a filter that goes down to 60 Hz, with a bit of a ring to it
-        let f = 2.0 * sin_turn(std.f32.min(60.0 * std.f32.exp2(s.sweep * 7.4) / c.lead.sr, 0.16) * 0.5)
+        let f = 2.0 * sin_turn(std.f32.min(60.0 * std.f32.exp2(open * 7.4) / c.lead.sr, 0.16) * 0.5)
         for i in 0..n {
             s.low[0] += f * s.band[0]
             s.band[0] += f * (l[i] - s.low[0] - 0.7 * s.band[0])
@@ -486,6 +507,7 @@ fn Crew.play_part(mut c: Crew, k: u64, from: u64, n: u64, mut cue: u64, mut left
         peak = std.f32.max(peak, l[i].abs() + r[i].abs())
     }
     if peak > 0.0003 { s.still = 0.0 } else { s.still = std.f32.min(s.still + n.to_f32(), 1.0e9) }
+    s.peak = std.f32.max(peak * s.loud * 0.5, s.peak * std.f32.exp2(-n.to_f32() / c.lead.sr / 0.12))
     c.seats[k] = s
 }
 

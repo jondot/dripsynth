@@ -9,7 +9,7 @@ namespace drip
 pub const D_TRACK: u64 = 5384
 /// Whether the tracker is on.
 pub const TK_MODE: u64 = 5384
-/// 0 plays the song, and 1 goes round in one pattern.
+/// 0 plays the song, 1 goes round in one place of it, and 2 in one pattern.
 pub const TK_LOOP: u64 = 5385
 /// How much the kick pushes the other tracks away.
 pub const TK_PUMP: u64 = 5386
@@ -38,6 +38,24 @@ pub const TK_ORDER: u64 = 5464
 /// The pattern that goes round when only one does.
 pub const TK_PAT: u64 = 5496
 pub const TK_CELL: u64 = 5512
+/// What each of the four lanes plays at each place of the song: 0 goes along with `TK_ORDER`, up to
+/// 16 is a pattern of its own, and 17 is a rest.
+pub const TK_LANES: u64 = 13704
+pub const TK_SOLO: u64 = 13832
+/// The tone of a track: darker below the middle, and thinner above it.
+pub const TK_TONE: u64 = 13840
+
+/// The lanes are the beat, the bass, the chords and you.
+pub const CAST: u64 = 4
+pub const PART_BEAT: u64 = 0
+pub const PART_BASS: u64 = 1
+pub const PART_CHORDS: u64 = 2
+pub const PART_YOU: u64 = 3
+const PART_REST: i32 = 17
+const PART_OF: [u64; 8] = [0, 0, 0, 1, 3, 2, 2, 2]
+/// The first track of a lane, and the one behind its last.
+const PART_FROM: [u64; 4] = [0, 3, 5, 4]
+const PART_TO: [u64; 4] = [3, 4, 8, 5]
 
 pub const TRACKS: u64 = 8
 pub const DRUM_TRACKS: u64 = 3
@@ -82,7 +100,7 @@ const SHAPES: [[i32; 4]; 16] = [
 ]
 const CHORD_SHAPES: [str; 16] = ["octave", "fifth", "major", "minor", "sus 2", "sus 4", "major 7", "minor 7", "seven", "add 9", "minor add 9", "minor 9", "major 9", "dim", "aug", "7 sus 4"]
 
-pub fn tracking(deep: [f32; 13704]) -> bool { deep[TK_MODE] >= 0.5 && deep[B_MODE] < 0.5 }
+pub fn tracking(deep: [f32; 13848]) -> bool { deep[TK_MODE] >= 0.5 && deep[B_MODE] < 0.5 }
 
 pub fn spot_id(pattern: i32, row: i32, track: u64) -> u64 { TK_CELL + (pattern.to_u64() * TRACK_ROWS + row.to_u64()) * TRACKS + track }
 
@@ -93,10 +111,25 @@ pub fn spot_from(v: f32) -> Jot {
     Jot { note: k & 127, vol: k >> 7 & 15, fx: k >> 11 & 15, num: k >> 15 & 255 }
 }
 
-pub fn spot_at(deep: [f32; 13704], pattern: i32, row: i32, track: u64) -> Jot { spot_from(deep[spot_id(pattern, row, track)]) }
+pub fn spot_at(deep: [f32; 13848], pattern: i32, row: i32, track: u64) -> Jot { spot_from(deep[spot_id(pattern, row, track)]) }
+
+/// The pattern that a lane plays at a place of the song, or -1 when it rests.
+pub fn lane_page(deep: [f32; 13848], order: i32, lane: u64) -> i32 {
+    if order < 0 || order >= TRACK_ORDERS.to_i32() { return -1 }
+    let own = choice(deep[TK_LANES + order.to_u64() * CAST + lane], 18)
+    if own == PART_REST { -1 } else if own > 0 { own - 1 } else { choice(deep[TK_ORDER + order.to_u64()], 17) - 1 }
+}
+
+/// Whether the mixer keeps a track silent.
+pub fn track_silent(deep: [f32; 13848], t: u64) -> bool {
+    if deep[TK_MUTE + t] >= 0.5 { return true }
+    if deep[TK_SOLO + t] >= 0.5 { return false }
+    for i in 0..TRACKS { if deep[TK_SOLO + i] >= 0.5 { return true } }
+    false
+}
 
 /// How many rows a pattern plays. The effect that goes to the next one cuts it short.
-pub fn track_rows(deep: [f32; 13704], pattern: i32) -> i32 {
+pub fn track_rows(deep: [f32; 13848], pattern: i32) -> i32 {
     let n = written_rows(deep, pattern)
     for row in 0i32..n {
         for t in 0..TRACKS { if spot_at(deep, pattern, row, t).fx == FX_NEXT { return row + 1 } }
@@ -105,9 +138,9 @@ pub fn track_rows(deep: [f32; 13704], pattern: i32) -> i32 {
 }
 
 /// How many rows a pattern has on paper.
-pub fn written_rows(deep: [f32; 13704], pattern: i32) -> i32 { (4 - choice(deep[TK_LENGTH + pattern.to_u64()], 4)) * 16 }
+pub fn written_rows(deep: [f32; 13848], pattern: i32) -> i32 { (4 - choice(deep[TK_LENGTH + pattern.to_u64()], 4)) * 16 }
 
-pub fn order_len(deep: [f32; 13704]) -> i32 {
+pub fn order_len(deep: [f32; 13848]) -> i32 {
     for i in 0..TRACK_ORDERS { if choice(deep[TK_ORDER + i], 17) == 0 { return i.to_i32() } }
     TRACK_ORDERS.to_i32()
 }
@@ -138,11 +171,14 @@ pub fn track_rest(id: u64) -> f32 {
     if id >= TK_LEVEL && id < TK_MUTE { return 0.7 }
     if id >= TK_PAN && id < TK_ECHO { return 0.5 }
     if id == TK_ORDER { return choice_value(1, 17) }
+    if id >= TK_TONE { return 0.5 }
     0.0
 }
 
 pub fn track_choices(id: u64) -> i32 {
-    if id == TK_MODE || id == TK_LOOP || id == TK_REC { return 2 }
+    if id == TK_MODE || id == TK_REC { return 2 }
+    if id == TK_LOOP { return 4 }
+    if id >= TK_LANES { return if id < TK_SOLO { 18 } else if id < TK_TONE { 2 } else { 0 } }
     if id == TK_STEP { return 17 }
     if id == TK_HAND { return 8 }
     if id == TK_AT { return AT_SIZE }
@@ -159,6 +195,7 @@ pub fn track_text(id: u64, v: f32, mut l: Label) {
     let n = track_choices(id)
     if id == TK_MODE { return l.add(if v >= 0.5 { "on" } else { "off" }) }
     if id >= TK_MUTE && id < TK_PAN { return l.add(if v >= 0.5 { "silent" } else { "plays" }) }
+    if id >= TK_SOLO && id < TK_TONE { return l.add(if v >= 0.5 { "alone" } else { "along" }) }
     if n > 0 { l.number(choice(v, n)) } else { percent(v, mut l) }
 }
 
@@ -166,7 +203,7 @@ pub fn track_name(id: u64, mut l: Label) {
     if id == TK_MODE { return l.add("tracker") }
     if id == TK_PUMP { return l.add("tracker pump") }
     if id == TK_SWING { return l.add("tracker swing") }
-    let what = if id >= TK_LEVEL && id < TK_MUTE { " volume" } else if id >= TK_MUTE && id < TK_PAN { " mute" } else if id >= TK_PAN && id < TK_ECHO { " pan" } else { return }
+    let what = if id >= TK_LEVEL && id < TK_MUTE { " volume" } else if id >= TK_MUTE && id < TK_PAN { " mute" } else if id >= TK_PAN && id < TK_ECHO { " pan" } else if id >= TK_ECHO && id < TK_SPACE { " echo" } else if id >= TK_SPACE && id < TK_NAME { " space" } else if id >= TK_SOLO && id < TK_TONE { " solo" } else if id >= TK_TONE { " tone" } else { return }
     l.add("track ")
     l.number(((id - TK_LEVEL) % 8 + 1).to_i32())
     l.add(what)

@@ -1,0 +1,795 @@
+/// The song under your hands. Six views show the same song on the sheet: blocks, a roll, a line,
+/// what you just played, its shape and the mixer. This file has what they share: where they are,
+/// their colours, the four players, and the desk where the notes of one block change.
+namespace drip
+
+pub const V_BLOCKS: i32 = 0
+pub const V_ROLL: i32 = 1
+pub const V_LINE: i32 = 2
+pub const V_KEEP: i32 = 3
+pub const V_STAGE: i32 = 4
+pub const V_MIX: i32 = 5
+pub const VIEWS: i32 = 6
+
+const VIEW_NAMES: [str; 6] = ["blocks", "roll", "line", "keep", "stage", "mix"]
+const SEAT_NAMES: [str; 4] = ["beat", "bass", "chords", "you"]
+/// The track of each part that what you play goes to.
+const PART_MAIN: [u64; 4] = [1, 3, 6, 4]
+
+/// Where a view has its room on the sheet, below the tabs.
+pub const VIEW_Y: f32 = 84.0
+pub const VIEW_H: f32 = 388.0
+
+// what the pointer can be over in the top of the sheet; the views count from 100
+const SG_NONE: i32 = 0
+const SG_NAME: i32 = 1
+const SG_TAB: i32 = 2
+const SG_UNDO: i32 = 10
+const SG_REDO: i32 = 11
+const SG_SHELF: i32 = 12
+const SG_SHARE: i32 = 13
+const SG_SHUT: i32 = 14
+const SG_SONGS: i32 = 20
+const SG_VIEW: i32 = 100
+
+// ---- colours
+
+/// The colours that the views draw with, in the clothes of the skin.
+@derive(Copy)
+pub struct Tints {
+    bg: Rgb,
+    /// An empty place, and the two greys of the grid.
+    bare: Rgb,
+    cells: [Rgb; 2],
+    /// A white card on the sheet.
+    card: Rgb,
+    ink: Rgb,
+    soft: Rgb,
+    shadow: Rgb,
+    /// Where the song plays.
+    now: Rgb,
+    /// Each part: its colour, the side of a block, a block that sounds, and the tile it lies on.
+    tones: [Rgb; 4],
+    sides: [Rgb; 4],
+    lights: [Rgb; 4],
+    beds: [Rgb; 4],
+}
+
+
+pub fn paper(look: i32) -> Tints {
+    let z = suit(look)
+    let bg = z.board
+    if look == 0 { bg = rgb(233.0, 236.0, 234.0) }
+    let bright = bg.r * 0.3 + bg.g * 0.6 + bg.b * 0.1
+    let dark = bright < 120.0
+    let tones = [z.tones[0], z.tones[3], z.tones[1], z.tones[2]]
+    if look == 0 { tones = [rgb(255.0, 90.0, 30.0), rgb(26.0, 122.0, 224.0), rgb(238.0, 95.0, 146.0), rgb(255.0, 192.0, 30.0)] }
+    let t = tones
+    let under = if dark { BLACK } else { rgb(40.0, 30.0, 40.0) }
+    let tile = if dark { bg } else { mix(bg, WHITE, 0.55) }
+    let much = if dark { 0.24f32 } else { 0.18f32 }
+    Tints {
+        bg: bg,
+        bare: if dark { mix(bg, WHITE, 0.045) } else { mix(bg, z.ink, 0.045) },
+        cells: if dark { [mix(bg, WHITE, 0.075), mix(bg, WHITE, 0.12)] } else { [mix(bg, z.ink, 0.085), mix(bg, z.ink, 0.04)] },
+        card: if dark { mix(bg, WHITE, 0.10) } else { mix(bg, WHITE, 0.72) },
+        ink: z.board_ink,
+        soft: mix(z.board_ink, bg, 0.42),
+        shadow: if dark { BLACK } else { rgb(40.0, 46.0, 52.0) },
+        now: if look == DRIP { rgb(255.0, 255.0, 255.0) } else if look == 0 { rgb(255.0, 90.0, 30.0) } else { accent(look) },
+        tones: t,
+        sides: [mix(t[0], under, 0.27), mix(t[1], under, 0.27), mix(t[2], under, 0.27), mix(t[3], under, 0.27)],
+        lights: [mix(t[0], WHITE, 0.35), mix(t[1], WHITE, 0.35), mix(t[2], WHITE, 0.35), mix(t[3], WHITE, 0.35)],
+        beds: [mix(tile, t[0], much), mix(tile, t[1], much), mix(tile, t[2], much), mix(tile, t[3], much)],
+    }
+}
+
+// ---- the four who play
+
+/// Draws who plays a part. It stands at `x`, with its feet at `y`. `up` is how much it bounces.
+pub fn Panel.draw_friend(p: Panel, mut fb: [u32], c: Canvas, part: u64, x: f32, y: f32, size: f32, up: f32, awake: bool) {
+    let k = size / 210.0
+    let r = c.clip(x - size * 0.75, y - size * 1.5, size * 1.5, size * 1.6)
+    if r.x1 <= r.x0 || r.y1 <= r.y0 { return }
+    r = r.inset(x - MASCOT_X * k, y - (MASCOT_Y + 52.0) * k, k)
+    let m = p.still(awake)
+    m.squash = up * 0.8
+    m.hop = std.f32.max(-up, 0.0) * 30.0
+    m.time = p.time + part.to_f32()
+    if !awake {
+        m.eyes = 0.0
+        m.sleepy = 1.0
+    }
+    let arms = std.f32.max(up, 0.0)
+    if part == PART_BEAT { draw_bunny(mut fb, r, m, [-9.0 - up * 14.0, 15.0 + up * 14.0], [arms, 0.0]) } else if part == PART_BASS { draw_whale(mut fb, r, m, arms, 0.0, up * 8.0) } else if part == PART_CHORDS { draw_octopus(mut fb, r, m, [arms, 0.0, arms, 0.0]) } else { draw_mascot(mut fb, r, m) }
+}
+
+/// How much a part bounces with what it plays.
+pub fn Panel.part_bounce(p: Panel, part: u64) -> f32 {
+    let out = 0.0f32
+    for t in PART_FROM[part]..PART_TO[part] { if p.tk.bounce[t].abs() > out.abs() { out = p.tk.bounce[t] } }
+    out
+}
+
+/// Whether all of a part is silent.
+pub fn Panel.part_asleep(p: Panel, part: u64) -> bool {
+    for t in PART_FROM[part]..PART_TO[part] { if p.deep[TK_MUTE + t] < 0.5 { return false } }
+    true
+}
+
+pub fn Panel.part_rest(mut p: Panel, part: u64, rest: bool) {
+    p.track_step()
+    for t in PART_FROM[part]..PART_TO[part] { p.track_set(TK_MUTE + t, if rest { 1.0 } else { 0.0 }) }
+}
+
+/// From here on your hands are those of this part: the keys play its sound.
+pub fn Panel.song_who(mut p: Panel, part: i32) {
+    p.tk.who = std.num.clamp(part, 0, 3)
+    p.release_key()
+    p.track_put(TK_HAND, choice_value(PART_MAIN[p.tk.who.to_u64()].to_i32(), 8))
+    p.tk.seen = 0
+    p.stale = 1
+}
+
+// ---- hearing
+
+/// The key that plays a drum.
+fn drum_key(lane: i32) -> i32 { [60i32, 62, 64, 65, 67, 69, 70, 63, 61, 66, 68][std.num.clamp(lane, 0, 10).to_u64()] }
+
+/// Lets you hear a note of the part under your hands, and doesn't write it down. For the beat it is a drum.
+pub fn Panel.song_say(mut p: Panel, note: i32, loud: f32, long: f32) {
+    if p.tk.said > 0 { p.send(EV_OFF, p.tk.said - 1, 0.0) }
+    let n = if p.tk.who == 0 { drum_key(note) } else { std.num.clamp(note, 0, 125) }
+    p.tk.deaf_until = p.time + 0.15
+    p.tk.said = n + 1
+    p.tk.said_at = p.time + long
+    p.send(EV_ON, n, loud)
+}
+
+// ---- notes
+
+/// The seven notes of a key: what each is above the key note.
+const MAJOR: [i32; 7] = [0, 2, 4, 5, 7, 9, 11]
+
+/// The key that fits the song best, as the note from 0 to 11 that its major scale starts on.
+pub fn Panel.song_key(p: Panel) -> i32 {
+    let has = [0.0f32; 12]
+    for page in 0i32..16 { for r in 0i32..64 { for t in DRUM_TRACKS..TRACKS {
+        let s = spot_at(p.deep, page, r, t)
+        if s.note < 2 { continue }
+        let out = [0i32; 4]
+        let n = if s.fx == FX_CHORD { shape_notes(s.note - 2, s.num, mut out) } else { 0 }
+        if n == 0 {
+            out[0] = s.note - 2
+            n = 1
+        }
+        for i in 0..n { has[(out[i] % 12).to_u64()] += 1.0 }
+    } } }
+    let best = 0i32
+    let most = -1.0f32
+    for k in 0i32..12 {
+        let sum = if k == 0 { 0.01f32 } else { 0.0 }
+        for i in 0..7 { sum += has[((k + MAJOR[i]) % 12).to_u64()] }
+        if sum > most {
+            most = sum
+            best = k
+        }
+    }
+    best
+}
+
+/// Whether a note is in the key.
+pub fn in_key(key: i32, note: i32) -> bool {
+    let d = ((note - key) % 12 + 12) % 12
+    for i in 0..7 { if MAJOR[i] == d { return true } }
+    false
+}
+
+/// The shape of the chord that belongs on a note of the key.
+pub fn key_shape(key: i32, note: i32) -> i32 {
+    let d = ((note - key) % 12 + 12) % 12
+    if d == 2 || d == 4 || d == 9 { 3 } else if d == 11 { 13 } else { 2 }
+}
+
+/// The note of a chord that is nearest to a note.
+pub fn to_chord(note: i32, root: i32, shape: i32) -> i32 {
+    let out = [0i32; 4]
+    let n = shape_notes(root, shape << 4, mut out)
+    for by in 0i32..7 {
+        for side in 0..2 {
+            let m = if side == 0 { note - by } else { note + by }
+            for i in 0..n { if ((m - out[i]) % 12 + 12) % 12 == 0 { return m } }
+        }
+    }
+    note
+}
+
+// ---- places and patterns
+
+/// In how many places a part plays a pattern.
+pub fn Panel.part_plays(p: Panel, page: i32, part: u64) -> i32 {
+    let n = 0i32
+    for i in 0i32..order_len(p.deep) { if lane_page(p.deep, i, part) == page { n += 1 } }
+    n
+}
+
+fn Panel.part_blank(p: Panel, page: i32, part: u64) -> bool {
+    for r in 0i32..64 { for t in PART_FROM[part]..PART_TO[part] { if spot_at(p.deep, page, r, t).note > 1 { return false } } }
+    true
+}
+
+/// A pattern in which a part has nothing and that it doesn't play, or else one it only doesn't play, or -1.
+pub fn Panel.part_free(p: Panel, part: u64) -> i32 {
+    let spare = -1i32
+    for page in 0i32..16 {
+        if p.part_plays(page, part) > 0 { continue }
+        if p.part_blank(page, part) { return page }
+        spare = page
+    }
+    spare
+}
+
+/// Gives a part a pattern at a place of the song, or -1 to let it rest there.
+pub fn Panel.part_set(mut p: Panel, place: i32, part: u64, page: i32) {
+    if place < 0 || place >= order_len(p.deep) { return }
+    p.track_set(TK_LANES + place.to_u64() * CAST + part, choice_value(if page < 0 { PART_REST } else { page + 1 }, 18))
+}
+
+/// Gives a part a pattern of its own at a place: an empty one, or a copy of what it plays there.
+/// Returns the pattern, or -1 when there is no room for more.
+pub fn Panel.part_own(mut p: Panel, place: i32, part: u64, copied: bool) -> i32 {
+    let to = p.part_free(part)
+    if to < 0 { return -1 }
+    let from = lane_page(p.deep, place, part)
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 {
+        let v = if copied && from >= 0 { p.deep[spot_id(from, r, t)] } else if r == 0 && t >= DRUM_TRACKS { 1.0 / CELL_SIZE } else { 0.0 }
+        p.track_set(spot_id(to, r, t), v)
+    } }
+    p.part_set(place, part, to)
+    to
+}
+
+/// How many rows a place of the song has.
+pub fn Panel.place_rows(p: Panel, place: i32) -> i32 { written_rows(p.deep, std.num.max(p.page_at(place), 0)) }
+
+/// Puts a place behind the last one, where everyone rests or goes on with what they played.
+pub fn Panel.place_add(mut p: Panel, same: bool) -> i32 {
+    let n = order_len(p.deep)
+    if n >= 32 { return -1 }
+    p.track_set(TK_ORDER + n.to_u64(), p.deep[TK_ORDER + n.to_u64() - 1])
+    for c in 0..CAST { p.part_set(n, c, if same { lane_page(p.deep, n - 1, c) } else { -1 }) }
+    n
+}
+
+/// Takes a place out of the song.
+pub fn Panel.place_cut(mut p: Panel, place: i32) {
+    let n = order_len(p.deep)
+    if n < 2 || place < 0 || place >= n { return }
+    for i in place.to_u64()..n.to_u64() {
+        p.track_set(TK_ORDER + i, if i + 1 < n.to_u64() { p.deep[TK_ORDER + i + 1] } else { 0.0 })
+        for c in 0..CAST { p.track_set(TK_LANES + i * CAST + c, if i + 1 < n.to_u64() { p.deep[TK_LANES + (i + 1) * CAST + c] } else { 0.0 }) }
+    }
+    if p.tk.order >= n - 1 { p.track_visit(n - 2) }
+}
+
+// ---- the desk: one block while its notes change
+
+/// The cells of one part in one pattern, as they were and as they are. Everything that changes until
+/// `desk_done` is one step to take back.
+@repr(C)
+struct Bench { page: i32, part: i32, rows: i32, open: i32, was: [f32; 192], now: [f32; 192] }
+
+fn desk_at(t: u64, row: i32) -> u64 { (t % 3) * 64 + row.to_u64() }
+
+/// Where the cells of a track lie on the desk: the tracks of a part follow each other.
+fn Panel.desk_slot(p: Panel, track: u64, row: i32) -> u64 { desk_at(track - PART_FROM[p.tk.desk.part.to_u64()], row) }
+
+/// Lays the block that a part has at a place on the desk. Where it rests it gets an empty one. Gives whether it could.
+pub fn Panel.desk_open(mut p: Panel, place: i32, part: u64) -> bool {
+    if p.tk.desk.open == 1 { p.desk_done() }
+    p.track_step()
+    let page = lane_page(p.deep, place, part)
+    if page < 0 { page = p.part_own(place, part, false) }
+    if page < 0 { return false }
+    p.tk.desk.page = page
+    p.tk.desk.part = part.to_i32()
+    p.tk.desk.rows = p.place_rows(place)
+    p.tk.desk.open = 1
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 {
+        let v = p.deep[spot_id(page, r, t)]
+        let at = p.desk_slot(t, r)
+        p.tk.desk.was[at] = v
+        p.tk.desk.now[at] = v
+    } }
+    true
+}
+
+/// Everything on the desk as it was when you opened it.
+pub fn Panel.desk_back(mut p: Panel) { for i in 0..192 { p.tk.desk.now[i] = p.tk.desk.was[i] } }
+
+pub fn Panel.desk_cell(p: Panel, track: u64, row: i32) -> Jot { spot_from(p.tk.desk.now[p.desk_slot(track, row)]) }
+
+fn Panel.desk_write(mut p: Panel, track: u64, row: i32, s: Jot) { p.tk.desk.now[p.desk_slot(track, row)] = spot_value(s) }
+
+/// How long the note of a row lasts, up to the next one of its track.
+pub fn Panel.desk_long(p: Panel, track: u64, row: i32) -> i32 {
+    if p.tk.desk.part == 0 { return 1 }
+    for r in row + 1..p.tk.desk.rows { if p.desk_cell(track, r).note > 0 { return r - row } }
+    p.tk.desk.rows - row
+}
+
+/// Whether a note still sounds where a row begins, from an earlier one.
+fn Panel.desk_sounds(p: Panel, track: u64, row: i32) -> bool {
+    let r = row - 1
+    while r >= 0 {
+        let n = p.desk_cell(track, r).note
+        if n > 0 { return n > 1 }
+        r -= 1
+    }
+    false
+}
+
+/// Takes a note away. What came before it keeps its length.
+pub fn Panel.desk_cut(mut p: Panel, track: u64, row: i32) {
+    let none = Jot { note: 0, vol: 0, fx: 0, num: 0 }
+    if p.tk.desk.part != 0 && (row == 0 || p.desk_sounds(track, row)) { none.note = 1 }
+    p.desk_write(track, row, none)
+}
+
+/// Puts a note down for some rows. A track has one voice, so the one before ends where it starts, and it ends at the next.
+pub fn Panel.desk_put(mut p: Panel, track: u64, row: i32, long: i32, s: Jot) {
+    let had = p.desk_cell(track, row).note > 1
+    let was = if had { p.desk_long(track, row) } else { 0 }
+    p.desk_write(track, row, s)
+    if p.tk.desk.part == 0 { return }
+    // where the one that was here ended there is nothing to end any more
+    if had && row + was < p.tk.desk.rows && p.desk_cell(track, row + was).note == 1 { p.desk_write(track, row + was, Jot { note: 0, vol: 0, fx: 0, num: 0 }) }
+    let end = row + std.num.max(long, 1)
+    for r in row + 1..std.num.min(end, p.tk.desk.rows) {
+        let n = p.desk_cell(track, r).note
+        if n > 1 { return }
+        if n == 1 { p.desk_write(track, r, Jot { note: 0, vol: 0, fx: 0, num: 0 }) }
+    }
+    if end < p.tk.desk.rows && p.desk_cell(track, end).note < 2 { p.desk_write(track, end, Jot { note: 1, vol: 0, fx: 0, num: 0 }) }
+}
+
+/// The song plays what is on the desk now.
+pub fn Panel.desk_show(mut p: Panel) {
+    let part = p.tk.desk.part.to_u64()
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 {
+        let id = spot_id(p.tk.desk.page, r, t)
+        let v = p.tk.desk.now[p.desk_slot(t, r)]
+        if p.deep[id] != v { p.track_put(id, v) }
+    } }
+}
+
+/// Done: all of it goes back in one step.
+pub fn Panel.desk_done(mut p: Panel) {
+    if p.tk.desk.open == 0 { return }
+    p.desk_show()
+    p.tk.desk.open = 0
+    let part = p.tk.desk.part.to_u64()
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 {
+        let id = spot_id(p.tk.desk.page, r, t)
+        let at = p.desk_slot(t, r)
+        if p.tk.desk.was[at] != p.deep[id] { p.track_note_change(id, p.tk.desk.was[at]) }
+    } }
+}
+
+// ---- the top of the sheet
+
+fn song_spot(i: i32) -> Place {
+    if i == SG_NAME { return at_spot(60.0, 51.0, 196.0, 28.0) }
+    if i >= SG_TAB && i < SG_TAB + VIEWS { return at_spot(332.0 + (i - SG_TAB).to_f32() * 84.0, 51.0, 82.0, 28.0) }
+    if i == SG_UNDO { return at_spot(896.0, 51.0, 30.0, 28.0) }
+    if i == SG_REDO { return at_spot(928.0, 51.0, 30.0, 28.0) }
+    if i == SG_SHELF { return at_spot(966.0, 51.0, 64.0, 28.0) }
+    if i == SG_SHARE { return at_spot(1034.0, 51.0, 68.0, 28.0) }
+    if i == SG_SHUT { return at_spot(1108.0, 51.0, 34.0, 28.0) }
+    NO_SPOT
+}
+
+fn Panel.song_over(p: Panel, x: f32, y: f32) -> i32 {
+    if p.tk.pop > 0 {
+        let i = p.pop_over(x, y)
+        if i != 0 { return i }
+    }
+    for i in SG_NAME..SG_SHUT + 1 { if song_spot(i).has(x, y) { return i } }
+    0
+}
+
+/// Another view on the same song.
+pub fn Panel.song_view(mut p: Panel, view: i32) {
+    if view == p.tk.view { return }
+    p.view_shut()
+    p.tk.view = view
+    p.tk.moving = 0
+    p.tk.seen = 0
+    p.stale = 1
+    p.view_open()
+}
+
+fn Panel.view_open(mut p: Panel) {
+    match p.tk.view {
+        V_BLOCKS => p.blocks_open()
+        V_ROLL => p.roll_open()
+        V_LINE => p.line_open()
+        V_KEEP => p.keep_open()
+        V_STAGE => p.stage_open()
+        _ => p.mix_open()
+    }
+}
+
+fn Panel.view_shut(mut p: Panel) {
+    p.desk_done()
+    match p.tk.view {
+        V_BLOCKS => p.blocks_shut()
+        V_ROLL => p.roll_shut()
+        V_LINE => p.line_shut()
+        V_KEEP => p.keep_shut()
+        V_STAGE => p.stage_shut()
+        _ => p.mix_shut()
+    }
+}
+
+/// Goes along with the song while the sheet is open, also with what you play.
+fn Panel.song_watch(mut p: Panel, tele: [f32], step: f32) {
+    if p.open != TRACKER { return }
+    // the song goes on between two rows too
+    let place = std.num.max(tele[T_BAND + 1].to_i32(), 0)
+    let row = tele[T_BAND + 3]
+    if p.song_going(tele) {
+        p.tk.row += step * std.f32.max(tele[5], 30.0) / 15.0
+        if place != p.tk.place || p.tk.row < row || p.tk.row > row + 1.6 { p.tk.row = row } else { p.tk.row = std.f32.min(p.tk.row, row + 1.0) }
+        p.tk.place = place
+    }
+    match p.tk.view {
+        V_BLOCKS => p.blocks_watch(tele, step)
+        V_ROLL => p.roll_watch(tele, step)
+        V_LINE => p.line_watch(tele, step)
+        V_KEEP => p.keep_watch(tele, step)
+        V_STAGE => p.stage_watch(tele, step)
+        _ => p.mix_watch(tele, step)
+    }
+}
+
+/// Whether the song really sounds now.
+pub fn Panel.song_going(p: Panel, tele: [f32]) -> bool { p.track_going() && tele[4] > 0.5 }
+
+/// The row of a place from which play starts.
+fn Panel.song_row(p: Panel) -> i32 { if p.tk.view == V_BLOCKS && p.tk.blocks.zoom == 1 { p.tk.blocks.half * 32 } else { 0 } }
+
+/// A note that you played, or let go of with `loud` 0: the place in the song and the row, and whether the song plays.
+fn Panel.track_hear(mut p: Panel, x: i32) {
+    if p.open != TRACKER { return }
+    let note = (x & 127) - 2
+    let loud = x >> 7 & 15
+    let row = x >> 11 & 63
+    let place = x >> 17 & 31
+    let live = x >> 22 & 1 == 1
+    match p.tk.view {
+        V_BLOCKS => p.blocks_hear(note, loud, place, row, live)
+        V_ROLL => p.roll_hear(note, loud, place, row, live)
+        V_LINE => p.line_hear(note, loud, place, row, live)
+        V_KEEP => p.keep_hear(note, loud, place, row, live)
+        _ => {}
+    }
+}
+
+fn Panel.track_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    let over = p.song_over(x, y)
+    if p.hand == 0 && kind != UP && over != p.tk.over {
+        p.tk.over = over
+        p.stale = 1
+    }
+    if kind == DOWN || kind == DOUBLE {
+        p.hand = 1
+        p.tk.hand = over
+        if p.tk.pop > 0 && (over == 0 || over < SG_SONGS) {
+            p.tk.pop = 0
+            p.stale = 1
+            p.tk.hand = -1
+            if over == 0 || over == SG_NAME || over == SG_SHELF || over == SG_SHARE { return }
+            p.tk.hand = over
+        }
+        if over > 0 { return p.song_press(over) }
+    }
+    if p.tk.pop > 0 && p.tk.hand >= 0 { p.pop_pointer(kind, x, y, delta) } else if p.tk.hand <= 0 && (p.hand > 0 || y >= VIEW_Y) && p.tk.hand == 0 {
+        match p.tk.view {
+            V_BLOCKS => p.blocks_pointer(kind, x, y, delta, fine)
+            V_ROLL => p.roll_pointer(kind, x, y, delta, fine)
+            V_LINE => p.line_pointer(kind, x, y, delta, fine)
+            V_KEEP => p.keep_pointer(kind, x, y, delta, fine)
+            V_STAGE => p.stage_pointer(kind, x, y, delta, fine)
+            _ => p.mix_pointer(kind, x, y, delta, fine)
+        }
+    }
+    if kind == UP {
+        p.hand = 0
+        p.tk.hand = 0
+    }
+}
+
+fn Panel.song_press(mut p: Panel, i: i32) {
+    p.stale = 1
+    if i >= SG_TAB && i < SG_TAB + VIEWS { return p.song_view(i - SG_TAB) }
+    match i {
+        SG_NAME => { p.tk.pop = 1 }
+        SG_UNDO => p.track_undo()
+        SG_REDO => p.track_redo()
+        SG_SHELF => { p.tk.pop = 3 }
+        SG_SHARE => { p.tk.pop = 2 }
+        SG_SHUT => p.shut_library()
+        _ => p.pop_press(i)
+    }
+}
+
+/// A computer key on the sheet. Returns 1 when it was for the song.
+fn Panel.track_type(mut p: Panel, code: i32) -> i32 {
+    if code == 27 {
+        if p.tk.pop > 0 {
+            p.tk.pop = 0
+            p.stale = 1
+        } else if p.tk.view == V_BLOCKS && p.tk.blocks.zoom == 1 { p.blocks_rise() } else { p.shut_library() }
+        return 1
+    }
+    if code == 9 {
+        p.song_view((p.tk.view + 1) % VIEWS)
+        return 1
+    }
+    0
+}
+
+/// The sheet shuts: the song goes on as a whole.
+fn Panel.song_shut(mut p: Panel) {
+    p.view_shut()
+    p.track_put(TK_LOOP, 0.0)
+    p.tk.seen = 0
+    p.tk.pop = 0
+    p.tk.hand = 0
+}
+
+// ---- the tray on the case while the sheet is open: four players and what the view has for them
+
+const TRAY_PARTS: i32 = 4
+
+fn Panel.tray_spot(p: Panel, i: i32) -> Place {
+    if i < 0 { return NO_SPOT }
+    if i < TRAY_PARTS { return at_spot(BED_X + 5.0 + i.to_f32() * 62.0, TRAY_Y + 5.0, 58.0, TRAY_H - 11.0) }
+    let k = i - TRAY_PARTS
+    match p.tk.view {
+        V_BLOCKS => p.blocks_tray(k)
+        V_ROLL => p.roll_tray(k)
+        V_LINE => p.line_tray(k)
+        V_KEEP => p.keep_tray(k)
+        V_STAGE => p.stage_tray(k)
+        _ => p.mix_tray(k)
+    }
+}
+
+fn Panel.tray_at(p: Panel, x: f32, y: f32) -> i32 {
+    for i in 0i32..28 { if p.tray_spot(i).has(x, y) { return i } }
+    -1
+}
+
+/// The pointer over the tray. Returns whether it was used.
+fn Panel.tray_pointer(mut p: Panel, kind: i32, x: f32, y: f32) -> bool {
+    let at = p.tray_at(x, y)
+    if p.tk.held < 0 { p.tk.hot = at }
+    if (kind == DOWN || kind == DOUBLE) && at >= 0 {
+        p.tk.held = at
+        p.tk.seen = 0
+        p.stale = 1
+        if at < TRAY_PARTS {
+            p.view_who(at)
+            return true
+        }
+        let k = at - TRAY_PARTS
+        match p.tk.view {
+            V_BLOCKS => p.blocks_press(k)
+            V_ROLL => p.roll_press(k)
+            V_LINE => p.line_press(k)
+            V_KEEP => p.keep_press(k)
+            V_STAGE => p.stage_press(k)
+            _ => p.mix_press(k)
+        }
+        return true
+    }
+    let had = p.tk.held >= 0
+    if kind == UP { p.tk.held = -1 }
+    at >= 0 || had
+}
+
+/// You tapped one of the four.
+fn Panel.view_who(mut p: Panel, part: i32) {
+    if p.tk.view == V_BLOCKS { p.blocks_who(part) } else { p.song_who(part) }
+}
+
+// ---- pictures
+
+/// A key on the tray with a word on it, and a smaller one below.
+pub fn Panel.tray_key(p: Panel, mut fb: [u32], c: Canvas, i: i32, word: str, below: Label, dark: bool, can: bool) {
+    let z = suit(c.skin)
+    let s = p.tray_spot(i)
+    let down = can && p.tk.held == i
+    let tone = if dark { mix(z.board_ink, z.board, 0.06) } else { z.key }
+    let ink = if dark { ink_on(tone) } else { z.key_ink }
+    let a = if can { 1.0f32 } else { 0.36 }
+    key_box(mut fb, c, plain_piece(s), 8.0, if can { tone } else { mix(tone, z.bed, 0.55) }, if down { 1.0 } else { 0.0 }, if can && p.tk.hot == i { 1.0 } else { 0.0 })
+    let y = s.y + s.h * 0.5 + 2.6 + (if down { 1.6 } else { 0.0 })
+    let size = std.f32.min(9.6, 9.6 * (s.w - 10.0) / std.f32.max(text_width(word, 9.6), 1.0))
+    if below.n > 0 {
+        text_mid(mut fb, c, word, s.x + s.w * 0.5, y - 5.0, size, size * 0.232, ink, a)
+        below.draw(mut fb, c, s.x + (s.w - below.width(7.0)) * 0.5, y + 10.0, 7.0, 1.55, ink, a * 0.62)
+    } else { text_mid(mut fb, c, word, s.x + s.w * 0.5, y, size, size * 0.232, ink, a) }
+}
+
+fn Panel.draw_tray(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
+    let z = suit(c.skin)
+    let q = paper(c.skin)
+    for i in 0i32..TRAY_PARTS {
+        let k = i.to_u64()
+        let s = p.tray_spot(i)
+        let on = p.tk.who == i
+        let down = p.tk.held == i
+        key_box(mut fb, c, plain_piece(s), 8.0, if on { q.tones[k] } else { z.key }, if down { 1.0 } else { 0.0 }, if p.tk.hot == i { 1.0 } else { 0.0 })
+        p.draw_friend(mut fb, c, k, s.x + s.w * 0.5, s.y + s.h - 5.0 + (if down { 1.6 } else { 0.0 }), 42.0, 0.0, !p.part_asleep(k))
+    }
+    match p.tk.view {
+        V_BLOCKS => p.draw_blocks_tray(mut fb, c, q)
+        V_ROLL => p.draw_roll_tray(mut fb, c, q)
+        V_LINE => p.draw_line_tray(mut fb, c, q)
+        V_KEEP => p.draw_keep_tray(mut fb, c, q)
+        V_STAGE => p.draw_stage_tray(mut fb, c, q)
+        _ => p.draw_mix_tray(mut fb, c, q)
+    }
+}
+
+/// An arrow that turns back, or forth for `way` 1.
+fn turn_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, way: f32, ink: Rgb, a: f32) {
+    line(mut fb, c, x - 5.0 * way, y - 2.5, x + 2.0 * way, y - 2.5, 1.9, ink, a)
+    line(mut fb, c, x + 2.0 * way, y - 2.5, x + 5.0 * way, y + 0.6, 1.9, ink, a)
+    line(mut fb, c, x + 5.0 * way, y + 0.6, x + 2.4 * way, y + 4.4, 1.9, ink, a)
+    line(mut fb, c, x + 2.4 * way, y + 4.4, x - 2.0 * way, y + 4.4, 1.9, ink, a)
+    line(mut fb, c, x - 5.4 * way, y - 2.5, x - 2.2 * way, y - 5.8, 1.9, ink, a)
+    line(mut fb, c, x - 5.4 * way, y - 2.5, x - 2.2 * way, y + 0.8, 1.9, ink, a)
+}
+
+fn Panel.draw_song_top(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let over = p.tk.over
+    // the name of the song
+    let n = song_spot(SG_NAME)
+    if over == SG_NAME || p.tk.pop == 1 { fill_box(mut fb, c, n.x, n.y, n.w, n.h, 9.0, q.cells[0], 1.0) }
+    let name = p.track_named()
+    let song = p.track_song()
+    if song >= 0 { name = words(TUNES[song.to_u64()].name) }
+    if name.n == 0 { name = words("my song") }
+    name.draw(mut fb, c, n.x + 12.0, n.y + 18.2, 11.0, 2.6, q.ink, 1.0)
+    let m = n.x + 12.0 + name.width(11.0) + 11.0
+    line(mut fb, c, m - 3.4, n.y + 12.8, m, n.y + 16.4, 1.9, q.soft, 1.0)
+    line(mut fb, c, m, n.y + 16.4, m + 3.4, n.y + 12.8, 1.9, q.soft, 1.0)
+    // the views
+    let f = song_spot(SG_TAB)
+    fill_box(mut fb, c, f.x - 3.0, f.y - 1.0, VIEWS.to_f32() * 84.0 + 4.0, f.h + 2.0, 12.0, q.cells[0], 0.8)
+    for i in 0i32..VIEWS {
+        let s = song_spot(SG_TAB + i)
+        let on = p.tk.view == i
+        if on { fill_box(mut fb, c, s.x, s.y + 1.0, s.w, s.h - 2.0, 10.0, q.ink, 1.0) } else if over == SG_TAB + i { fill_box(mut fb, c, s.x, s.y + 1.0, s.w, s.h - 2.0, 10.0, q.card, 0.7) }
+        text_mid(mut fb, c, VIEW_NAMES[i.to_u64()], s.x + s.w * 0.5, s.y + 18.6, 9.4, 2.2, if on { q.bg } else { q.ink }, if on { 1.0 } else { 0.78 })
+    }
+    for i in SG_UNDO..SG_SHUT + 1 {
+        let s = song_spot(i)
+        let on = i == SG_SHELF && p.tk.pop == 3 || i == SG_SHARE && p.tk.pop == 2
+        if on { fill_box(mut fb, c, s.x, s.y, s.w, s.h, 9.0, q.ink, 1.0) } else if over == i { fill_box(mut fb, c, s.x, s.y, s.w, s.h, 9.0, q.cells[0], 1.0) }
+        let ink = if on { q.bg } else { q.ink }
+        let x = s.x + s.w * 0.5
+        let y = s.y + s.h * 0.5
+        if i == SG_UNDO { turn_mark(mut fb, c, x, y, 1.0, ink, if p.tk.undo_at > std.num.max(p.tk.undo_count - SWAPS, 0) || p.tk.spare_on == 1 { 0.9 } else { 0.25 }) }
+        if i == SG_REDO { turn_mark(mut fb, c, x, y, -1.0, ink, if p.tk.undo_at < p.tk.undo_count || p.tk.spare_on == 2 { 0.9 } else { 0.25 }) }
+        if i == SG_SHELF { text_mid(mut fb, c, "shelf", x, y + 3.6, 9.4, 2.2, ink, 1.0) }
+        if i == SG_SHARE { text_mid(mut fb, c, "share", x, y + 3.6, 9.4, 2.2, ink, 1.0) }
+        if i == SG_SHUT {
+            line(mut fb, c, x - 5.5, y - 5.5, x + 5.5, y + 5.5, 2.6, ink, 0.85)
+            line(mut fb, c, x + 5.5, y - 5.5, x - 5.5, y + 5.5, 2.6, ink, 0.85)
+        }
+    }
+}
+
+/// Everything on the sheet that lies in the clip.
+fn Panel.draw_song(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
+    let q = paper(c.skin)
+    fill_box(mut fb, c, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, q.bg, 1.0)
+    let r = c.clip(SHEET_X, VIEW_Y, SHEET_W, VIEW_H + 4.0)
+    if r.x1 > r.x0 && r.y1 > r.y0 {
+        match p.tk.view {
+            V_BLOCKS => p.draw_blocks(mut fb, r, q, tele)
+            V_ROLL => p.draw_roll(mut fb, r, q, tele)
+            V_LINE => p.draw_line(mut fb, r, q, tele)
+            V_KEEP => p.draw_keep(mut fb, r, q, tele)
+            V_STAGE => p.draw_stage(mut fb, r, q, tele)
+            _ => p.draw_mix(mut fb, r, q, tele)
+        }
+    }
+    if c.y0.to_f32() < VIEW_Y * c.s { p.draw_song_top(mut fb, c, q) }
+    if p.tk.pop > 0 { p.draw_pop(mut fb, c, q, tele) }
+}
+
+/// Paints one piece of the sheet again. The views call it for what moved.
+pub fn Panel.song_patch(p: Panel, mut fb: [u32], c: Canvas, s: Place, tele: [f32], mut rects: [i32], count: i32) -> i32 {
+    let r = c.clip(s.x, s.y, s.w, s.h)
+    if r.x1 <= r.x0 || r.y1 <= r.y0 { return count }
+    p.draw_song(mut fb, r, tele)
+    add_rect(mut rects, count, r)
+}
+
+/// Paints what changed on the sheet.
+fn Panel.track_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: bool, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let inside = c.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)
+    if fresh {
+        let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
+        restore(mut fb, back, r)
+        let q = paper(c.skin)
+        fill_box(mut fb, r, SHEET_X - 3.0, SHEET_Y - 3.0, SHEET_W + 6.0, SHEET_H + 6.0, 17.0, mix(q.bg, q.shadow, 0.16), 1.0)
+        fill_box(mut fb, r, SHEET_X - 1.6, SHEET_Y - 1.6, SHEET_W + 3.2, SHEET_H + 3.2, 15.6, q.bg, 1.0)
+    }
+    if fresh || p.stale > 0 || p.tk.moving > 0 {
+        p.stale = 0
+        p.draw_song(mut fb, inside.clip(SHEET_X + 4.0, SHEET_Y + 4.0, SHEET_W - 8.0, SHEET_H - 8.0), tele)
+        return add_rect(mut rects, first, if fresh { c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0) } else { inside })
+    }
+    let r = inside.clip(SHEET_X + 4.0, VIEW_Y, SHEET_W - 8.0, VIEW_H - 2.0)
+    match p.tk.view {
+        V_BLOCKS => p.blocks_frame(mut fb, r, tele, mut rects, first)
+        V_ROLL => p.roll_frame(mut fb, r, tele, mut rects, first)
+        V_LINE => p.line_frame(mut fb, r, tele, mut rects, first)
+        V_KEEP => p.keep_frame(mut fb, r, tele, mut rects, first)
+        V_STAGE => p.stage_frame(mut fb, r, tele, mut rects, first)
+        _ => p.mix_frame(mut fb, r, tele, mut rects, first)
+    }
+}
+
+// ---- what lies over the view
+
+fn pop_song(i: i32) -> Place { at_spot(68.0, 92.0 + i.to_f32() * 34.0, 300.0, 31.0) }
+
+fn Panel.pop_over(p: Panel, x: f32, y: f32) -> i32 {
+    if p.tk.pop == 1 { for i in 0i32..TRACK_SONGS + 1 { if pop_song(i).has(x, y) { return SG_SONGS + i } } }
+    0
+}
+
+fn Panel.pop_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {}
+
+fn Panel.pop_press(mut p: Panel, i: i32) {
+    if p.tk.pop == 1 && i >= SG_SONGS {
+        let n = i - SG_SONGS
+            p.track_spare()
+        p.track_load(if n == TRACK_SONGS { -1 } else { n })
+        p.tk.pop = 0
+        p.view_shut()
+        p.view_open()
+        if n < TRACK_SONGS { p.track_start(0, 0) }
+    }
+}
+
+fn Panel.draw_pop(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    if p.tk.pop != 1 { return }
+    let h = (TRACK_SONGS + 1).to_f32() * 34.0 + 13.0
+    soft_box(mut fb, c, 60.0, 90.0, 316.0, h, 14.0, 12.0, q.shadow, 0.22)
+    fill_box(mut fb, c, 60.0, 84.0, 316.0, h, 14.0, q.card, 1.0)
+    let now = p.track_song()
+    for n in 0i32..TRACK_SONGS + 1 {
+        let s = pop_song(n)
+        let on = n == now
+        if on || p.tk.over == SG_SONGS + n { fill_box(mut fb, c, s.x, s.y, s.w, s.h, 9.0, if on { q.ink } else { q.cells[0] }, 1.0) }
+        let ink = if on { q.bg } else { q.ink }
+        if n == TRACK_SONGS {
+            text(mut fb, c, "an empty song", s.x + 28.0, s.y + 19.4, 9.6, 2.2, ink, 1.0)
+            fill_circle(mut fb, c, s.x + 14.0, s.y + 15.5, 3.0, q.soft, 0.6)
+            continue
+        }
+        let k = n.to_u64()
+        fill_circle(mut fb, c, s.x + 14.0, s.y + 15.5, 4.4, q.tones[k % 4], 1.0)
+        text(mut fb, c, TUNES[k].name, s.x + 28.0, s.y + 19.4, 9.6, 2.2, ink, 1.0)
+        text_end(mut fb, c, TUNES[k].style, s.x + s.w - 12.0, s.y + 19.0, 7.6, 1.7, ink, 0.6)
+    }
+}

@@ -65,7 +65,7 @@ fn block_of(id: u64) -> i32 {
 /// How far into its block a deep value sits.
 fn block_place(id: u64) -> u64 { id - own_block(block_of(id)) }
 
-pub fn grooving(deep: [f32; 13704]) -> bool { deep[G_MODE] >= 0.5 && deep[B_MODE] < 0.5 }
+pub fn grooving(deep: [f32; 13848]) -> bool { deep[G_MODE] >= 0.5 && deep[B_MODE] < 0.5 }
 
 // ---- deep values
 
@@ -276,7 +276,7 @@ pub fn wrap_step(step: i64, len: i32) -> i32 {
 // ---- tunes and deep values
 
 /// Reads what is on a key.
-pub fn read_key(deep: [f32; 13704], key: i32, mut t: Riff) {
+pub fn read_key(deep: [f32; 13848], key: i32, mut t: Riff) {
     let part = key / 4
     let k = key.to_u64()
     let what = choice(deep[G_WHAT + k], WHATS)
@@ -285,7 +285,7 @@ pub fn read_key(deep: [f32; 13704], key: i32, mut t: Riff) {
     if voice > 0 { t.voice = voice - 1 }
 }
 
-fn read_block(deep: [f32; 13704], key: i32, mut t: Riff) {
+fn read_block(deep: [f32; 13848], key: i32, mut t: Riff) {
     let part = key / 4
     let at = own_block(key)
     t = no_riff(part)

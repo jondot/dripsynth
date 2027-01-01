@@ -1,0 +1,1087 @@
+/// The blocks view: the whole song as four lanes of tiles, and from there into one of them, where every
+/// note is a block under your fingers.
+namespace drip
+
+const FX0: f32 = 142.0
+const FY0: f32 = 94.0
+const FW: f32 = 1000.0
+const FH: f32 = 372.0
+const FLANE: f32 = 93.0
+
+const KEY_NAMES: [str; 12] = ["c", "c#", "d", "eb", "e", "f", "f#", "g", "ab", "a", "bb", "b"]
+/// The drums from below: the lane, the track it goes to, and its name.
+const DRUM_ROWS: [i32; 8] = [0, 1, 3, 4, 5, 6, 10, 7]
+const DRUM_HOME: [u64; 8] = [0, 1, 1, 2, 2, 2, 2, 2]
+const DRUM_WORDS: [str; 8] = ["kick", "snare", "clap", "hat", "open", "tom", "shaker", "crash"]
+const ROWS_OF: [i32; 4] = [8, 11, 7, 14]
+
+// what the pointer does
+const H_NONE: i32 = 0
+const H_TILE: i32 = 1
+const H_NEW: i32 = 2
+const H_OLD: i32 = 3
+const H_EDGE: i32 = 4
+const H_PAINT: i32 = 5
+const H_SEEK: i32 = 6
+
+/// One note as the view sees it: where it starts, which line it is on, how long and how loud it is.
+@repr(C)
+@derive(Copy)
+struct Brick { row: i32, n: i32, long: i32, track: u64, s: Jot }
+
+const NO_BRICK: Brick = Brick { row: 0, n: 0, long: 0, track: 0, s: Jot { note: 0, vol: 0, fx: 0, num: 0 } }
+
+@repr(C)
+struct Blocks {
+    /// 1 while you are in one tile, and which half of it you see.
+    zoom: i32,
+    half: i32,
+    z: f32,
+    cam_i: f32,
+    cam_c: f32,
+    cam_h: f32,
+    /// The key of the song, and the lowest line of the tile you are in.
+    key: i32,
+    base: i32,
+    // what the pointer holds
+    hold: i32,
+    x: f32,
+    y: f32,
+    dx: f32,
+    dy: f32,
+    place: i32,
+    part: i32,
+    to: i32,
+    bit: Brick,
+    now: Brick,
+    at: f32,
+    far: bool,
+    grew: bool,
+    last: i32,
+    // the block that falls into place, and the one that goes
+    born_row: i32,
+    born_track: i32,
+    born: f32,
+    gone: Brick,
+    gone_at: f32,
+    wob: f32,
+    wob_page: i32,
+    wob_part: i32,
+    /// The key you hold while the song plays: its row and its note.
+    live_row: i32,
+    live_note: i32,
+    live_s: Jot,
+    // what was last on the sheet
+    drawn_place: i32,
+    drawn_row: f32,
+    drawn_on: bool,
+    drawn_lit: u32,
+}
+
+// ---- lines and notes
+
+/// The step of the key that is nearest to a note, and back.
+fn key_step(key: i32, note: i32) -> i32 {
+    let d = note - key + 120
+    d / 12 * 7 + [0i32, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][(d % 12).to_u64()]
+}
+
+fn step_note(key: i32, step: i32) -> i32 { key - 120 + step / 7 * 12 + MAJOR[(step % 7).to_u64()] }
+
+/// The track that shows the chords of a pattern: the pad, or else the stabs, or what is plucked.
+fn chord_track(deep: [f32; 13848], page: i32) -> u64 {
+    if page < 0 { return 6 }
+    for t in [6u64, 5, 7] { for r in 0i32..64 { if spot_at(deep, page, r, t).note > 1 { return t } } }
+    6
+}
+
+fn drum_row(lane: i32) -> i32 {
+    for i in 0..8 { if DRUM_ROWS[i] == lane { return i.to_i32() } }
+    if lane == 2 { 1 } else if lane == 8 { 7 } else { 6 }
+}
+
+/// The lowest line that suits what a part plays in a pattern.
+fn base_line(deep: [f32; 13848], key: i32, page: i32, part: u64) -> i32 {
+    if part == PART_BEAT { return 0 }
+    let lines = ROWS_OF[part]
+    let usual = key_step(key, [0i32, 40, 50, 64][part])
+    if page < 0 { return usual }
+    let lo = 1000i32
+    let hi = -1000i32
+    let from = if part == PART_CHORDS { chord_track(deep, page) } else { PART_FROM[part] }
+    for r in 0i32..64 {
+        let s = spot_at(deep, page, r, from)
+        if s.note < 2 { continue }
+        let n = key_step(key, s.note - 2)
+        lo = std.num.min(lo, n)
+        hi = std.num.max(hi, n)
+    }
+    if lo > hi { return usual }
+    if hi - lo >= lines { return lo }
+    lo - (lines - 1 - (hi - lo)) / 2
+}
+
+fn line_of(key: i32, base: i32, part: u64, note: i32) -> i32 {
+    if part == PART_BEAT { return drum_row(note) }
+    let n = key_step(key, note) - base
+    while n < 0 { n += 7 }
+    while n >= ROWS_OF[part] { n -= 7 }
+    std.num.max(n, 0)
+}
+
+/// The notes of a part in a pattern, in the order they start. Gives how many there are.
+fn bricks_of(deep: [f32; 13848], key: i32, base: i32, page: i32, part: u64, rows: i32, mut out: [Brick; 192]) -> u64 {
+    if page < 0 { return 0 }
+    let n = 0u64
+    let from = if part == PART_CHORDS { chord_track(deep, page) } else { PART_FROM[part] }
+    let to = if part == PART_BEAT { DRUM_TRACKS } else { from + 1 }
+    for t in from..to {
+        let open = -1i32
+        for r in 0i32..rows {
+            let s = spot_at(deep, page, r, t)
+            if s.note == 0 { continue }
+            if open >= 0 {
+                out[open.to_u64()].long = r - out[open.to_u64()].row
+                open = -1
+            }
+            if s.note < 2 || n >= 192 { continue }
+            out[n] = Brick { row: r, n: line_of(key, base, part, s.note - 2), long: if part == PART_BEAT { 1 } else { rows - r }, track: t, s: s }
+            if part != PART_BEAT { open = n.to_i32() }
+            n += 1
+        }
+    }
+    n
+}
+
+fn bit_loud(b: Brick) -> f32 { (if b.s.vol == 0 { 12 } else { b.s.vol }).to_f32() / 15.0 }
+
+/// The note of a line, the way a tap writes it.
+fn Panel.line_jot(p: Panel, part: u64, n: i32, vol: i32) -> Jot {
+    if part == PART_BEAT { return Jot { note: DRUM_ROWS[n.to_u64()] + 2, vol: vol, fx: 0, num: 0 } }
+    let note = step_note(p.tk.blocks.key, p.tk.blocks.base + n)
+    if part == PART_CHORDS { return Jot { note: note + 2, vol: vol, fx: FX_CHORD, num: key_shape(p.tk.blocks.key, note) << 4 } }
+    Jot { note: note + 2, vol: vol, fx: 0, num: 0 }
+}
+
+/// Moves a note to another line and keeps what is special about it.
+fn Panel.line_moved(p: Panel, part: u64, b: Brick, n: i32) -> Jot {
+    if n == b.n { return b.s }
+    let s = p.line_jot(part, n, b.s.vol)
+    if part == PART_YOU || part == PART_BASS || part == PART_BEAT {
+        s.fx = b.s.fx
+        s.num = b.s.num
+    }
+    s
+}
+
+// ---- where things stand
+
+/// The song as it is, or flown into one tile: what to multiply and what to add.
+@derive(Copy)
+struct Lens { ax: f32, bx: f32, ay: f32, by: f32, ez: f32, cw: f32 }
+
+fn Panel.blocks_columns(p: Panel) -> i32 {
+    let n = order_len(p.deep)
+    std.num.max(n + (if n < 32 { 1 } else { 0 }), 12)
+}
+
+fn Panel.blocks_span(p: Panel) -> i32 { std.num.min(p.place_rows(p.tk.order), 32) }
+
+fn Panel.lens(p: Panel) -> Lens {
+    let b = p.tk.blocks
+    let cw = FW / p.blocks_columns().to_f32()
+    let ez = b.z * b.z * (3.0 - 2.0 * b.z)
+    let share = p.blocks_span().to_f32() / p.place_rows(p.tk.order).to_f32()
+    let w = (cw - 5.0) * share
+    let x0 = FX0 + b.cam_i * cw + 2.5 + b.cam_h * w
+    let y0 = FY0 + b.cam_c * FLANE + 5.0
+    let sx = FW / w
+    let sy = FH / (FLANE - 10.0)
+    Lens {
+        ax: 1.0 + (sx - 1.0) * ez,
+        bx: (FX0 - x0 * sx) * ez,
+        ay: 1.0 + (sy - 1.0) * ez,
+        by: (FY0 - y0 * sy) * ez,
+        ez: ez,
+        cw: cw,
+    }
+}
+
+fn tile_spot(l: Lens, place: i32, part: u64) -> Place {
+    let x = (FX0 + place.to_f32() * l.cw + 2.5) * l.ax + l.bx
+    let y = (FY0 + part.to_f32() * FLANE + 5.0) * l.ay + l.by
+    at_spot(x, y, (l.cw - 5.0) * l.ax, (FLANE - 10.0) * l.ay)
+}
+
+fn bit_spot(b: Brick, part: u64, rows: i32, s: Place) -> Place {
+    let w = s.w / rows.to_f32()
+    let h = s.h / ROWS_OF[part].to_f32()
+    at_spot(s.x + b.row.to_f32() * w, s.y + (ROWS_OF[part] - 1 - b.n).to_f32() * h, std.f32.max(b.long.to_f32() * w, 1.6), h)
+}
+
+fn Panel.blocks_page(p: Panel) -> i32 { lane_page(p.deep, p.tk.order, p.tk.who.to_u64()) }
+
+// ---- in and out
+
+fn Panel.blocks_open(mut p: Panel) {
+    p.tk.blocks.zoom = 0
+    p.tk.blocks.z = 0.0
+    p.tk.blocks.hold = 0
+    p.tk.blocks.live_note = 0
+    p.tk.blocks.key = p.song_key()
+    p.track_put(TK_LOOP, 0.0)
+}
+
+fn Panel.blocks_shut(mut p: Panel) {
+    p.tk.blocks.hold = 0
+    p.tk.blocks.live_note = 0
+    p.tk.blocks.zoom = 0
+    p.tk.blocks.z = 0.0
+}
+
+/// Into the tile of a part at a place.
+fn Panel.blocks_dive(mut p: Panel, place: i32, part: i32) {
+    let going = p.track_going()
+    let same = p.tk.place == place
+    let was = p.tk.blocks.zoom == 1
+    if p.tk.who != part { p.song_who(part) }
+    p.track_visit(place)
+    let row = p.tk.row.to_i32()
+    if !was {
+        p.tk.blocks.half = if going && same { row / 32 } else { 0 }
+        p.tk.blocks.cam_h = p.tk.blocks.half.to_f32()
+        p.tk.blocks.cam_i = place.to_f32()
+        p.tk.blocks.cam_c = part.to_f32()
+    }
+    p.tk.blocks.zoom = 1
+    p.tk.blocks.key = p.song_key()
+    p.tk.blocks.base = base_line(p.deep, p.tk.blocks.key, p.blocks_page(), part.to_u64())
+    p.track_put(TK_LOOP, choice_value(2, 4))
+    if going && !same { p.track_from(place, p.tk.blocks.half * 32 + row % 32) }
+    p.tk.seen = 0
+    p.stale = 1
+}
+
+/// Out again, to the whole song.
+fn Panel.blocks_rise(mut p: Panel) {
+    if p.tk.blocks.zoom == 0 { return }
+    p.desk_done()
+    p.tk.blocks.zoom = 0
+    p.tk.blocks.hold = 0
+    p.track_put(TK_LOOP, 0.0)
+    p.tk.seen = 0
+    p.stale = 1
+}
+
+fn Panel.blocks_half(mut p: Panel, half: i32) {
+    if half == p.tk.blocks.half { return }
+    p.tk.blocks.half = half
+    if p.track_going() { p.track_from(p.tk.order, half * 32 + p.tk.row.to_i32() % 32) }
+    p.tk.seen = 0
+    p.stale = 1
+}
+
+fn Panel.blocks_who(mut p: Panel, part: i32) { if p.tk.blocks.zoom == 1 { p.blocks_dive(p.tk.order, part) } else { p.song_who(part) } }
+
+// ---- changing notes
+
+/// The chord that sounds at a place and a row: its root and its shape.
+pub fn Panel.chord_at(p: Panel, place: i32, row: i32) -> (i32, i32) {
+    let page = lane_page(p.deep, place, PART_CHORDS)
+    if page >= 0 {
+        for t in [6u64, 5] {
+            let r = row
+            while r >= 0 {
+                let s = spot_at(p.deep, page, r, t)
+                if s.note > 1 { return if s.fx == FX_CHORD { (s.note - 2, s.num >> 4 & 15) } else { (s.note - 2, key_shape(p.tk.blocks.key, s.note - 2)) } }
+                r -= 1
+            }
+        }
+    }
+    // nobody plays chords here, so the ones that always work
+    let root = p.tk.blocks.key + [9i32, 5, 0, 7][(row / 16 % 4).to_u64()]
+    (root, key_shape(p.tk.blocks.key, root))
+}
+
+/// What else the octopus plays goes along with a chord that changed.
+fn Panel.desk_tune(mut p: Panel, row: i32, long: i32, s: Jot, main: u64) {
+    if s.note < 2 { return }
+    let root = s.note - 2
+    let shape = s.num >> 4 & 15
+    for t in PART_FROM[PART_CHORDS]..PART_TO[PART_CHORDS] {
+        if t == main { continue }
+        for r in row..std.num.min(row + long, p.tk.desk.rows) {
+            let x = p.desk_cell(t, r)
+            if x.note < 2 { continue }
+            if x.fx == FX_CHORD {
+                x.note = root + 2
+                while x.note < 62 { x.note += 12 }
+                x.num = shape << 4 | (x.num & 15)
+            } else { x.note = to_chord(x.note - 2, root, shape) + 2 }
+            p.desk_write(t, r, x)
+        }
+    }
+}
+
+/// The track for a drum at a row: its own, or another one that is free there.
+fn Panel.drum_track(p: Panel, row: i32, n: i32) -> u64 {
+    let home = DRUM_HOME[n.to_u64()]
+    for i in 0..DRUM_TRACKS {
+        let t = (home + i) % DRUM_TRACKS
+        let has = p.desk_cell(t, row).note
+        if has < 2 || has == DRUM_ROWS[n.to_u64()] + 2 { return t }
+    }
+    home
+}
+
+/// Puts a note on the desk, on the line `n`.
+fn Panel.desk_bit(mut p: Panel, row: i32, n: i32, long: i32, s: Jot, track: u64) {
+    let part = p.tk.desk.part.to_u64()
+    let t = if part == PART_BEAT { p.drum_track(row, n) } else { track }
+    p.desk_put(t, row, long, s)
+    if part == PART_CHORDS { p.desk_tune(row, long, s, t) }
+}
+
+/// Lays what the pointer holds where it is now.
+fn Panel.hold_apply(mut p: Panel) {
+    let b = p.tk.blocks.bit
+    let n = p.tk.blocks.now
+    p.desk_back()
+    if p.tk.blocks.hold != H_NEW { p.desk_cut(b.track, b.row) }
+    let track = if p.tk.who == 0 && n.n == b.n && n.row == b.row { b.track } else { n.track }
+    if p.tk.who == 0 && track == b.track && n.n == b.n && n.row == b.row { p.desk_put(track, n.row, 1, n.s) } else { p.desk_bit(n.row, n.n, n.long, n.s, n.track) }
+    p.desk_show()
+}
+
+fn Panel.say_bit(mut p: Panel, b: Brick) { p.song_say(if p.tk.who == 0 { b.s.note - 2 } else { b.s.note - 2 }, 0.35 + 0.65 * bit_loud(b), if p.tk.who == 2 { 0.5 } else { 0.22 }) }
+
+/// Which block lies under the pointer: its number in the list and whether it is its end.
+fn Panel.bit_under(p: Panel, x: f32, y: f32, list: [Brick; 192], n: u64) -> (i32, bool) {
+    let who = p.tk.who.to_u64()
+    let tile = tile_spot(p.lens(), p.tk.order, who)
+    let rows = p.place_rows(p.tk.order)
+    for k in 0..n {
+        let i = n - 1 - k
+        let s = bit_spot(list[i], who, rows, tile)
+        if x >= s.x - 2.0 && x < s.x + std.f32.max(s.w, 14.0) + 2.0 && y >= s.y - 7.0 && y < s.y + s.h { return (i.to_i32(), who > 0 && list[i].long > 1 && x > s.x + s.w - std.f32.min(16.0, s.w * 0.35)) }
+    }
+    (-1, false)
+}
+
+fn Panel.cell_under(p: Panel, x: f32, y: f32) -> (i32, i32) {
+    let who = p.tk.who.to_u64()
+    let rows = p.place_rows(p.tk.order)
+    let s = tile_spot(p.lens(), p.tk.order, who)
+    let r = std.num.clamp(((x - s.x) / s.w * rows.to_f32()).to_i32(), 0, rows - 1)
+    let n = ROWS_OF[who] - 1 - std.num.clamp(((y - s.y) / s.h * ROWS_OF[who].to_f32()).to_i32(), 0, ROWS_OF[who] - 1)
+    (r, n)
+}
+
+fn Panel.blocks_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    if kind == WHEEL {
+        if delta < -0.5 && p.tk.blocks.zoom == 1 { p.blocks_rise() } else if delta > 0.5 && p.tk.blocks.zoom == 0 {
+            let l = p.lens()
+            let i = ((x - FX0) / l.cw).to_i32()
+            if x > FX0 && y > FY0 && i < order_len(p.deep) { p.blocks_dive(i, std.num.clamp(((y - FY0) / FLANE).to_i32(), 0, 3)) }
+        }
+        return
+    }
+    if kind == DOWN || kind == DOUBLE { return p.blocks_down(x, y) }
+    if kind == UP { return p.blocks_up() }
+    p.blocks_move(x, y)
+}
+
+fn Panel.blocks_down(mut p: Panel, x: f32, y: f32) {
+    p.stale = 1
+    p.tk.blocks.hold = 0
+    p.tk.blocks.x = x
+    p.tk.blocks.y = y
+    p.tk.blocks.dx = 0.0
+    p.tk.blocks.dy = 0.0
+    p.tk.blocks.far = false
+    p.tk.blocks.grew = false
+    p.tk.blocks.at = p.time
+    let n = order_len(p.deep)
+    if p.tk.blocks.zoom == 0 {
+        let c = std.num.clamp(((y - FY0) / FLANE).to_i32(), 0, 3)
+        if x < FX0 - 4.0 {
+            p.part_rest(c.to_u64(), !p.part_asleep(c.to_u64()))
+            return
+        }
+        let i = std.num.max(((x - FX0) / p.lens().cw).to_i32(), 0)
+        if y < FY0 - 1.0 {
+            p.tk.blocks.hold = H_SEEK
+            p.tk.blocks.last = -1
+            return p.blocks_move(x, y)
+        }
+        if i == n {
+            // one more place
+            p.track_step()
+            let to = p.place_add(true)
+            p.track_step()
+            return
+        }
+        if i > n { return }
+        p.tk.blocks.hold = H_TILE
+        p.tk.blocks.place = i
+        p.tk.blocks.part = c
+        p.tk.blocks.to = i
+        return
+    }
+    if p.tk.blocks.z < 0.9 { return }
+    if x < FX0 - 4.0 { return p.blocks_rise() }
+    if !p.desk_open(p.tk.order, p.tk.who.to_u64()) {
+        p.tk.blocks.wob = 1.0
+        return
+    }
+    let who = p.tk.who.to_u64()
+    let list = [NO_BRICK; 192]
+    let count = bricks_of(p.deep, p.tk.blocks.key, p.tk.blocks.base, p.tk.desk.page, who, p.tk.desk.rows, mut list)
+    let (at, edge) = p.bit_under(x, y, list, count)
+    if at >= 0 {
+        let b = list[at.to_u64()]
+        if b.s.vol == 0 { b.s.vol = 12 }
+        p.tk.blocks.hold = if edge { H_EDGE } else { H_OLD }
+        p.tk.blocks.bit = b
+        p.tk.blocks.now = b
+        return p.say_bit(b)
+    }
+    let (r, line) = p.cell_under(x, y)
+    let b = Brick { row: r, n: line, long: [1i32, 2, 16, 2][who], track: if who == PART_BEAT { DRUM_HOME[line.to_u64()] } else if who == PART_CHORDS { chord_track(p.deep, p.tk.desk.page) } else { PART_FROM[who] }, s: p.line_jot(who, line, 10) }
+    p.tk.blocks.bit = b
+    p.tk.blocks.now = b
+    p.tk.blocks.born = p.time
+    p.tk.blocks.born_row = r
+    p.tk.blocks.born_track = b.track.to_i32()
+    p.tk.blocks.last = r
+    if who == PART_BEAT {
+        p.tk.blocks.hold = H_PAINT
+        p.desk_bit(r, line, 1, b.s, b.track)
+        p.desk_show()
+    } else {
+        p.tk.blocks.hold = H_NEW
+        p.hold_apply()
+    }
+    p.say_bit(b)
+}
+
+fn Panel.blocks_move(mut p: Panel, x: f32, y: f32) {
+    let h = p.tk.blocks.hold
+    if h == H_NONE { return }
+    let dx = x - p.tk.blocks.x
+    let dy = y - p.tk.blocks.y
+    let n = order_len(p.deep)
+    if h == H_SEEK {
+        let i = std.num.clamp(((x - FX0) / p.lens().cw).to_i32(), 0, n - 1)
+        if i == p.tk.blocks.last { return }
+        p.tk.blocks.last = i
+        p.track_visit(i)
+        p.tk.place = i
+        p.tk.row = 0.0
+        if p.track_going() { p.track_from(i, 0) }
+        return
+    }
+    if h == H_TILE {
+        p.tk.blocks.dx = dx
+        p.tk.blocks.dy = dy
+        p.tk.blocks.to = if dy.abs() < 50.0 { std.num.clamp(((x - FX0) / p.lens().cw).to_i32(), 0, n - 1) } else { p.tk.blocks.place }
+        p.stale = 1
+        return
+    }
+    if dx.abs() + dy.abs() > 7.0 { p.tk.blocks.far = true }
+    if !p.tk.blocks.far { return }
+    let (r, line) = p.cell_under(x, y)
+    let who = p.tk.who.to_u64()
+    let b = p.tk.blocks.bit
+    let now = p.tk.blocks.now
+    if h == H_PAINT {
+        if r == p.tk.blocks.last { return }
+        p.tk.blocks.last = r
+        now.row = r
+        p.tk.blocks.now = now
+        p.tk.blocks.born_row = r
+        p.tk.blocks.born = p.time
+        p.desk_bit(r, b.n, 1, now.s, b.track)
+        p.desk_show()
+        return p.say_bit(now)
+    }
+    let was = now
+    let cell = FW / p.blocks_span().to_f32()
+    let wide = FH / ROWS_OF[who].to_f32()
+    if h == H_NEW || h == H_EDGE {
+        now.long = std.num.clamp(if h == H_NEW { r - b.row + 1 } else { b.long + std.f32.floor(dx / cell + 0.5).to_i32() }, 1, p.tk.desk.rows - b.row)
+        if dy.abs() > wide * 0.8 { now.n = line }
+    } else {
+        now.row = std.num.clamp(b.row + std.f32.floor(dx / cell + 0.5).to_i32(), 0, p.tk.desk.rows - 1)
+        now.long = std.num.min(b.long, p.tk.desk.rows - now.row)
+        now.n = if dy.abs() > wide * 0.5 { line } else { b.n }
+    }
+    if now.n != was.n {
+        let loud = now.s.vol
+        now.s = p.line_moved(who, b, now.n)
+        now.s.vol = loud
+        if who == PART_BEAT { now.track = DRUM_HOME[now.n.to_u64()] }
+    }
+    if now.n == was.n && now.row == was.row && now.long == was.long { return }
+    p.tk.blocks.now = now
+    p.hold_apply()
+    if now.n != was.n { p.say_bit(now) }
+}
+
+fn Panel.blocks_up(mut p: Panel) {
+    let h = p.tk.blocks.hold
+    p.tk.blocks.hold = H_NONE
+    p.stale = 1
+    if h == H_NONE || h == H_SEEK { return }
+    if h != H_TILE {
+        if h == H_OLD || h == H_EDGE {
+            if !p.tk.blocks.far && !p.tk.blocks.grew {
+                let b = p.tk.blocks.bit
+                p.desk_back()
+                p.desk_cut(b.track, b.row)
+                p.tk.blocks.gone = b
+                p.tk.blocks.gone_at = p.time
+            }
+        }
+        return p.desk_done()
+    }
+    let i = p.tk.blocks.place
+    let c = p.tk.blocks.part.to_u64()
+    let page = lane_page(p.deep, i, c)
+    let moved = p.tk.blocks.dx.abs() + p.tk.blocks.dy.abs()
+    p.track_step()
+    if page < 0 {
+        // a copy of what is nearest in this lane, before it or behind it
+        if moved > 14.0 { return }
+        let n = order_len(p.deep)
+        for by in 1i32..32 {
+            for side in 0..2 {
+                let from = if side == 0 { i - by } else { i + by }
+                let has = if from >= 0 && from < n { lane_page(p.deep, from, c) } else { -1 }
+                if has < 0 { continue }
+                p.part_set(i, c, has)
+                return p.blocks_wobble(has, c)
+            }
+        }
+        return p.blocks_dive(i, c.to_i32())
+    }
+    if moved < 10.0 { return p.blocks_dive(i, c.to_i32()) }
+    if p.tk.blocks.dy.abs() >= 50.0 {
+        p.part_set(i, c, -1)
+        // a last place where nobody plays is none
+        while order_len(p.deep) > 1 {
+            let n = order_len(p.deep) - 1
+            let used = false
+            for k in 0..CAST { if lane_page(p.deep, n, k) >= 0 { used = true } }
+            if used { break }
+            p.place_cut(n)
+        }
+        return
+    }
+    let to = p.tk.blocks.to
+    for k in std.num.min(i, to)..std.num.max(i, to) + 1 { p.part_set(k, c, page) }
+    p.blocks_wobble(page, c)
+}
+
+fn Panel.blocks_wobble(mut p: Panel, page: i32, part: u64) {
+    p.tk.blocks.wob = 1.0
+    p.tk.blocks.wob_page = page
+    p.tk.blocks.wob_part = part.to_i32()
+}
+
+/// What you play while you are in a tile stays there.
+fn Panel.blocks_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, live: bool) {
+    if p.tk.blocks.zoom == 0 || p.tk.blocks.hold != H_NONE { return }
+    let who = p.tk.who.to_u64()
+    if loud == 0 {
+        if p.tk.blocks.live_note != note + 1 || who == PART_BEAT { return }
+        p.tk.blocks.live_note = 0
+        let span = p.blocks_span()
+        let long = ((row - p.tk.blocks.live_row) % span + span) % span
+        if !p.desk_open(p.tk.order, who) { return }
+        p.desk_bit(p.tk.blocks.live_row, 0, std.num.max(long, 1), p.tk.blocks.live_s, p.tk.blocks.bit.track)
+        return p.desk_done()
+    }
+    if !live || place != p.tk.order { return }
+    if !p.desk_open(p.tk.order, who) { return }
+    let s = Jot { note: note + 2, vol: loud, fx: 0, num: 0 }
+    if who == PART_CHORDS {
+        s.fx = FX_CHORD
+        s.num = key_shape(p.tk.blocks.key, note) << 4
+    }
+    let track = if who == PART_BEAT { p.drum_track(row, drum_row(note)) } else if who == PART_CHORDS { chord_track(p.deep, p.tk.desk.page) } else { PART_FROM[who] }
+    if who == PART_BEAT { p.desk_put(track, row, 1, s) } else { p.desk_bit(row, 0, 2, s, track) }
+    p.tk.blocks.bit.track = track
+    p.tk.blocks.live_row = row
+    p.tk.blocks.live_note = note + 1
+    p.tk.blocks.live_s = s
+    p.tk.blocks.born = p.time
+    p.tk.blocks.born_row = row
+    p.tk.blocks.born_track = track.to_i32()
+    p.desk_done()
+}
+
+// ---- a surprise
+
+fn Panel.one_of(mut p: Panel, n: i32) -> i32 { std.num.clamp((p.random() * n.to_f32()).to_i32(), 0, n - 1) }
+
+/// Whether a step of a bar is in a pattern of sixteen, written as bits from the first step on.
+fn in_bar(bits: i32, step: i32) -> bool { bits >> step & 1 == 1 }
+
+/// Writes something new for a part at a place. It fits the chords there and the key.
+pub fn Panel.surprise(mut p: Panel, place: i32, part: u64) {
+    if !p.desk_open(place, part) { return }
+    let key = p.tk.blocks.key
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 { p.desk_write(t, r, Jot { note: if r == 0 && part != PART_BEAT { 1 } else { 0 }, vol: 0, fx: 0, num: 0 }) } }
+    let rows = p.tk.desk.rows
+    if part == PART_BEAT {
+        let two = [0x1010i32, 0x9010, 0x1810, 0x1010][p.one_of(4).to_u64()]
+        let hat = [0x4444i32, 0x5555, 0x4c4c, 0xffff, 0x5454][p.one_of(5).to_u64()]
+        let kick = [0x1111i32, 0x4141, 0x0909, 0x0449, 0x2409][p.one_of(5).to_u64()]
+        let clap = if p.random() < 0.5 { 1i32 } else { 2 }
+        let open = [14i32, 10, 2][p.one_of(3).to_u64()]
+        for r in 0i32..rows {
+            let q = r & 15
+            if in_bar(kick, q) { p.desk_bit(r, 0, 1, p.line_jot(part, 0, if q % 8 == 0 { 14 } else { 12 }), 0) }
+            if in_bar(two, q) { p.desk_bit(r, clap, 1, p.line_jot(part, clap, if q & 3 > 0 { 7 } else { 13 }), 1) }
+            if r >= rows - 4 && p.random() < 0.6 { p.desk_bit(r, 5, 1, p.line_jot(part, 5, 10), 2) } else if in_bar(hat, q) {
+                let n = if q == open { 4 } else { 3 }
+                p.desk_bit(r, n, 1, p.line_jot(part, n, if q & 3 == 2 { 10 } else { 6 }), 2)
+            }
+        }
+        if p.random() < 0.5 { p.desk_bit(0, 7, 1, p.line_jot(part, 7, 9), 2) }
+        return p.desk_done()
+    }
+    if part == PART_CHORDS {
+        // four roads that always arrive
+        let way = [[9i32, 5, 0, 7], [0i32, 7, 9, 5], [5i32, 7, 9, 9], [9i32, 0, 7, 5], [2i32, 9, 5, 7], [0i32, 9, 5, 7]][p.one_of(6).to_u64()]
+        let rich = p.random()
+        let base = 48 + (key + 3) % 12 - 3
+        let pluck = p.one_of(3)
+        for bar in 0i32..rows / 16 {
+            let root = base + way[(bar % 4).to_u64()]
+            while root > base + 9 { root -= 12 }
+            let shape = key_shape(key, root)
+            if rich > 0.5 { shape = if shape == 2 { if way[(bar % 4).to_u64()] == 7 { 9 } else { 6 } } else { 7 } }
+            p.desk_put(6, bar * 16, 16, Jot { note: root + 2, vol: 10, fx: FX_CHORD, num: shape << 4 | 1 })
+            let notes = [0i32; 4]
+            let n = shape_notes(root, shape << 4, mut notes)
+            if pluck > 0 { for i in 0i32..8 {
+                let step = if pluck == 1 { i * 2 } else { [0i32, 3, 6, 8, 11, 14, 15, 15][i.to_u64()] }
+                p.desk_put(7, bar * 16 + step, 1, Jot { note: notes[(i.to_u64() * 2 + i.to_u64() / 4) % n] + 14, vol: 6 + (i % 3) * 2, fx: 0, num: 0 })
+            } }
+        }
+        return p.desk_done()
+    }
+    let forms = if part == PART_BASS { [0x4444i32, 0x1449, 0x4d4d, 0x4141, 0x5555, 0x2409] } else { [0x1449i32, 0x5151, 0x4941, 0x1115, 0x2489, 0x0149] }
+    let form = forms[p.one_of(6).to_u64()]
+    let turn = forms[p.one_of(6).to_u64()]
+    let walk = 4 + p.one_of(4)
+    let path = [0i32; 32]
+    for i in 0..32 {
+        walk = std.num.clamp(walk + [-2i32, -1, -1, 1, 1, 2, 3][p.one_of(7).to_u64()], 0, 11)
+        path[i] = walk
+    }
+    let high = key_step(key, 67)
+    for bar in 0i32..rows / 16 {
+        let (root, shape) = p.chord_at(place, bar * 16)
+        // every second bar answers the one before
+        let bits = if bar % 4 == 3 { turn } else { form }
+        let k = (bar % 2).to_u64() * 16
+        for s in 0i32..16 {
+            if !in_bar(bits, s) { continue }
+            let long = 1i32
+            while s + long < 16 && !in_bar(bits, s + long) { long += 1 }
+            let note = 0i32
+            if part == PART_BASS {
+                note = 36 + root % 12 + (if k % 3 == 2 { 12 } else { 0 })
+                if s > 11 && p.random() < 0.5 { note = to_chord(note + 7, root, shape) }
+                long = std.num.min(long, 3)
+            } else {
+                note = step_note(key, high + path[k] - 3)
+                if s % 8 == 0 { note = to_chord(note, root, shape) }
+                if bar == rows / 16 - 1 && s + long == 16 { note = to_chord(note, root, shape) }
+            }
+            p.desk_put(PART_FROM[part], bar * 16 + s, long, Jot { note: note + 2, vol: if s % 4 == 0 { 14 } else { 10 }, fx: 0, num: 0 })
+            k += 1
+        }
+    }
+    p.desk_done()
+}
+
+// ---- every frame
+
+fn Panel.blocks_watch(mut p: Panel, tele: [f32], step: f32) {
+    let b = p.tk.blocks
+    let place = p.tk.order.to_f32()
+    let to = b.zoom.to_f32()
+    b.z += (to - b.z) * std.f32.min(1.0, step * 7.0)
+    if (to - b.z).abs() < 0.003 { b.z = to }
+    if b.z < 0.02 && b.zoom == 0 { b.cam_i = place }
+    let k = std.f32.min(1.0, step * 9.0)
+    b.cam_i += (place - b.cam_i) * k
+    b.cam_c += (p.tk.who.to_f32() - b.cam_c) * k
+    b.cam_h += (b.half.to_f32() - b.cam_h) * k
+    if (place - b.cam_i).abs() < 0.002 { b.cam_i = place }
+    if (p.tk.who.to_f32() - b.cam_c).abs() < 0.002 { b.cam_c = p.tk.who.to_f32() }
+    if (b.half.to_f32() - b.cam_h).abs() < 0.002 { b.cam_h = b.half.to_f32() }
+    b.wob = std.f32.max(b.wob - step * 2.0, 0.0)
+    let flies = b.z != to || b.zoom == 1 && (b.cam_i != place || b.cam_c != p.tk.who.to_f32() || b.cam_h != b.half.to_f32())
+    let was = p.tk.moving
+    p.tk.moving = if flies || b.wob > 0.0 || p.time - b.born < 0.28 || p.time - b.gone_at < 0.26 { 1 } else { 0 }
+    if was == 1 && p.tk.moving == 0 { p.stale = 1 }
+    let zoom = b.zoom
+    let hold = b.hold
+    let far = b.far
+    let at = b.at
+    let bit = b.bit
+    let now = b.now
+    p.tk.blocks = b
+    // while the whole song plays you are where it is
+    if zoom == 0 && hold == H_NONE && p.song_going(tele) && p.tk.place != p.tk.order && p.tk.place < order_len(p.deep) {
+        p.tk.order = p.tk.place
+        p.tk.page = std.num.max(p.page_at(p.tk.order), 0)
+    }
+    // a block that you keep holding gets louder, and softer again
+    if (hold == H_NEW || hold == H_OLD || hold == H_PAINT) && !far && p.time - at > 0.33 {
+        let from = (bit.s.vol.to_f32() / 15.0 - 0.25) / 0.751
+        let u = ((p.time - at - 0.33) / 0.9 + from) % 2.0
+        let loud = 0.25 + 0.75 * (if u < 1.0 { u } else { 2.0 - u })
+        let vol = std.num.clamp((loud * 15.0 + 0.5).to_i32(), 1, 15)
+        if vol != now.s.vol {
+            p.tk.blocks.grew = true
+            p.tk.blocks.now.s.vol = vol
+            if hold == H_PAINT { p.tk.blocks.hold = H_NEW }
+            p.hold_apply()
+            if p.time > p.tk.said_at - 0.03 { p.say_bit(p.tk.blocks.now) }
+        }
+    }
+}
+
+// ---- the tray: a surprise, one of its own, from the top or which two bars, and in or out
+
+fn Panel.blocks_tray(p: Panel, k: i32) -> Place {
+    let y = TRAY_Y + 5.0
+    let h = TRAY_H - 11.0
+    let halves = p.tk.blocks.zoom == 1 && p.place_rows(p.tk.order) > 32
+    match k {
+        0 => at_spot(640.0, y, 118.0, h)
+        1 => at_spot(762.0, y, 118.0, h)
+        2 => if halves { at_spot(884.0, y, 46.0, h) } else { at_spot(884.0, y, 95.0, h) }
+        3 => if halves { at_spot(933.0, y, 46.0, h) } else { NO_SPOT }
+        4 => at_spot(983.0, y, 147.0, h)
+        _ => NO_SPOT
+    }
+}
+
+fn Panel.blocks_press(mut p: Panel, k: i32) {
+    let zoom = p.tk.blocks.zoom == 1
+    let who = p.tk.who.to_u64()
+    match k {
+        0 => {
+            if !zoom { p.blocks_dive(p.tk.order, p.tk.who) }
+            p.surprise(p.tk.order, who)
+            p.tk.blocks.base = base_line(p.deep, p.tk.blocks.key, p.blocks_page(), who)
+            p.tk.blocks.wob = 0.3
+        }
+        1 => {
+            let page = lane_page(p.deep, p.tk.order, who)
+            if page < 0 || p.part_plays(page, who) < 2 || p.part_blank(page, who) { return }
+            p.track_step()
+            let own = p.part_own(p.tk.order, who, true)
+            p.blocks_wobble(own, who)
+        }
+        2 => {
+            if zoom && p.place_rows(p.tk.order) > 32 { return p.blocks_half(0) }
+            if zoom { return p.blocks_rise() }
+            p.track_visit(0)
+            p.tk.place = 0
+            p.tk.row = 0.0
+            if p.track_going() { p.track_from(0, 0) }
+        }
+        3 => p.blocks_half(1)
+        _ => if zoom { p.blocks_rise() } else { p.blocks_dive(p.tk.order, p.tk.who) }
+    }
+}
+
+fn Panel.draw_blocks_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let zoom = p.tk.blocks.zoom == 1
+    let who = p.tk.who.to_u64()
+    p.tray_key(mut fb, c, 4, "surprise", label(), false, true)
+    let page = lane_page(p.deep, p.tk.order, who)
+    let n = if page < 0 || p.part_blank(page, who) { 0 } else { p.part_plays(page, who) }
+    let below = label()
+    if n > 1 {
+        below.add("plays ")
+        below.number(n)
+        below.add(" times")
+    }
+    p.tray_key(mut fb, c, 5, "only here", below, false, n > 1)
+    if p.place_rows(p.tk.order) > 32 && zoom {
+        p.tray_key(mut fb, c, 6, "1-2", words("bars"), p.tk.blocks.half == 0, true)
+        p.tray_key(mut fb, c, 7, "3-4", words("bars"), p.tk.blocks.half == 1, true)
+    } else { p.tray_key(mut fb, c, 6, "from the top", label(), false, !zoom) }
+    p.tray_key(mut fb, c, 8, if zoom { "whole song" } else { "dive in" }, label(), zoom, true)
+}
+
+// ---- pictures
+
+/// One note. Small in the song, and a key that stands on the grid when you are in its tile.
+fn draw_bit(mut fb: [u32], c: Canvas, q: Tints, part: u64, s: Place, loud: f32, press: f32, big: f32, a: f32) {
+    if big < 0.12 {
+        fill_box(mut fb, c, s.x, s.y + s.h * 0.12, std.f32.max(s.w - 0.6, 1.3), std.f32.max(s.h * 0.76, 1.8), 1.0, if press > 0.1 { mix(q.tones[part], WHITE, 0.6) } else { q.tones[part] }, a)
+        return
+    }
+    let pad = 1.6 * big
+    let w = s.w - pad * 2.0
+    let h = s.h - pad * 2.0
+    let r = std.f32.min(8.0 * big, std.f32.min(w, h) * 0.5)
+    let up = big * (2.0 + 11.0 * loud) * (1.0 - press * 0.92)
+    let x = s.x + pad
+    let y = s.y + pad
+    fill_box(mut fb, c, x + up * 0.25, y + 3.0 * big, w + up * 0.2, h + up * 0.55, r, q.shadow, a * 0.16)
+    fill_box(mut fb, c, x, y - up * 0.25, w, h + up * 0.25, r, q.sides[part], a)
+    fill_box(mut fb, c, x, y - up, w, h + up * 0.5, r, q.sides[part], a)
+    fill_box(mut fb, c, x, y - up, w, h, r, if press > 0.05 { mix(q.tones[part], mix(q.lights[part], WHITE, 0.55), press) } else { q.tones[part] }, a)
+    if w > 8.0 { fill_box(mut fb, c, x + r * 0.8, y - up + 2.2 * big, std.f32.max(w - r * 1.6, 1.0), 1.7 * big, 0.8, WHITE, a * 0.45) }
+}
+
+/// How far down a note is that the song plays at `row`.
+fn bit_press(b: Brick, row: f32) -> f32 {
+    let gone = row - b.row.to_f32()
+    let long = b.long.to_f32()
+    if gone < 0.0 || gone > long + 1.5 { return 0.0 }
+    unit(1.0 - std.f32.max(gone - std.f32.max(long - 0.6, 0.6), 0.0) / 0.9)
+}
+
+/// Where the friend stands, who hops from block to block.
+fn hop_line(list: [Brick; 192], n: u64, part: u64, rows: i32, tile: Place, row: f32) -> f32 {
+    let last = -1i32
+    let next = -1i32
+    for i in 0..n {
+        if part == PART_BEAT && list[i].n > 2 { continue }
+        let r = list[i].row.to_f32()
+        if r <= row && (last < 0 || list[i].row >= list[last.to_u64()].row) { last = i.to_i32() }
+        if r > row && (next < 0 || list[i].row < list[next.to_u64()].row) { next = i.to_i32() }
+    }
+    if last < 0 && next < 0 { return tile.y + tile.h }
+    if last < 0 { last = next }
+    if next < 0 { next = last }
+    let from = list[last.to_u64()]
+    let to = list[next.to_u64()]
+    let a = bit_spot(from, part, rows, tile).y - (2.0 + 11.0 * bit_loud(from)) * 0.9
+    let b = bit_spot(to, part, rows, tile).y - (2.0 + 11.0 * bit_loud(to)) * 0.9
+    if last == next { return a }
+    let air = std.f32.min((to.row - from.row).to_f32(), 3.0)
+    let u = unit((row - (to.row.to_f32() - air)) / std.f32.max(air, 0.5))
+    a + (b - a) * u - std.f32.sin(u * 3.14159) * (16.0 + (a - b).abs() * 0.25) + (if u == 0.0 { 3.0 } else { 0.0 })
+}
+
+fn Panel.draw_tile(p: Panel, mut fb: [u32], c: Canvas, q: Tints, l: Lens, place: i32, part: u64, going: bool) {
+    let s = tile_spot(l, place, part)
+    if s.x > SHEET_X + SHEET_W || s.x + s.w < SHEET_X || s.y > SHEET_Y + SHEET_H || s.y + s.h < SHEET_Y { return }
+    if (s.x + s.w + 3.0) * c.s < (c.x0 - c.ox).to_f32() || (s.x - 3.0) * c.s > (c.x1 - c.ox).to_f32() { return }
+    let b = p.tk.blocks
+    let mine = place == p.tk.order && part == p.tk.who.to_u64()
+    let big = if l.ez > 0.5 && mine { (l.ez - 0.5) * 2.0 } else { 0.0 }
+    let page = lane_page(p.deep, place, part)
+    let round = std.f32.min(9.0 - 7.0 * l.ez, l.cw * 0.22)
+    let held = b.hold == H_TILE && b.place == place && b.part == part.to_i32()
+    // nothing in it is as good as a rest
+    if big == 0.0 && !held && (page < 0 || p.part_blank(page, part)) {
+        fill_box(mut fb, c, s.x, s.y, s.w, s.h, round, q.bare, 1.0)
+        return fill_circle(mut fb, c, s.x + s.w * 0.5, s.y + s.h * 0.5, 2.2, q.soft, 0.4)
+    }
+    let a = if p.part_asleep(part) && b.zoom == 0 { 0.34f32 } else { 1.0 }
+    if held && b.dy.abs() > 14.0 {
+        s.y += b.dy
+        if b.dy.abs() >= 50.0 { a = a * 0.45 }
+    }
+    if b.wob > 0.0 && b.wob_page == page && b.wob_part == part.to_i32() { s.y += std.f32.sin(b.wob * 14.0) * b.wob * 3.0 * (1.0 - l.ez) }
+    let here = going && p.tk.place == place
+    if l.ez < 0.98 { fill_box(mut fb, c, s.x, s.y + 2.0, s.w, s.h, round, q.shadow, a * 0.15) }
+    fill_box(mut fb, c, s.x, s.y, s.w, s.h, round, if mine && l.ez > 0.5 { q.card } else if here { mix(q.beds[part], WHITE, 0.8) } else { q.beds[part] }, a)
+    let rows = p.place_rows(place)
+    if big > 0.0 {
+        let w = s.w / rows.to_f32()
+        let h = s.h / ROWS_OF[part].to_f32()
+        for r in 0i32..rows {
+            let x = s.x + r.to_f32() * w
+            if x > FX0 + FW + 8.0 || x + w < SHEET_X { continue }
+            for n in 0i32..ROWS_OF[part] { fill_box(mut fb, c, x + 2.0, s.y + n.to_f32() * h + 2.0, w - 4.0, h - 4.0, 6.0, q.cells[(r / 4 % 2).to_u64()], big) }
+        }
+    }
+    if page < 0 { return }
+    let base = if mine && b.zoom == 1 { b.base } else { base_line(p.deep, b.key, page, part) }
+    let list = [NO_BRICK; 192]
+    let count = bricks_of(p.deep, b.key, base, page, part, rows, mut list)
+    // what stands lower is in front
+    for line in 0i32..ROWS_OF[part] {
+        let n = ROWS_OF[part] - 1 - line
+        for i in 0..count {
+            if list[i].n != n { continue }
+            let box = bit_spot(list[i], part, rows, s)
+            let press = if here { bit_press(list[i], p.tk.row) } else { 0.0 }
+            let show = a
+            if mine && big > 0.0 && p.time - b.born < 0.26 && list[i].row == b.born_row && list[i].track.to_i32() == b.born_track {
+                let u = unit((p.time - b.born) / 0.26)
+                box.y -= (1.0 - u) * (1.0 - u) * 46.0 * big
+                show = a * std.f32.min(u * 2.0, 1.0)
+            }
+            draw_bit(mut fb, c, q, part, box, bit_loud(list[i]), press, big, show)
+            if mine && (b.hold == H_NEW || b.hold == H_OLD || b.hold == H_EDGE || b.hold == H_PAINT) && list[i].row == b.now.row && n == b.now.n {
+                let up = 2.0 + 11.0 * bit_loud(list[i])
+                frame_box(mut fb, c, box.x - 0.5, box.y - up - 0.5, box.w + 1.0, box.h + up + 1.0, 9.5, 1.8, q.ink, 1.0)
+            }
+        }
+    }
+    if mine && big > 0.0 && p.time - b.gone_at < 0.24 {
+        let u = unit((p.time - b.gone_at) / 0.24)
+        let box = bit_spot(b.gone, part, rows, s)
+        draw_bit(mut fb, c, q, part, at_spot(box.x + box.w * u * 0.5, box.y - 26.0 * u + box.h * u * 0.5, std.f32.max(box.w * (1.0 - u), 4.0), std.f32.max(box.h * (1.0 - u), 4.0)), bit_loud(b.gone), 0.0, 1.0, 1.0 - u)
+    }
+}
+
+fn Panel.blocks_line(p: Panel, l: Lens) -> f32 {
+    let place = if p.tk.blocks.zoom == 1 && p.tk.place != p.tk.order { p.tk.order } else { p.tk.place }
+    let s = tile_spot(l, place, 0)
+    s.x + s.w * p.tk.row / p.place_rows(place).to_f32()
+}
+
+fn Panel.draw_blocks(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    let l = p.lens()
+    let b = p.tk.blocks
+    let n = order_len(p.deep)
+    let going = p.song_going(tele)
+    let who = p.tk.who.to_u64()
+    let field = c.clip(SHEET_X + 58.0, VIEW_Y, SHEET_W - 58.0, VIEW_H)
+    if l.ez < 1.0 {
+        for i in 0i32..n { for part in 0..CAST { if i != p.tk.order || part != who { p.draw_tile(mut fb, field, q, l, i, part, going) } } }
+        // one more place
+        if n < 32 {
+            let s = tile_spot(l, n, 0)
+            let e = tile_spot(l, n, 3)
+            frame_box(mut fb, field, s.x, s.y, s.w, e.y + e.h - s.y, std.f32.min(9.0, l.cw * 0.22), 1.4, q.soft, 0.35 * (1.0 - l.ez))
+            let x = s.x + s.w * 0.5
+            let y = (s.y + e.y + e.h) * 0.5
+            line(mut fb, field, x - 6.0, y, x + 6.0, y, 2.4, q.soft, 1.0 - l.ez)
+            line(mut fb, field, x, y - 6.0, x, y + 6.0, 2.4, q.soft, 1.0 - l.ez)
+        }
+    }
+    p.draw_tile(mut fb, field, q, l, p.tk.order, who, going)
+    // a tile that you pull along its lane
+    if b.hold == H_TILE && b.to != b.place && lane_page(p.deep, b.place, b.part.to_u64()) >= 0 {
+        let k = b.part.to_u64()
+        let from = std.num.min(b.place, b.to)
+        let to = std.num.max(b.place, b.to)
+        for i in from..to + 1 {
+            let s = tile_spot(l, i, k)
+            if i != b.place { fill_box(mut fb, field, s.x, s.y, s.w, s.h, 8.0, q.tones[k], 0.5) }
+        }
+        let s = tile_spot(l, from, k)
+        let e = tile_spot(l, to, k)
+        frame_box(mut fb, field, s.x - 1.0, s.y - 1.0, e.x + e.w - s.x + 2.0, s.h + 2.0, 9.0, 2.0, q.ink, 1.0)
+    }
+    // where it plays
+    let x = p.blocks_line(l)
+    if x > FX0 - 2.0 && x < FX0 + FW + 4.0 {
+        fill_box(mut fb, field, x - 1.0, VIEW_Y + 2.0, 2.0, VIEW_H, 0.0, q.now, if going { 1.0 } else { 0.4 })
+        fill_circle(mut fb, field, x, VIEW_Y + 4.0, 4.6, q.now, 1.0)
+    }
+    let rows = p.place_rows(p.tk.order)
+    let list = [NO_BRICK; 192]
+    let count = if l.ez > 0.5 { bricks_of(p.deep, b.key, b.base, p.blocks_page(), who, rows, mut list) } else { 0 }
+    if l.ez > 0.6 {
+        let y = hop_line(list, count, who, rows, tile_spot(l, p.tk.order, who), if going { p.tk.row } else { b.half.to_f32() * 32.0 })
+        p.draw_friend(mut fb, c, who, std.f32.clamp(x, FX0 + 22.0, 1122.0), std.f32.clamp(y + 4.0, FY0 + 44.0, FY0 + FH), 46.0, 0.0, !p.part_asleep(who))
+    }
+    // who it is, or which line is which
+    let side = c.clip(SHEET_X, VIEW_Y, FX0 - SHEET_X, VIEW_H)
+    if side.x1 <= side.x0 { return }
+    let bg = q.bg
+    paint(mut fb, side, SHEET_X, VIEW_Y, FX0, VIEW_Y + VIEW_H) { x, y => (bg, unit((FX0 - 1.0 - x) / 12.0)) }
+    if l.ez < 1.0 {
+        let slide = 112.0 * l.ez
+        for k in 0..CAST {
+            let y = FY0 + k.to_f32() * FLANE
+            let asleep = p.part_asleep(k)
+            p.draw_friend(mut fb, side, k, 94.0 - slide, y + 70.0, 58.0, if asleep { 0.0 } else { p.part_bounce(k) }, !asleep)
+            text_mid(mut fb, side, if asleep { "resting" } else { SEAT_NAMES[k] }, 94.0 - slide, y + 85.0, 7.6, 1.75, if k == who { q.ink } else { q.soft }, 1.0)
+        }
+    }
+    if l.ez > 0.5 {
+        let a = (l.ez - 0.5) * 2.0
+        let h = FH / ROWS_OF[who].to_f32()
+        for n in 0i32..ROWS_OF[who] {
+            let y = FY0 + (ROWS_OF[who] - 1 - n).to_f32() * h + h * 0.5 + 3.2
+            let lit = false
+            if going { for i in 0..count { if list[i].n == n && p.tk.row >= list[i].row.to_f32() && p.tk.row < (list[i].row + list[i].long).to_f32() { lit = true } } }
+            let word = label()
+            let home = true
+            if who == PART_BEAT { word.add(DRUM_WORDS[n.to_u64()]) } else {
+                let note = step_note(b.key, b.base + n)
+                word.add(KEY_NAMES[(note % 12).to_u64()])
+                if who == PART_CHORDS {
+                    let shape = key_shape(b.key, note)
+                    word.add(if shape == 3 { " min" } else if shape == 13 { " dim" } else { "" })
+                } else { home = (note - b.key - 9) % 12 == 0 }
+            }
+            let size = if who == PART_BEAT || who == PART_CHORDS { 9.2f32 } else { 8.4 }
+            word.draw(mut fb, side, 133.0 - word.width(size), y, size, size * 0.232, if lit { if who == PART_YOU { mix(q.tones[who], q.ink, 0.25) } else { q.tones[who] } } else if home { q.ink } else { q.soft }, a)
+        }
+    }
+}
+
+/// Paints what moved: where it plays, the blocks that go down and up again, and who hops.
+fn Panel.blocks_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let going = p.song_going(tele)
+    let b = p.tk.blocks
+    let was_place = b.drawn_place
+    let was_row = b.drawn_row
+    let was_on = b.drawn_on
+    p.tk.blocks.drawn_place = p.tk.place
+    p.tk.blocks.drawn_row = p.tk.row
+    p.tk.blocks.drawn_on = going
+    if !going && !was_on && was_place == p.tk.place && was_row == p.tk.row { return first }
+    let count = first
+    let l = p.lens()
+    if b.zoom == 0 {
+        let s = tile_spot(l, p.tk.place, 0)
+        if was_place != p.tk.place {
+            let e = tile_spot(l, was_place, 0)
+            count = p.song_patch(mut fb, c, at_spot(e.x - 8.0, VIEW_Y, e.w + 16.0, VIEW_H), tele, mut rects, count)
+        }
+        count = p.song_patch(mut fb, c, at_spot(s.x - 8.0, VIEW_Y, s.w + 16.0, VIEW_H), tele, mut rects, count)
+        for k in 0..CAST { if !p.part_asleep(k) { count = p.song_patch(mut fb, c, at_spot(SHEET_X + 4.0, FY0 + k.to_f32() * FLANE - 6.0, FX0 - SHEET_X - 4.0, FLANE - 1.0), tele, mut rects, count) } }
+        return count
+    }
+    let who = p.tk.who.to_u64()
+    let rows = p.place_rows(p.tk.order)
+    let tile = tile_spot(l, p.tk.order, who)
+    let from = tile.x + tile.w * was_row / rows.to_f32()
+    let to = p.blocks_line(l)
+    if (from - to).abs() > 90.0 {
+        count = p.song_patch(mut fb, c, at_spot(std.f32.clamp(from, FX0 + 22.0, 1122.0) - 44.0, VIEW_Y, 88.0, VIEW_H), tele, mut rects, count)
+        from = to
+    }
+    let lo = std.f32.clamp(std.f32.min(from, to), FX0 + 22.0, 1122.0) - 44.0
+    let hi = std.f32.clamp(std.f32.max(from, to), FX0 + 22.0, 1122.0) + 44.0
+    count = p.song_patch(mut fb, c, at_spot(lo, VIEW_Y, hi - lo, VIEW_H), tele, mut rects, count)
+    let list = [NO_BRICK; 192]
+    let n = bricks_of(p.deep, b.key, b.base, p.blocks_page(), who, rows, mut list)
+    let lit = 0u32
+    for i in 0..n {
+        let was = if was_on { bit_press(list[i], was_row) } else { 0.0 }
+        let now = if going { bit_press(list[i], p.tk.row) } else { 0.0 }
+        if going && p.tk.row >= list[i].row.to_f32() && p.tk.row < (list[i].row + list[i].long).to_f32() { lit = lit | 1u32 << list[i].n.to_u32() }
+        if (was - now).abs() < 0.02 { continue }
+        let s = bit_spot(list[i], who, rows, tile)
+        if s.x >= lo && s.x + s.w + 5.0 <= hi { continue }
+        count = p.song_patch(mut fb, c, at_spot(std.f32.max(s.x - 2.0, FX0 - 14.0), s.y - 16.0, s.w + 9.0, s.h + 28.0), tele, mut rects, count)
+    }
+    if lit != b.drawn_lit {
+        p.tk.blocks.drawn_lit = lit
+        count = p.song_patch(mut fb, c, at_spot(SHEET_X + 4.0, VIEW_Y, FX0 - SHEET_X - 4.0, VIEW_H), tele, mut rects, count)
+    }
+    count
+}

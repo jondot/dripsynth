@@ -68,6 +68,8 @@ pub struct Tracker {
     count: i32,
     played: [i32; 8],
     tick: i32,
+    /// The track that hit each drum last, whose mixer channel it goes through.
+    channel: [i32; 11],
 }
 
 fn rest_lane() -> Track {
@@ -111,6 +113,7 @@ fn Engine.track_rest(mut e: Engine) {
 
 /// A deep value of the tracker changed.
 fn Engine.track_touch(mut e: Engine, id: u64) {
+    if id >= TK_SOLO && id < TK_TONE { for t in 0..TRACKS { if track_silent(e.deep, t) { e.track_quiet(t) } } }
     if id >= TK_CELL { return }
     if id == TK_AT { e.track_seek_to(choice(e.deep[TK_AT], AT_SIZE) & 2047) }
     if id >= TK_SOUND && id < TK_LEVEL { e.track_dress() }
@@ -153,7 +156,17 @@ fn Engine.track_jump(mut e: Engine, step: i64) {
     if !tracking(e.deep) || e.host_playing == 0 { return }
     e.track_rest()
     let orders = order_len(e.deep)
-    if e.deep[TK_LOOP] >= 0.5 || orders == 0 {
+    let round = choice(e.deep[TK_LOOP], 4)
+    if (round == 1 || round == 2) && orders > 0 {
+        let at = std.num.clamp((choice(e.deep[TK_AT], AT_SIZE) & 2047) / 64, 0, orders - 1)
+        e.track.to_order = at
+        let all = track_rows(e.deep, choice(e.deep[TK_ORDER + at.to_u64()], 17) - 1)
+        let from = if round == 2 { (choice(e.deep[TK_AT], AT_SIZE) & 32) % std.num.max(all, 1) } else { 0 }
+        let size = if round == 2 { std.num.min(all - from, 32) } else { all }
+        e.track.to_row = from + wrap_step(step, size)
+        return
+    }
+    if round == 3 || orders == 0 {
         let p = choice(e.deep[TK_PAT], 16)
         e.track.to_row = wrap_step(step, track_rows(e.deep, p))
         return
@@ -185,11 +198,12 @@ fn Engine.track_soon(mut e: Engine, track: u64, note: i32, vel: f32, at: f64) {
 /// Plays one row.
 fn Engine.track_row(mut e: Engine, when: f64) {
     let orders = order_len(e.deep)
-    let one = e.deep[TK_LOOP] >= 0.5 || orders == 0
+    let round = choice(e.deep[TK_LOOP], 4)
+    let one = round == 3 || orders == 0
     if !one && e.track.to_order >= orders { e.track.to_order = 0 }
     let order = if one { -1 } else { e.track.to_order }
     let pattern = if one { choice(e.deep[TK_PAT], 16) } else { choice(e.deep[TK_ORDER + order.to_u64()], 17) - 1 }
-    let rows = written_rows(e.deep, pattern)
+    let rows = track_rows(e.deep, pattern)
     let row = if e.track.to_row >= rows { 0i32 } else { e.track.to_row }
     e.track.order = order
     e.track.pattern = pattern
@@ -197,12 +211,15 @@ fn Engine.track_row(mut e: Engine, when: f64) {
     e.track.began = when
     let ends = row + 1 >= rows
     for t in 0..TRACKS {
-        let s = spot_at(e.deep, pattern, row, t)
-        if s.fx == FX_NEXT { ends = true }
-        e.track_spot(t, s, when)
+        let page = if one { pattern } else { lane_page(e.deep, order, PART_OF[t]) }
+        e.track_spot(t, if page < 0 { spot_from(0.0) } else { spot_at(e.deep, page, row, t) }, when)
+        // a lane that starts to rest lets go of what it held
+        if page < 0 && row == 0 { e.track_soon(t, 0, 0.0, when) }
     }
-    e.track.to_row = if ends { 0 } else { row + 1 }
-    if ends && !one { e.track.to_order = order + 1 }
+    // round in two bars, in the whole place, or on with the song
+    let half = round == 2 && !one
+    e.track.to_row = if half && (ends || row % 32 == 31) { row / 32 * 32 } else if ends { 0 } else { row + 1 }
+    if ends && !one { e.track.to_order = if round > 0 { order } else { order + 1 } }
 }
 
 fn Engine.track_spot(mut e: Engine, t: u64, s: Jot, when: f64) {
@@ -234,7 +251,7 @@ fn Engine.track_spot(mut e: Engine, t: u64, s: Jot, when: f64) {
         _ => {}
     }
     if s.note == 0 && s.vol > 0 { lane.gain = s.vol.to_f32() / 15.0 / std.f32.max(lane.vel, 0.1) }
-    let silent = e.deep[TK_MUTE + t] >= 0.5
+    let silent = track_silent(e.deep, t)
     let lucky = s.fx != FX_LUCK || e.band.random() * 255.0 <= s.num.to_f32()
     let at = when + (if s.fx == FX_LATE { lo.to_f64() / 16.0 } else { 0.0 })
     if s.note == 1 { e.track_soon(t, 0, 0.0, at) }
@@ -319,6 +336,7 @@ fn Engine.run_track(mut e: Engine, n: u64) {
             let loud = e.deep[TK_LEVEL + t] / 0.7
             let level = std.f32.clamp(s.vel * loud * loud, 0.0, 1.0)
             let kit = std.num.clamp(choice(e.deep[TK_SOUND], 1025), 1, KIT_COUNT)
+            e.track.channel[lane] = t.to_i32()
             e.hit_drum(LANE_NOTES[lane], level, kit)
             e.band.kit = kit
             if lane == 0 { e.band.cue(Q_KICK, 0, level) }
@@ -378,6 +396,7 @@ fn Engine.track_key(mut e: Engine, note: i32, vel: f32) {
         if vel <= 0.0 { return }
         let lane = lane_for(note)
         let kit = std.num.clamp(choice(e.deep[TK_SOUND], 1025), 1, KIT_COUNT)
+        e.track.channel[lane.to_u64()] = t.to_i32()
         e.hit_drum(LANE_NOTES[lane.to_u64()], vel, kit)
         e.band.kit = kit
         e.track.lanes[t].flash = vel
@@ -394,15 +413,15 @@ pub fn lane_for(note: i32) -> i32 {
     whites[(((note % 12) + 12) % 12).to_u64()]
 }
 
-/// Writes down what you play: 7 bits of the note, 4 of how hard (0 when you let go), then the row, the pattern and whether it plays.
+/// Writes down what you play: 7 bits of the note, 4 of how hard (0 when you let go), then the row, 5 of the place in the song and whether it plays.
 fn Engine.track_heard(mut e: Engine, note: i32, vel: f32) {
     let level = if vel <= 0.0 { 0i32 } else { std.num.clamp((vel * 15.0 + 0.5).to_i32(), 1, 15) }
     let live = e.tracked()
     // what comes late in a row belongs to the next one
     let row = e.track.row + (if live && e.beat - e.track.began > 0.55 { 1 } else { 0 })
-    let pattern = e.track.pattern
-    if row >= written_rows(e.deep, pattern) { row = 0 }
-    e.track.played[(e.track.count % 8).to_u64()] = note | level << 7 | row << 11 | pattern << 17 | (if live { 1i32 } else { 0 }) << 21
+    let order = std.num.max(e.track.order, 0)
+    if row >= track_rows(e.deep, e.track.pattern) { row = 0 }
+    e.track.played[(e.track.count % 8).to_u64()] = note | level << 7 | row << 11 | order << 17 | (if live { 1i32 } else { 0 }) << 22
     e.track.count = (e.track.count + 1) % 1000000
 }
 

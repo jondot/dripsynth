@@ -120,7 +120,7 @@ fn fitting(scale: u32, root: i32) -> [i32; 3] {
 }
 
 /// The chord of a key.
-fn harmony(deep: [f32; 13704], key: i32) -> Harmony {
+fn harmony(deep: [f32; 13848], key: i32) -> Harmony {
     let scale = scale_notes(deep)
     let root = if deep[D_WHITE] >= 0.5 { ease_note(deep, key) } else { key }
     let above: [i32; 5] = [0; 5]
@@ -223,17 +223,17 @@ fn string_note(bits: i32, lift: i32, string: u64) -> i32 {
 }
 
 /// What the hand does on a step.
-fn strum_at(deep: [f32; 13704], step: u64) -> i32 {
+fn strum_at(deep: [f32; 13848], step: u64) -> i32 {
     if own_strum(deep) { choice(deep[C_STEP + step], 5) } else { RHYTHMS[choice(deep[C_RHYTHM], 8).to_u64()][step] }
 }
 
 /// Whether some step was changed by hand.
-fn own_strum(deep: [f32; 13704]) -> bool {
+fn own_strum(deep: [f32; 13848]) -> bool {
     for i in 0..16 { if choice(deep[C_STEP + i], 5) > 0 { return true } }
     false
 }
 
-fn strums(deep: [f32; 13704]) -> bool { choice(deep[C_RHYTHM], 8) > 0 || own_strum(deep) }
+fn strums(deep: [f32; 13848]) -> bool { choice(deep[C_RHYTHM], 8) > 0 || own_strum(deep) }
 
 // ---- playing
 

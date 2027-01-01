@@ -50,18 +50,18 @@ pub struct Tune {
     luck: [i32; 64],
 }
 
-fn pattern_len(deep: [f32; 13704]) -> i32 { choice(deep[D_LEN], LONGEST) + 1 }
+fn pattern_len(deep: [f32; 13848]) -> i32 { choice(deep[D_LEN], LONGEST) + 1 }
 
-fn pitch_at(params: [f32; 74], deep: [f32; 13704], at: u64) -> i32 {
+fn pitch_at(params: [f32; 74], deep: [f32; 13848], at: u64) -> i32 {
     choice(if at < 16 { params[P_STEP0 + at] } else { deep[D_NOTE + at - 16] }, PITCHES)
 }
 
-fn feel_at(deep: [f32; 13704], at: u64) -> i32 { choice(deep[D_FEEL + at], 32) }
+fn feel_at(deep: [f32; 13848], at: u64) -> i32 { choice(deep[D_FEEL + at], 32) }
 
 /// How loud a step is that was never touched.
 fn usual_loud(at: i32) -> f32 { if at % 4 == 0 { 0.95 } else if at % 2 == 0 { 0.75 } else { 0.62 } }
 
-fn read_tune(params: [f32; 74], deep: [f32; 13704]) -> Tune {
+fn read_tune(params: [f32; 74], deep: [f32; 13848]) -> Tune {
     let t = Tune { len: pattern_len(deep), pitch: [0; 64], loud: [0.0; 64], tie: [false; 64], again: [0; 64], luck: [0; 64] }
     for i in 0..64 {
         let feel = feel_at(deep, i)

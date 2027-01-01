@@ -73,6 +73,17 @@ fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, 
         any = true
         let level = if lane_heard(e.deep, lane) { e.deep[id + L_LEVEL] } else { 0.0 }
         let pan = e.deep[id + L_PAN] * 2.0 - 1.0
+        let tone = e.deep[id + L_TONE]
+        let echoes = e.deep[id + L_ECHO]
+        let spaces = e.deep[id + L_SPACE]
+        if tracking(e.deep) {
+            // in a song the drum goes through the channel of its track
+            let t = std.num.clamp(e.track.channel[lane], 0, 2).to_u64()
+            pan = std.f32.clamp(pan + e.deep[TK_PAN + t] * 2.0 - 1.0, -1.0, 1.0)
+            tone = std.f32.clamp(tone + e.deep[TK_TONE + t] - 0.5, 0.0, 1.0)
+            echoes = std.f32.max(echoes, e.deep[TK_ECHO + t])
+            spaces = std.f32.max(spaces, e.deep[TK_SPACE + t])
+        }
         let gain = level * level * 1.78
         let want_l = gain * (1.0 - std.f32.max(pan, 0.0))
         let want_r = gain * (1.0 + std.f32.min(pan, 0.0))
@@ -81,7 +92,6 @@ fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, 
         }
         let to_l = k.gain_l + (want_l - k.gain_l) * 0.12
         let to_r = k.gain_r + (want_r - k.gain_r) * 0.12
-        let tone = e.deep[id + L_TONE]
         let grit = e.deep[id + L_GRIT]
         let hz = if tone < 0.5 { 18000.0 * std.f32.exp2((tone - 0.5) * 12.0) } else { 2600.0 }
         let g = 1.0 - std.f32.exp2(-9.064720 * hz / sr)
@@ -89,8 +99,8 @@ fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, 
         let push = 1.0 + grit * grit * 14.0
         let pull = 1.0 / std.f32.sqrt(push)
         let rate = std.f32.min(48000.0 * std.f32.exp2(-grit * 3.4) / sr, 1.0)
-        let send_echo = e.deep[id + L_ECHO] * e.deep[id + L_ECHO]
-        let send_space = e.deep[id + L_SPACE]
+        let send_echo = echoes * echoes
+        let send_space = spaces
         let apart = (bits >> lane.to_u32()) & 1u32 == 1u32
         for i in 0..n {
             let x = [l[i], r[i]]

@@ -2,7 +2,7 @@
 /// and rests at a value that changes nothing, so a sound that never heard of them stays the same.
 namespace drip
 
-pub const DEEP: u64 = 13704
+pub const DEEP: u64 = 13848
 /// Who owns which: operators, motion, effects, pattern, playing, drum machine. Those below `D_PATTERN` belong
 /// to a sound, and the rest to your song.
 pub const D_FM: u64 = 0
@@ -63,7 +63,7 @@ pub fn deep_name(id: u64, mut l: Label) {
 fn percent(v: f32, mut l: Label) { l.number((v * 100.0 + 0.5).to_i32()) }
 
 pub fn Engine.go_deep(mut e: Engine, id: i32, value: f32) {
-    if id < 0 || id >= 13704 || !std.f32.is_finite(value) { return }
+    if id < 0 || id >= 13848 || !std.f32.is_finite(value) { return }
     let i = id.to_u64()
     let v = std.f32.clamp(value, 0.0, 1.0)
     if v == e.deep[i] { return }
@@ -86,7 +86,7 @@ pub fn Engine.go_deep(mut e: Engine, id: i32, value: f32) {
 
 /// A deep value moved somewhere else, such as in a host.
 pub fn Panel.dive(mut p: Panel, id: i32, value: f32) {
-    if id < 0 || id >= 13704 || !std.f32.is_finite(value) { return }
+    if id < 0 || id >= 13848 || !std.f32.is_finite(value) { return }
     let v = std.f32.clamp(value, 0.0, 1.0)
     if v == p.deep[id.to_u64()] { return }
     p.follow(74 + id.to_u64(), v)

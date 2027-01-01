@@ -1,8 +1,8 @@
 namespace drip
 
-fn deep_at_rest() -> [f32; 13704] {
-    let d = [0.0; 13704]
-    for i in 0..13704 { d[i] = deep_rest(i) }
+fn deep_at_rest() -> [f32; 13848] {
+    let d = [0.0; 13848]
+    for i in 0..13848 { d[i] = deep_rest(i) }
     d
 }
 
@@ -18,7 +18,7 @@ fn Bunch.is(b: Bunch, notes: [i32], n: i32) -> bool {
     b.n == n
 }
 
-fn eased(scale: i32, root: i32, finger: i32) -> [f32; 13704] {
+fn eased(scale: i32, root: i32, finger: i32) -> [f32; 13848] {
     let d = deep_at_rest()
     d[D_SCALE] = choice_value(scale, SCALE_COUNT)
     d[D_ROOT] = choice_value(root, 12)

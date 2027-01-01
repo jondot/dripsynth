@@ -1,0 +1,23 @@
+/// The stage view of the song.
+namespace drip
+
+@repr(C)
+struct Stage { over: i32 }
+
+fn Panel.stage_open(mut p: Panel) { p.track_put(TK_LOOP, 0.0) }
+
+fn Panel.stage_shut(mut p: Panel) {}
+
+fn Panel.stage_watch(mut p: Panel, tele: [f32], step: f32) {}
+
+fn Panel.stage_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {}
+
+fn Panel.stage_tray(p: Panel, k: i32) -> Place { NO_SPOT }
+
+fn Panel.stage_press(mut p: Panel, k: i32) {}
+
+fn Panel.draw_stage_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {}
+
+fn Panel.draw_stage(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+
+fn Panel.stage_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 { first }

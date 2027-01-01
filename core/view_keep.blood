@@ -1,0 +1,25 @@
+/// The keep view of the song.
+namespace drip
+
+@repr(C)
+struct Keep { over: i32 }
+
+fn Panel.keep_open(mut p: Panel) { p.track_put(TK_LOOP, 0.0) }
+
+fn Panel.keep_shut(mut p: Panel) {}
+
+fn Panel.keep_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, live: bool) {}
+
+fn Panel.keep_watch(mut p: Panel, tele: [f32], step: f32) {}
+
+fn Panel.keep_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {}
+
+fn Panel.keep_tray(p: Panel, k: i32) -> Place { NO_SPOT }
+
+fn Panel.keep_press(mut p: Panel, k: i32) {}
+
+fn Panel.draw_keep_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {}
+
+fn Panel.draw_keep(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+
+fn Panel.keep_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 { first }

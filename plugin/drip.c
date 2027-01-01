@@ -40,7 +40,7 @@ enum {
     CC_FIRST = 1000, CCS = 131, CC_END = CC_FIRST + 16 * CCS, CC_BEND = 129, CC_PROGRAM = 130,
     EARLY_PARAMS = PARAMS + (MIDI_END - MIDI_BEND), ALL_PARAMS = EARLY_PARAMS + 16 * CCS,
     // The deep values come after those. A slot counts the parameters and then all deep values.
-    DEEP_FIRST = 4000, DEEP = 13704, SLOTS = PARAMS + DEEP,
+    DEEP_FIRST = 4000, DEEP = 13848, SLOTS = PARAMS + DEEP,
     SETTINGS = 198, S_CHANNEL = 0, S_FOUND = 9, QUEUES = 512,
     TELEMETRY = 480, RECTS = 512, NOTES = 64, BEND = -1,
     DRUMS = 11,  // kinds of drums, each with an output of its own

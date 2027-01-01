@@ -8,13 +8,16 @@ fn track_sign(mut fb: [u32], c: Canvas, ch: u8, x: f32, y: f32, size: f32, col: 
     draw_glyph(mut fb, c, g, x - digit(g.byte(0)) * u * 0.5, y + 4.0 * u, u, size * 0.105, col, a)
 }
 
-/// How much happens in each eighth of a pattern.
-fn page_shape(deep: [f32; 13704], page: i32) -> [f32; 8] {
+/// How much happens in each eighth of a place of the song, over all that play there.
+fn place_shape(deep: [f32; 13848], place: i32, rows: i32) -> [f32; 8] {
     let out = [0.0f32; 8]
-    let rows = track_rows(deep, page)
-    for r in 0i32..rows {
-        let k = std.num.min(r * 8 / rows, 7).to_u64()
-        for t in 0..TRACKS { if spot_at(deep, page, r, t).note > 1 { out[k] += 1.0 } }
+    for c in 0..CAST {
+        let page = lane_page(deep, place, c)
+        if page < 0 { continue }
+        for r in 0i32..rows {
+            let k = std.num.min(r * 8 / rows, 7).to_u64()
+            for t in PART_FROM[c]..PART_TO[c] { if spot_at(deep, page, r, t).note > 1 { out[k] += 1.0 } }
+        }
     }
     for k in 0..8 { out[k] = unit(out[k] / (rows.to_f32() * 0.25)) }
     out
@@ -24,6 +27,7 @@ fn page_shape(deep: [f32; 13704], page: i32) -> [f32; 8] {
 
 fn Panel.bed_sign(p: Panel, tele: [f32]) -> u32 {
     let h = 17u32
+    if p.open == TRACKER { return ((p.tk.hot + 1) * 64 + p.tk.held + 1 + p.tk.view * 4096 + p.tk.who * 65536).to_u32() | 1u32 << 24u32 }
     for i in 0..32 { h = h.wrapping_mul(31u32).wrapping_add(choice(p.deep[TK_ORDER + i], 17).to_u32()) }
     let at = if tele[4] > 0.5 && p.track_going() { tele[T_BAND + 1].to_i32() + 1 } else { 0 }
     h = h.wrapping_mul(37u32).wrapping_add(at.to_u32())
@@ -34,6 +38,7 @@ fn Panel.bed_sign(p: Panel, tele: [f32]) -> u32 {
 }
 
 fn Panel.draw_bed(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
+    if p.open == TRACKER { return p.draw_tray(mut fb, c, tele) }
     let z = suit(c.skin)
     let hot = accent(c.skin)
     let playing = if tele[4] > 0.5 && p.track_going() { tele[T_BAND + 1].to_i32() } else { -1 }
@@ -49,7 +54,7 @@ fn Panel.draw_bed(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
         n.number(page + 1)
         let size = std.f32.min(9.0, 9.0 * (s.w - 6.0) / std.f32.max(n.width(9.0), 1.0))
         n.draw(mut fb, c, s.x + (s.w - n.width(size)) * 0.5, s.y + 41.0 + y, size, size * 0.23, ink, 1.0)
-        let shape = page_shape(p.deep, page)
+        let shape = place_shape(p.deep, i, p.place_rows(i))
         let w = (s.w - 8.0) / 8.0
         for k in 0..8 {
             let h = 2.0 + shape[k] * 15.0
@@ -58,10 +63,9 @@ fn Panel.draw_bed(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
         if !lit && i == p.tk.order { frame_box(mut fb, c, s.x + 0.9, s.y + 0.9 + y, s.w - 1.8, s.h - 3.0, std.f32.min(6.4, s.w * 0.28), 1.5, z.key_ink, 0.55) }
     }
     let g = p.bed_spot(BED_GROW)
-    let on = p.open == TRACKER
     let held = p.tk.held == BED_GROW
-    key_box(mut fb, c, plain_piece(g), 7.0, if on { hot } else { z.key }, if held { 1.0 } else { 0.0 }, if p.tk.hot == BED_GROW { 1.0 } else { 0.0 })
-    grow_mark(mut fb, c, g.x + g.w * 0.5, g.y + g.h * 0.5 + (if held { 1.6 } else { 0.0 }), if on { on_accent(c.skin) } else if c.skin == GILT { z.key_ink } else { hot })
+    key_box(mut fb, c, plain_piece(g), 7.0, z.key, if held { 1.0 } else { 0.0 }, if p.tk.hot == BED_GROW { 1.0 } else { 0.0 })
+    grow_mark(mut fb, c, g.x + g.w * 0.5, g.y + g.h * 0.5 + (if held { 1.6 } else { 0.0 }), if c.skin == GILT { z.key_ink } else { hot })
 }
 
 /// Paints the song where it changed.
@@ -98,378 +102,3 @@ fn Panel.track_crew(p: Panel, tele: [f32], mut out: [f32; 480]) {
     out[T_BAND + 10] = ((row % 16).to_f32() + along) / 16.0
 }
 
-// ---- the sheet
-
-fn Panel.track_button(p: Panel, mut fb: [u32], c: Canvas, z: Palette, i: i32, l: Label, on: bool, tone: Rgb) {
-    let s = track_place(i)
-    fill_box(mut fb, c, s.x, s.y, s.w, s.h, 9.0, if on { tone } else { z.deep }, if on { 1.0 } else if p.tk.over == i { 0.95 } else { 0.6 })
-    l.draw(mut fb, c, s.x + (s.w - l.width(6.9)) * 0.5, s.y + s.h * 0.5 + 3.3, 6.9, 1.6, if on { z.ink } else { z.light }, 1.0)
-}
-
-fn Panel.draw_track_top(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {
-    let s = track_place(TI_SONG)
-    fill_box(mut fb, c, s.x, s.y, s.w, s.h, 9.0, z.deep, if p.tk.over == TI_SONG || p.tk.pop == 1 { 1.0 } else { 0.6 })
-    let tune = p.track_song()
-    let name = if tune >= 0 { words(TUNES[tune.to_u64()].name) } else { p.track_named() }
-    let fit = std.f32.min(8.4, 8.4 * 126.0 / std.f32.max(name.width(8.4), 1.0))
-    name.draw(mut fb, c, s.x + 11.0, s.y + 16.7, fit, fit * 0.232, z.hot, 1.0)
-    line(mut fb, c, s.x + s.w - 17.0, s.y + 11.0, s.x + s.w - 13.0, s.y + 15.0, 2.0, z.light, 0.8)
-    line(mut fb, c, s.x + s.w - 9.0, s.y + 11.0, s.x + s.w - 13.0, s.y + 15.0, 2.0, z.light, 0.8)
-
-    let going = p.track_going()
-    p.track_button(mut fb, c, z, TI_PLAY, label(), going, z.hot)
-    let b = track_place(TI_PLAY)
-    let ink = if going { z.ink } else { z.light }
-    if going { fill_box(mut fb, c, b.x + 12.5, b.y + 8.5, 9.0, 9.0, 1.5, ink, 1.0) } else {
-        for k in 0..7 {
-            let h = 5.4 - k.to_f32() * 0.8
-            line(mut fb, c, b.x + 13.0 + k.to_f32() * 1.35, b.y + 13.0 - h, b.x + 13.0 + k.to_f32() * 1.35, b.y + 13.0 + h, 1.6, ink, 1.0)
-        }
-    }
-    let writes = p.deep[TK_REC] >= 0.5
-    p.track_button(mut fb, c, z, TI_WRITE, words("write"), writes, z.hot)
-    p.track_button(mut fb, c, z, TI_LOOP, words(if p.deep[TK_LOOP] >= 0.5 { "pattern" } else { "song" }), false, z.warm)
-    for side in 0..2 {
-        let i = TI_UNDO + side.to_i32()
-        let q = track_place(i)
-        let way = side.to_f32() * 2.0 - 1.0
-        let can = if side == 0 { p.tk.undo_at > std.num.max(p.tk.undo_count - SWAPS, 0) || p.tk.spare_on == 1 } else { p.tk.undo_at < p.tk.undo_count || p.tk.spare_on == 2 }
-        fill_box(mut fb, c, q.x, q.y, q.w, q.h, 9.0, z.deep, if p.tk.over == i { 0.95 } else { 0.6 })
-        let a = if can { 1.0f32 } else { 0.28 }
-        let x = q.x + 14.0
-        let y = q.y + 13.0
-        line(mut fb, c, x + way * 5.0, y - 1.0, x - way * 5.0, y - 1.0, 2.0, z.light, a)
-        line(mut fb, c, x + way * 5.0, y - 1.0, x + way * 1.4, y - 4.6, 2.0, z.light, a)
-        line(mut fb, c, x + way * 5.0, y - 1.0, x + way * 1.4, y + 2.6, 2.0, z.light, a)
-    }
-    p.track_button(mut fb, c, z, TI_COPY, words("copy"), false, z.warm)
-    p.track_button(mut fb, c, z, TI_PASTE, words("paste"), false, z.warm)
-    p.track_button(mut fb, c, z, TI_CLEAR, words("clear"), false, z.warm)
-    let l = words("step ")
-    l.number(p.tk.skip)
-    p.track_button(mut fb, c, z, TI_SKIP, l, false, z.warm)
-    l = label()
-    l.number(60 + std.f32.round(p.params[P_BPM] * 120.0).to_i32())
-    l.add(" bpm")
-    p.track_button(mut fb, c, z, TI_BPM, l, false, z.warm)
-    l = words("swing ")
-    l.number(std.f32.round(p.deep[TK_SWING] * 100.0).to_i32())
-    p.track_button(mut fb, c, z, TI_SWING, l, false, z.warm)
-    l = words("pump ")
-    l.number(std.f32.round(p.deep[TK_PUMP] * 100.0).to_i32())
-    p.track_button(mut fb, c, z, TI_PUMP, l, false, z.warm)
-    text(mut fb, c, "tracker", 1012.0, 74.0, 8.4, 1.95, z.hot, 1.0)
-    let a = if p.tk.over == TI_CLOSE { 1.0 } else { 0.65 }
-    line(mut fb, c, 1118.0, 63.0, 1132.0, 77.0, 3.2, z.light, a)
-    line(mut fb, c, 1132.0, 63.0, 1118.0, 77.0, 3.2, z.light, a)
-    fill_box(mut fb, c, 62.0, 90.5, 1076.0, 1.4, 0.6, z.deep, 0.9)
-
-    // the order of the song
-    let n = order_len(p.deep)
-    let playing = if going && tele[4] > 0.5 { tele[T_BAND + 1].to_i32() } else { -1 }
-    for i in 0i32..32 {
-        let q = at_spot(64.0 + i.to_f32() * 26.0, 99.0, 24.0, 22.0)
-        if i >= n {
-            fill_box(mut fb, c, q.x, q.y, q.w, q.h, 5.0, z.deep, 0.22)
-            continue
-        }
-        let page = std.num.max(p.page_at(i), 0)
-        let tone = family_tone(z, page)
-        let here = i == p.tk.order
-        fill_box(mut fb, c, q.x, q.y, q.w, q.h, 5.0, if here { tone } else { mix(z.deep, tone, 0.16) }, if here || p.tk.over == TI_ORDER + i { 1.0 } else { 0.8 })
-        let t = label()
-        t.number(page + 1)
-        t.draw(mut fb, c, q.x + (q.w - t.width(8.0)) * 0.5, q.y + 14.6, 8.0, 1.9, if here { z.ink } else { tone }, 1.0)
-        if i == playing { fill_box(mut fb, c, q.x + 4.0, q.y + q.h - 3.6, q.w - 8.0, 2.0, 1.0, if here { z.ink } else { z.light }, 1.0) }
-    }
-    p.track_button(mut fb, c, z, TI_LESS, words("-"), false, z.warm)
-    p.track_button(mut fb, c, z, TI_MORE, words("+"), false, z.warm)
-    p.track_button(mut fb, c, z, TI_ADD, words("add"), false, z.warm)
-    p.track_button(mut fb, c, z, TI_OUT, words("cut"), false, z.warm)
-    p.track_button(mut fb, c, z, TI_NEW, words("new"), false, z.warm)
-    p.track_button(mut fb, c, z, TI_CLONE, words("twin"), false, z.warm)
-
-    l = words("no. ")
-    l.number(p.tk.page + 1)
-    l.draw(mut fb, c, 77.0 - l.width(7.2) * 0.5, 146.0, 7.2, 1.65, z.light, 1.0)
-    l = label()
-    l.number(written_rows(p.deep, p.tk.page))
-    p.track_button(mut fb, c, z, TI_SIZE, l, false, z.warm)
-}
-
-/// The colour of a track, and who plays it: 0 the bunny, 1 the whale, 2 the octopus and 3 the drop.
-fn Panel.track_who(p: Panel, t: u64) -> (i32, i32) {
-    if t < DRUM_TRACKS { return (t.to_i32() * 2, 0) }
-    let f = p.kind_of(p.track_slot(t))
-    (f, if f == 0 { 1 } else if f == 1 || f == 4 || f == 9 || f == 10 { 3 } else { 2 })
-}
-
-fn Panel.draw_track_face(p: Panel, mut fb: [u32], c: Canvas, z: Palette, t: u64) {
-    let x = TG_X + t.to_f32() * TG_W
-    let (_, who) = p.track_who(t)
-    let k = 0.215f32
-    let r = c.clip(x + 1.0, 128.0, 36.0, 57.0).inset(x + 18.5 - MASCOT_X * k, 178.0 - (MASCOT_Y + 52.0) * k, k)
-    let m = p.still(p.deep[TK_MUTE + t] < 0.5)
-    let b = p.tk.bounce[t]
-    m.squash = b * 0.8
-    m.hop = std.f32.max(-b, 0.0) * 30.0
-    m.time = p.time + t.to_f32()
-    if p.deep[TK_MUTE + t] >= 0.5 {
-        m.eyes = 0.0
-        m.sleepy = 1.0
-    }
-    let arms = std.f32.max(b, 0.0)
-    if who == 0 { draw_bunny(mut fb, r, m, [-9.0 - b * 14.0, 15.0 + b * 14.0], [arms, 0.0]) } else if who == 1 { draw_whale(mut fb, r, m, arms, 0.0, b * 8.0) } else if who == 2 { draw_octopus(mut fb, r, m, [arms, 0.0, arms, 0.0]) } else { draw_mascot(mut fb, r, m) }
-}
-
-fn Panel.draw_track_head(p: Panel, mut fb: [u32], c: Canvas, z: Palette, t: u64) {
-    let i = t.to_i32()
-    let box = track_place(TI_HEAD + i)
-    let here = p.tk.track == i
-    let (family, _) = p.track_who(t)
-    let tone = family_tone(z, family)
-    let off = p.deep[TK_MUTE + t] >= 0.5
-    fill_box(mut fb, c, box.x, box.y, box.w, box.h, 7.0, z.deep, if here { 0.85 } else { 0.38 })
-    if here { fill_box(mut fb, c, box.x + 8.0, box.y + box.h - 1.6, box.w - 16.0, 2.4, 1.2, tone, 1.0) }
-    p.draw_track_face(mut fb, c, z, t)
-
-    let s = track_place(TI_SOUND + i)
-    let name = label()
-    if t < DRUM_TRACKS { name.add(KIT_NAMES[choice(p.deep[TK_SOUND], 1025).to_u64() % 13]) } else { sound_name(p.track_slot(t), mut name) }
-    // a name that is too long goes by its first word
-    if name.width(6.0) > s.w - 2.0 { for k in 1..name.n { if k < name.n && name.b[k] == ' ' { name.n = k } } }
-    let size = std.f32.min(6.8, 6.8 * (s.w - 2.0) / std.f32.max(name.width(6.8), 1.0))
-    name.draw(mut fb, c, s.x + 2.0, s.y + 12.4, size, size * 0.23, if p.tk.over == TI_SOUND + i { z.light } else { tone }, if off { 0.4 } else { 1.0 })
-
-    let v = track_place(TI_LEVEL + i)
-    fill_box(mut fb, c, v.x + 2.0, v.y + 4.5, v.w - 4.0, 5.0, 2.5, z.ink, 1.0)
-    let loud = p.deep[TK_LEVEL + t]
-    fill_box(mut fb, c, v.x + 2.0, v.y + 4.5, std.f32.max((v.w - 4.0) * loud, 5.0), 5.0, 2.5, if off { z.soft } else { tone }, if off { 0.4 } else { 1.0 })
-    fill_circle(mut fb, c, v.x + 2.0 + (v.w - 4.0) * loud, v.y + 7.0, if p.tk.over == TI_LEVEL + i { 4.8 } else { 3.9 }, z.light, 1.0)
-
-    let q = track_place(TI_SIDE + i)
-    let side = p.deep[TK_PAN + t]
-    line(mut fb, c, q.x + 4.0, q.y + 7.5, q.x + q.w - 3.0, q.y + 7.5, 1.4, z.soft, 0.5)
-    fill_circle(mut fb, c, q.x + 19.0, q.y + 7.5, 1.3, z.soft, 0.8)
-    fill_circle(mut fb, c, q.x + 4.0 + (q.w - 7.0) * side, q.y + 7.5, if p.tk.over == TI_SIDE + i { 3.9 } else { 3.1 }, z.light, 1.0)
-
-    if t >= DRUM_TRACKS {
-        // this one is the sound on the case
-        let o = track_place(TI_MINE + i)
-        let mine = p.deep[TK_SOUND + t] == 0.0
-        fill_box(mut fb, c, o.x, o.y, o.w, o.h, 5.0, if mine { z.light } else { z.ink }, if mine { 1.0 } else if p.tk.over == TI_MINE + i { 1.0 } else { 0.6 })
-        let col = if mine { z.ink } else { z.light }
-        fill_circle(mut fb, c, o.x + 10.5, o.y + 7.5, 4.4, col, 0.95)
-        line(mut fb, c, o.x + 10.5, o.y + 7.2, o.x + 13.0, o.y + 4.8, 1.5, if mine { z.light } else { z.ink }, 1.0)
-    }
-    let m = track_place(TI_MUTE + i)
-    fill_box(mut fb, c, m.x, m.y, m.w, m.h, 5.0, if off { z.hot } else { z.ink }, if off { 1.0 } else if p.tk.over == TI_MUTE + i { 1.0 } else { 0.6 })
-    track_sign(mut fb, c, 'm', m.x + 10.5, m.y + 10.4, 7.0, if off { z.ink } else { z.light }, 1.0)
-}
-
-/// The name of a note of a track, as three signs.
-fn track_letters(t: u64, note: i32) -> [u8; 4] {
-    let out: [u8; 4] = ['.', '.', '.', ' ']
-    if note == 0 { return out }
-    if note == 1 { return ['=', '=', '=', ' '] }
-    if t < DRUM_TRACKS {
-        let n: view str = TRACK_DRUMS[std.num.min(note - 2, 10).to_u64()]
-        for i in 0..4 { out[i] = n.byte(i) }
-        return out
-    }
-    let n = std.num.clamp(note - 2, 0, 127)
-    out[0] = NOTE_LETTERS.byte((n % 12).to_u64() * 2) | 32u8
-    out[1] = NOTE_LETTERS.byte((n % 12).to_u64() * 2 + 1)
-    out[2] = 48u8 + (n / 12 - 1).to_u8()
-    if n < 12 { out[2] = '-' }
-    out
-}
-
-const TRACK_DRUMS: [str; 11] = ["kick", "snar", "rim ", "clap", "hat ", "open", "tom ", "crsh", "ride", "bell", "shak"]
-
-fn Panel.draw_track_grid(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]) {
-    let page = p.tk.page
-    let rows = written_rows(p.deep, page)
-    let heard = track_rows(p.deep, page)
-    let now = if p.track_going() && tele[4] > 0.5 && tele[T_BAND + 2].to_i32() == page { tele[T_BAND + 3].to_i32() } else { -1 }
-    let (mr, mt, mh, mw) = p.track_marks()
-    for t in 0..TRACKS { fill_box(mut fb, c, TG_X + t.to_f32() * TG_W, TG_Y, TG_W - 3.0, TG_ROWS.to_f32() * TG_H, 3.0, z.deep, if p.tk.track == t.to_i32() { 0.34 } else { 0.16 }) }
-    for k in 0i32..TG_ROWS {
-        let row = p.tk.top + k
-        if row >= rows { break }
-        let y = TG_Y + k.to_f32() * TG_H
-        let base = y + 9.6
-        let gone = if row >= heard { 0.35f32 } else { 1.0f32 }
-        if row % 4 == 0 { fill_box(mut fb, c, 56.0, y, 1084.0, TG_H - 0.6, 3.0, z.deep, if row % 16 == 0 { 0.75 } else { 0.4 }) }
-        if row == p.tk.row { fill_box(mut fb, c, 56.0, y, 1084.0, TG_H - 0.6, 3.0, mix(z.deep, z.light, 0.3), 0.75) }
-        if row == now { fill_box(mut fb, c, 56.0, y, 1084.0, TG_H - 0.6, 3.0, z.hot, 0.5) }
-        let bright = row % 4 == 0 || row == now || row == p.tk.row
-        track_sign(mut fb, c, 48u8 + (row / 10).to_u8(), 74.0, base, 6.0, if bright { z.light } else { z.soft }, if bright { 1.0 } else { 0.6 })
-        track_sign(mut fb, c, 48u8 + (row % 10).to_u8(), 81.0, base, 6.0, if bright { z.light } else { z.soft }, if bright { 1.0 } else { 0.6 })
-        for t in 0..TRACKS {
-            let x = TG_X + t.to_f32() * TG_W
-            let i = t.to_i32()
-            if p.tk.marked == 1 && row >= mr && row < mr + mh && i >= mt && i < mt + mw { fill_box(mut fb, c, x, y, TG_W - 3.0, TG_H - 0.6, 2.0, z.cool, 0.34) }
-            let s = spot_at(p.deep, page, row, t)
-            let a = gone * (if p.deep[TK_MUTE + t] >= 0.5 { 0.4f32 } else { 1.0f32 })
-            let here = row == p.tk.row && i == p.tk.track
-            if here {
-                let left = [4.0f32, 46.0, 65.0, 81.0][p.tk.col.to_u64()]
-                let wide = [39.0f32, 16.0, 15.0, 27.0][p.tk.col.to_u64()]
-                fill_box(mut fb, c, x + left, y + 0.2, wide, TG_H - 1.0, 3.0, z.light, 1.0)
-            }
-            let on = here && p.tk.col == 0
-            if s.note == 0 {
-                for q in 0..3 { fill_circle(mut fb, c, x + 12.0 + q.to_f32() * 7.6, base - 2.9, 0.9, if on { z.ink } else { z.soft }, if on { 1.0 } else { 0.42 * a }) }
-            } else {
-                let l = track_letters(t, s.note)
-                let tone = if s.note == 1 { z.soft } else { z.light }
-                for q in 0..4 { if l[q] != ' ' { track_sign(mut fb, c, l[q], x + 12.0 + q.to_f32() * 7.6, base, 6.0, if on { z.ink } else { tone }, a) } }
-            }
-            let dot = [s.vol > 0, s.fx > 0, s.fx > 0, s.fx > 0]
-            let sign = [hex(s.vol), EFFECT_SIGNS.byte(s.fx.to_u64()), hex(s.num >> 4 & 15), hex(s.num & 15)]
-            for q in 0..4 {
-                let at = x + [54.0f32, 72.5, 90.5, 98.1][q]
-                let lit = here && p.tk.col == [1i32, 2, 3, 3][q]
-                let tone = if q == 0 { z.cool } else if q == 1 { z.hot } else { z.warm }
-                if dot[q] { track_sign(mut fb, c, sign[q], at, base, 6.0, if lit { z.ink } else { tone }, a) } else { fill_circle(mut fb, c, at, base - 2.9, 0.9, if lit { z.ink } else { z.soft }, if lit { 1.0 } else { 0.3 * a }) }
-            }
-        }
-    }
-    // how far down this is
-    if rows > TG_ROWS {
-        let h = TG_ROWS.to_f32() * TG_H
-        fill_box(mut fb, c, 1141.0, TG_Y + h * p.tk.top.to_f32() / rows.to_f32(), 3.0, h * TG_ROWS.to_f32() / rows.to_f32(), 1.5, z.soft, 0.6)
-    }
-}
-
-fn Panel.draw_track_foot(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
-    let s = p.track_cell()
-    let t = p.tk.track.to_u64()
-    let l = words("row ")
-    l.number(p.tk.row)
-    l.draw(mut fb, c, 64.0, 445.0, 7.8, 1.8, z.light, 1.0)
-    l = words("track ")
-    l.number(p.tk.track + 1)
-    l.draw(mut fb, c, 64.0, 459.0, 7.8, 1.8, z.soft, 0.9)
-    for k in 0i32..5 {
-        let b = track_place(TI_CELL + k)
-        let on = if k == 0 { p.tk.col == 0 } else if k == 1 { p.tk.col == 1 } else if k == 2 { p.tk.col == 2 } else { p.tk.col == 3 && p.tk.half == k - 3 }
-        fill_box(mut fb, c, b.x, b.y, b.w, b.h, 8.0, z.deep, if p.tk.over == TI_CELL + k { 1.0 } else { 0.6 })
-        if on { frame_box(mut fb, c, b.x + 0.7, b.y + 0.7, b.w - 1.4, b.h - 1.4, 7.4, 1.4, z.light, 0.8) }
-    }
-    let b = track_place(TI_CELL)
-    let name = label()
-    if s.note == 0 { name.add("no note") } else if s.note == 1 { name.add("note off") } else if t < DRUM_TRACKS { name.add(LANE_NAMES[std.num.min(s.note - 2, 10).to_u64()]) } else {
-        let n = track_letters(t, s.note)
-        for q in 0..3 { if n[q] != '-' { 
-            name.b[name.n] = n[q]
-            name.n += 1
-        } }
-    }
-    let size = std.f32.min(9.0, 9.0 * (b.w - 20.0) / std.f32.max(name.width(9.0), 1.0))
-    name.draw(mut fb, c, b.x + (b.w - name.width(size)) * 0.5, b.y + 18.6, size, size * 0.23, z.light, if s.note == 0 { 0.5 } else { 1.0 })
-
-    b = track_place(TI_CELL + 1)
-    text(mut fb, c, "volume", b.x + 9.0, b.y + 12.0, 6.6, 1.5, z.soft, 1.0)
-    l = label()
-    if s.vol == 0 { l.add("auto") } else { l.number(s.vol) }
-    l.draw(mut fb, c, b.x + b.w - 9.0 - l.width(6.6), b.y + 12.0, 6.6, 1.5, z.cool, 1.0)
-    for k in 0i32..15 { fill_box(mut fb, c, b.x + 9.0 + k.to_f32() * 7.5, b.y + 17.5, 5.4, 6.0, 1.5, if k < s.vol { z.cool } else { z.ink }, 1.0) }
-
-    b = track_place(TI_CELL + 2)
-    track_sign(mut fb, c, EFFECT_SIGNS.byte(s.fx.to_u64()), b.x + 15.0, b.y + 18.6, 10.0, z.hot, 1.0)
-    text(mut fb, c, if s.fx == 0 { "effect" } else { EFFECT_NAMES[s.fx.to_u64()] }, b.x + 28.0, b.y + 18.4, 8.6, 2.0, z.light, if s.fx == 0 { 0.5 } else { 1.0 })
-    for k in 0i32..2 {
-        b = track_place(TI_CELL + 3 + k)
-        track_sign(mut fb, c, hex(if k == 0 { s.num >> 4 & 15 } else { s.num & 15 }), b.x + 20.0, b.y + 19.4, 10.4, z.warm, if s.fx == 0 { 0.3 } else { 1.0 })
-    }
-    if s.fx > 0 {
-        l = label()
-        effect_words(s.fx, s.num, mut l)
-        l.draw(mut fb, c, 622.0, 451.8, 8.4, 1.95, z.light, 1.0)
-    } else { text(mut fb, c, if p.deep[TK_REC] >= 0.5 { "play the keys, and they are written down" } else { "press write to put in notes from the keys" }, 622.0, 451.4, 8.0, 1.8, z.soft, 0.9) }
-}
-
-fn Panel.draw_track_pop(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
-    if p.tk.pop == 1 {
-        fill_box(mut fb, c, 62.0, 86.0, 370.0, 16.0 + (TRACK_SONGS + 1).to_f32() * 34.0, 12.0, z.light, 1.0)
-        fill_box(mut fb, c, 63.4, 87.4, 367.2, 13.2 + (TRACK_SONGS + 1).to_f32() * 34.0, 10.8, z.ink, 1.0)
-        let now = p.track_song()
-        for n in 0i32..TRACK_SONGS + 1 {
-            let s = track_place(TI_SONGS + n)
-            let on = n == now
-            let ink = if on { z.ink } else { z.light }
-            fill_box(mut fb, c, s.x, s.y, s.w, s.h, 8.0, if on { z.light } else { z.deep }, if on || p.tk.over == TI_SONGS + n { 1.0 } else { 0.5 })
-            if n == TRACK_SONGS {
-                text(mut fb, c, "a blank page", s.x + 26.0, s.y + 19.2, 9.2, 2.1, z.hot, 1.0)
-                continue
-            }
-            let k = n.to_u64()
-            fill_circle(mut fb, c, s.x + 14.0, s.y + 15.5, 4.0, if on { z.ink } else { family_tone(z, n) }, 1.0)
-            text(mut fb, c, TUNES[k].name, s.x + 26.0, s.y + 19.2, 9.2, 2.1, ink, 1.0)
-            let l = words(TUNES[k].style)
-            l.add(" ")
-            l.number(TUNES[k].bpm)
-            l.draw(mut fb, c, s.x + s.w - 10.0 - l.width(7.2), s.y + 18.6, 7.2, 1.6, ink, 0.7)
-        }
-    }
-    if p.tk.pop == 2 {
-        fill_box(mut fb, c, 384.0, 278.0, 512.0, 150.0, 12.0, z.light, 1.0)
-        fill_box(mut fb, c, 385.4, 279.4, 509.2, 147.2, 10.8, z.ink, 1.0)
-        let fx = p.track_cell().fx
-        for i in 0i32..16 {
-            let s = track_place(TI_EFFECTS + i)
-            let on = i == fx
-            fill_box(mut fb, c, s.x, s.y, s.w, s.h, 8.0, if on { z.light } else { z.deep }, if on || p.tk.over == TI_EFFECTS + i { 1.0 } else { 0.5 })
-            track_sign(mut fb, c, EFFECT_SIGNS.byte(i.to_u64()), s.x + 14.0, s.y + 18.8, 9.4, if on { z.ink } else { z.hot }, 1.0)
-            text(mut fb, c, EFFECT_NAMES[i.to_u64()], s.x + 27.0, s.y + 18.8, 7.6, 1.75, if on { z.ink } else { z.light }, 1.0)
-        }
-    }
-}
-
-/// Paints what changed on the sheet: all of it, or only the rows and who hops.
-fn Panel.track_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: bool, tele: [f32], mut rects: [i32], first: i32) -> i32 {
-    let z = skin(c.skin).screen
-    let count = first
-    let inside = c.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)
-    let row = if p.track_going() && tele[4] > 0.5 { tele[T_BAND + 3].to_i32() + tele[T_BAND + 2].to_i32() * 64 } else { -1 }
-    if fresh || p.stale > 0 {
-        p.stale = 0
-        p.tk.seen_row = row
-        let r = c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0)
-        restore(mut fb, back, r)
-        draw_sheet(mut fb, r, z)
-        p.draw_track_top(mut fb, inside, z, tele)
-        for t in 0..TRACKS { p.draw_track_head(mut fb, inside, z, t) }
-        p.draw_track_grid(mut fb, inside, z, tele)
-        p.draw_track_foot(mut fb, inside, z)
-        p.draw_track_pop(mut fb, inside, z)
-        if p.skin == DX { draw_crystals(mut fb, inside) }
-        return add_rect(mut rects, count, r)
-    }
-    if p.tk.pop > 0 { return count }
-    if row != p.tk.seen_row {
-        p.tk.seen_row = row
-        let r = inside.clip(54.0, TG_Y - 1.0, 1092.0, TG_ROWS.to_f32() * TG_H + 2.0)
-        fill_box(mut fb, r, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, z.ink, 1.0)
-        p.draw_track_grid(mut fb, r, z, tele)
-        if p.skin == DX { draw_crystals(mut fb, r) }
-        count = add_rect(mut rects, count, r)
-        let f = inside.clip(54.0, 429.0, 1092.0, 40.0)
-        fill_box(mut fb, f, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, z.ink, 1.0)
-        p.draw_track_foot(mut fb, f, z)
-        if p.skin == DX { draw_crystals(mut fb, f) }
-        count = add_rect(mut rects, count, f)
-    }
-    for t in 0..TRACKS {
-        if p.tk.bounce[t].abs() < 0.01 && p.tk.bounce_v[t].abs() < 0.05 { continue }
-        let r = inside.clip(TG_X + t.to_f32() * TG_W + 1.0, 129.0, 36.0, 54.0)
-        fill_box(mut fb, r, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, z.ink, 1.0)
-        fill_box(mut fb, r, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, z.deep, if p.tk.track == t.to_i32() { 0.85 } else { 0.38 })
-        p.draw_track_face(mut fb, r, z, t)
-        if p.skin == DX { draw_crystals(mut fb, r) }
-        count = add_rect(mut rects, count, r)
-    }
-    count
-}
