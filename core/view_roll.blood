@@ -785,7 +785,7 @@ fn Panel.draw_hole(p: Panel, mut fb: [u32], c: Canvas, q: Tints, h: Hole, mine: 
         }
         let x = roll_x(c.skin, keys[i])
         let r = std.f32.min(std.f32.min(w * 0.5, high * 0.5), 7.0)
-        fill_box(mut fb, clip, x - w * 0.5, a + 1.0, w, high, r, tone, if mine { 1.0 } else { 0.2 })
+        fill_box(mut fb, clip, x - w * 0.5, a + 1.0, w, high, r, tone, if mine { 1.0 } else { 0.36 })
         if !mine { continue }
         // the paper is thick, so a hole has a shade at its top
         fill_box(mut fb, clip, x - w * 0.5 + r * 0.45, a + 1.0, w - r * 0.9, 2.2, 1.1, q.sides[part], 0.75)

@@ -3,8 +3,8 @@
 namespace drip
 
 /// Where the line lies on the glass.
-const LN_X: f32 = 108.0
-const LN_W: f32 = 1020.0
+const LN_X: f32 = 114.0
+const LN_W: f32 = 1014.0
 const LN_TOP: f32 = 136.0
 const LN_LOW: f32 = 422.0
 /// The places of the song, below it.
@@ -667,7 +667,7 @@ fn Panel.draw_line(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
         let page = lane_page(p.deep, p.tk.order, part)
         if part != who && (p.part_asleep(part) || page < 0 || p.part_blank(page, part)) { continue }
         let up = if going || p.part_bounce(part).abs() > 0.02 { p.part_bounce(part) } else { 0.0 }
-        p.draw_friend(mut fb, r, part, std.f32.clamp(head, 92.0, 1112.0), p.tk.line.stand[part], if part == who { 64.0 } else { 42.0 }, up, !p.part_asleep(part))
+        p.draw_friend(mut fb, r, part, std.f32.clamp(head, LN_X + 18.0, 1112.0), p.tk.line.stand[part], if part == who { 64.0 } else { 42.0 }, up, !p.part_asleep(part))
     }
     // the places of the song
     for i in 0i32..order_len(p.deep) {
