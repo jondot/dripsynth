@@ -5,12 +5,13 @@ namespace drip
 pub struct Rgb { r: f32, g: f32, b: f32 }
 
 /// Where to paint: the size in pixels, pixels per unit, the only pixels that may change, which
-/// skin the panel wears, and whether the mono voice or the chord machine plays.
+/// skin the panel wears, and whether the mono voice or the chord machine plays. `px` is how many
+/// pixels make one big one, on the skin that has them.
 @derive(Copy)
-pub struct Canvas { w: i32, h: i32, s: f32, x0: i32, y0: i32, x1: i32, y1: i32, skin: i32, solo: bool, chords: bool, four: bool, groove: bool, track: bool, making: i32, ox: i32, oy: i32 }
+pub struct Canvas { w: i32, h: i32, s: f32, x0: i32, y0: i32, x1: i32, y1: i32, skin: i32, solo: bool, chords: bool, four: bool, groove: bool, track: bool, making: i32, ox: i32, oy: i32, px: i32 }
 
 pub fn canvas(w: i32, h: i32, skin: i32) -> Canvas {
-    Canvas { w: w, h: h, s: w.to_f32() / PANEL_W, x0: 0, y0: 0, x1: w, y1: h, skin: skin, solo: false, chords: false, four: false, groove: false, track: false, making: 0, ox: 0, oy: 0 }
+    Canvas { w: w, h: h, s: w.to_f32() / PANEL_W, x0: 0, y0: 0, x1: w, y1: h, skin: skin, solo: false, chords: false, four: false, groove: false, track: false, making: 0, ox: 0, oy: 0, px: pixel_for(skin, w.to_f32() / PANEL_W) }
 }
 
 /// The same canvas, but only the pixels of one rectangle may change.
@@ -32,6 +33,7 @@ pub fn Canvas.clip(c: Canvas, x: f32, y: f32, w: f32, h: f32) -> Canvas {
         making: c.making,
         ox: c.ox,
         oy: c.oy,
+        px: c.px,
     }
 }
 
@@ -73,10 +75,21 @@ pub fn paint(mut fb: [u32], c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, shade
     let bx = std.num.min((x1 * c.s).to_i32() + c.ox + 1, c.x1)
     let by = std.num.min((y1 * c.s).to_i32() + c.oy + 1, c.y1)
     let inv = 1.0 / c.s
+    // big pixels: each takes the colour of its middle, and is never cut in half
+    let big = c.px.to_f32()
+    if c.px > 1 {
+        ax = std.num.max(ax - big_rest(ax - c.ox, c.px), c.x0)
+        ay = std.num.max(ay - big_rest(ay - c.oy, c.px), c.y0)
+        bx = std.num.min(bx + c.px - 1 - big_rest(bx - 1 - c.ox, c.px), c.x1)
+        by = std.num.min(by + c.px - 1 - big_rest(by - 1 - c.oy, c.px), c.y1)
+    }
     for y in ay..by {
         let py = ((y - c.oy).to_f32() + 0.5) * inv
+        if c.px > 1 { py = (std.f32.floor((y - c.oy).to_f32() / big) + 0.5) * big * inv }
         for x in ax..bx {
-            let (k, a) = shader(((x - c.ox).to_f32() + 0.5) * inv, py)
+            let at = ((x - c.ox).to_f32() + 0.5) * inv
+            if c.px > 1 { at = (std.f32.floor((x - c.ox).to_f32() / big) + 0.5) * big * inv }
+            let (k, a) = shader(at, py)
             if a > 0.003 {
                 let i = (y * c.w + x).to_u64()
                 let d = fb[i]
@@ -91,6 +104,10 @@ pub fn paint(mut fb: [u32], c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, shade
         }
     }
 }
+
+/// How far a pixel lies inside its big one.
+@inline(always)
+fn big_rest(v: i32, px: i32) -> i32 { (v % px + px) % px }
 
 @inline(always)
 fn byte(x: f32) -> u32 { if x >= 255.0 { 255u32 } else { x.to_u32() } }
@@ -146,7 +163,12 @@ pub fn drop_distance(x: f32, y: f32, r1: f32, r2: f32, h: f32) -> f32 {
     }
 }
 
+/// Whether a box is rounded so much that it is a circle. All others have square corners in big pixels.
+@inline(always)
+fn is_round(w: f32, h: f32, r: f32) -> bool { (w - h).abs() < 0.7 && r > w * 0.42 }
+
 pub fn fill_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, col: Rgb, a: f32) {
+    if c.px > 0 && !is_round(w, h, r) { return mod_plate(mut fb, c, x, y, w, h, col, a) }
     let cx = x + w * 0.5
     let cy = y + h * 0.5
     let hw = w * 0.5
@@ -159,6 +181,7 @@ pub fn fill_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32
 
 /// A box with light from above: `top` at the top, `bottom` at the bottom, and a thin bright edge.
 pub fn lit_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, top: Rgb, bottom: Rgb, edge: f32) {
+    if c.px > 0 && !is_round(w, h, r) { return mod_slab(mut fb, c, x, y, w, h, top, bottom, mix(top, WHITE, 0.5), mix(bottom, EDGE_LO, 0.6), 1.0) }
     let cx = x + w * 0.5
     let cy = y + h * 0.5
     let hw = w * 0.5
@@ -184,7 +207,8 @@ pub fn soft_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32
     let hh = h * 0.5
     paint(mut fb, c, x - blur, y - blur, x + w + blur, y + h + blur) { px, py =>
         let t = unit(0.5 - box_distance(px, py, cx, cy, hw, hh, r) / (blur * 2.0))
-        (col, t * t * (3.0 - 2.0 * t) * a)
+        let soft = t * t * (3.0 - 2.0 * t)
+        (col, if c.px > 0 { steps_of(c, soft, 4.0, px, py) * a } else { soft * a })
     }
 }
 
@@ -199,7 +223,7 @@ pub fn fill_circle(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb, a
 pub fn glow(mut fb: [u32], c: Canvas, x: f32, y: f32, r: f32, col: Rgb, a: f32) {
     paint(mut fb, c, x - r, y - r, x + r, y + r) { px, py =>
         let t = unit(1.0 - length(px - x, py - y) / r)
-        (col, t * t * a)
+        (col, if c.px > 0 { steps_of(c, t * t, 5.0, px, py) * a } else { t * t * a })
     }
 }
 
@@ -239,12 +263,16 @@ pub fn plot(mut fb: [u32], c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, width:
     let bx = std.num.min((x1 * c.s).to_i32() + c.ox, c.x1)
     let inv = 1.0 / c.s
     let last = 0.0f32
-    for x in ax - 1..bx {
-        let next = f(((x - c.ox).to_f32() + 1.0) * inv)
-        if x >= ax {
-            let px = ((x - c.ox).to_f32() + 0.5) * inv
+    // in big pixels the curve goes from one to the next
+    let wide = std.num.max(c.px, 1)
+    if wide > 1 { ax -= big_rest(ax - c.ox, wide) }
+    for n in 0..(bx - ax + wide - 1) / wide + 1 {
+        let x = ax + (n - 1) * wide
+        let next = f(((x - c.ox + wide).to_f32()) * inv)
+        if n > 0 {
+            let px = ((x - c.ox).to_f32() + wide.to_f32() * 0.5) * inv
             let mid = (last + next) * 0.5
-            let slope = (next - last) * c.s
+            let slope = (next - last) * c.s / wide.to_f32()
             let lean = 1.0 / std.f32.sqrt(1.0 + slope * slope)
             let span = (next - last).abs() * 0.5
             let s = c.s

@@ -81,6 +81,7 @@ pub fn text_width(s: view str, size: f32) -> f32 {
 
 /// Writes `s` with its baseline at `y`. `size` is the height of an `x`, `weight` the line's width.
 pub fn text(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    if c.px > 0 { return mod_text(mut fb, c, s, x, y, size, 0.0, col, a) }
     let u = size / 8.0
     let at = x
     for i in 0..s.len() {
@@ -92,11 +93,13 @@ pub fn text(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, we
 
 /// Writes `s` centred on `x`.
 pub fn text_mid(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    if c.px > 0 { return mod_text(mut fb, c, s, x - text_width(s, size) * 0.5, y, size, 0.5, col, a) }
     text(mut fb, c, s, x - text_width(s, size) * 0.5, y, size, weight, col, a)
 }
 
 /// Writes `s` so that it ends at `x`.
 pub fn text_end(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    if c.px > 0 { return mod_text(mut fb, c, s, x - text_width(s, size), y, size, 1.0, col, a) }
     text(mut fb, c, s, x - text_width(s, size), y, size, weight, col, a)
 }
 
@@ -194,7 +197,14 @@ pub fn Label.width(l: Label, size: f32) -> f32 {
     std.f32.max(w - 3.4, 0.0) * size / 8.0
 }
 
+/// The same for a word in a list, which must begin at `x` in every look.
+pub fn Label.draw_left(l: Label, mut fb: [u32], c: Canvas, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    if c.px > 0 { return mod_label(mut fb, c, l, x, y, size, 0.0, col, a) }
+    l.draw(mut fb, c, x, y, size, weight, col, a)
+}
+
 pub fn Label.draw(l: Label, mut fb: [u32], c: Canvas, x: f32, y: f32, size: f32, weight: f32, col: Rgb, a: f32) {
+    if c.px > 0 { return mod_label(mut fb, c, l, x, y, size, 0.5, col, a) }
     let u = size / 8.0
     let at = x
     for i in 0..l.n {

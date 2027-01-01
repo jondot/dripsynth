@@ -51,7 +51,7 @@ pub struct DrumPage {
 
 const FROM_PARAM: i32 = 4000
 
-fn Panel.dress(p: Panel) -> i32 { p.skin + 1 + (if drumming(p.deep) { 8 } else if soloing(p) { 16 } else if layering(p) { 32 } else { 0 }) + (if grooving(p.deep) { 64 } else if tracking(p.deep) { 256 } else { 0 }) + (if p.chording() { 128 } else { 0 }) }
+fn Panel.dress(p: Panel) -> i32 { (p.skin + 1) * 512 + (if drumming(p.deep) { 8 } else if soloing(p) { 16 } else if layering(p) { 32 } else { 0 }) + (if grooving(p.deep) { 64 } else if tracking(p.deep) { 256 } else { 0 }) + (if p.chording() { 128 } else { 0 }) }
 
 /// The synthesizer has become a drum machine, or the other way round.
 fn Panel.turn_over(mut p: Panel) {

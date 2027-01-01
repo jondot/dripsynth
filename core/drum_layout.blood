@@ -128,7 +128,7 @@ struct Suit {
     tones: [Rgb; 4],
 }
 
-const SUITS: [Suit; 8] = [
+const SUITS: [Suit; 9] = [
     Suit {
         body: [Rgb { r: 243.0, g: 244.0, b: 242.0 }, Rgb { r: 231.0, g: 233.0, b: 231.0 }],
         bed: Rgb { r: 205.0, g: 209.0, b: 209.0 }, board: Rgb { r: 226.0, g: 229.0, b: 228.0 },
@@ -201,6 +201,14 @@ const SUITS: [Suit; 8] = [
         key: Rgb { r: 243.0, g: 237.0, b: 225.0 }, key_ink: Rgb { r: 34.0, g: 29.0, b: 25.0 },
         tones: [Rgb { r: 228.0, g: 116.0, b: 74.0 }, Rgb { r: 246.0, g: 172.0, b: 140.0 }, Rgb { r: 255.0, g: 200.0, b: 72.0 }, Rgb { r: 252.0, g: 242.0, b: 220.0 }],
     },
+    Suit {
+        body: [Rgb { r: 112.0, g: 130.0, b: 164.0 }, Rgb { r: 78.0, g: 92.0, b: 124.0 }],
+        bed: Rgb { r: 10.0, g: 12.0, b: 24.0 }, board: Rgb { r: 66.0, g: 78.0, b: 108.0 },
+        ink: Rgb { r: 255.0, g: 250.0, b: 222.0 }, soft: Rgb { r: 190.0, g: 204.0, b: 232.0 }, board_ink: Rgb { r: 255.0, g: 250.0, b: 222.0 },
+        cells: [Rgb { r: 46.0, g: 54.0, b: 84.0 }, Rgb { r: 68.0, g: 80.0, b: 116.0 }],
+        pad: Rgb { r: 158.0, g: 174.0, b: 202.0 }, pad_ink: Rgb { r: 12.0, g: 14.0, b: 30.0 }, key: Rgb { r: 158.0, g: 174.0, b: 202.0 }, key_ink: Rgb { r: 12.0, g: 14.0, b: 30.0 },
+        tones: [Rgb { r: 255.0, g: 224.0, b: 72.0 }, Rgb { r: 104.0, g: 240.0, b: 136.0 }, Rgb { r: 84.0, g: 214.0, b: 255.0 }, Rgb { r: 255.0, g: 104.0, b: 212.0 }],
+    },
 ]
 
 fn suit(look: i32) -> Suit { SUITS[std.num.clamp(look, 0, SKIN_COUNT - 1).to_u64()] }
@@ -215,4 +223,4 @@ fn lane_tone(z: Suit, lane: i32) -> Rgb {
 /// What is on, and the ink on it. On the red case that has to be yellow.
 fn accent(look: i32) -> Rgb { if look == DRIP { rgb(255.0, 206.0, 92.0) } else { skin(look).panel.hot } }
 
-fn on_accent(look: i32) -> Rgb { if look == DRIP { rgb(104.0, 12.0, 24.0) } else if look == GILT { rgb(46.0, 28.0, 8.0) } else { rgb(255.0, 255.0, 255.0) } }
+fn on_accent(look: i32) -> Rgb { if look == DRIP { rgb(104.0, 12.0, 24.0) } else if look == GILT { rgb(46.0, 28.0, 8.0) } else if look == MOD { rgb(12.0, 14.0, 30.0) } else { rgb(255.0, 255.0, 255.0) } }

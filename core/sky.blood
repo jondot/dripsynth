@@ -149,6 +149,7 @@ fn gold_air(mut fb: [u32], c: Canvas, time: f32) {
 /// What moves in the sky of the screen: stars that twinkle, one that falls, and fireflies.
 fn evening_air(mut fb: [u32], c: Canvas, time: f32) {
     if c.skin == GILT { return gold_air(mut fb, c, time) }
+    if c.skin == MOD { return mod_air(mut fb, c, time) }
     if c.skin != ANIME { return }
     let stars: [[f32; 3]; 5] = [[80.0, 84.0, 7.0], [246.0, 74.0, 5.0], [262.0, 128.0, 8.0], [76.0, 150.0, 4.6], [414.0, 70.0, 5.0]]
     for i in (if c.groove { 3u64 } else { 0u64 })..5 {

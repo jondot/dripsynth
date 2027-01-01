@@ -3,6 +3,7 @@ namespace drip
 
 /// One sign in a column of its own, `x` in the middle.
 fn track_sign(mut fb: [u32], c: Canvas, ch: u8, x: f32, y: f32, size: f32, col: Rgb, a: f32) {
+    if c.px > 0 { return mod_sign(mut fb, c, ch, x, y, size, col, a) }
     let u = size / 8.0
     let g = glyph(ch)
     draw_glyph(mut fb, c, g, x - digit(g.byte(0)) * u * 0.5, y + 4.0 * u, u, size * 0.105, col, a)
@@ -61,7 +62,7 @@ fn Panel.draw_bed(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
     let on = p.open == TRACKER
     let held = p.tk.held == BED_GROW
     key_box(mut fb, c, plain_piece(g), 7.0, if on { hot } else { z.key }, if held { 1.0 } else { 0.0 }, if p.tk.hot == BED_GROW { 1.0 } else { 0.0 })
-    grow_mark(mut fb, c, g.x + g.w * 0.5, g.y + g.h * 0.5 + (if held { 1.6 } else { 0.0 }), if on { on_accent(c.skin) } else if c.skin == GILT { z.key_ink } else { hot })
+    grow_mark(mut fb, c, g.x + g.w * 0.5, g.y + g.h * 0.5 + (if held { 1.6 } else { 0.0 }), if on { on_accent(c.skin) } else if c.skin == GILT || c.skin == MOD { z.key_ink } else { hot })
 }
 
 /// Paints the song where it changed.
@@ -112,7 +113,7 @@ fn Panel.draw_track_top(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f
     let tune = p.track_song()
     let name = if tune >= 0 { words(TUNES[tune.to_u64()].name) } else { p.track_named() }
     let fit = std.f32.min(8.4, 8.4 * 126.0 / std.f32.max(name.width(8.4), 1.0))
-    name.draw(mut fb, c, s.x + 11.0, s.y + 16.7, fit, fit * 0.232, z.hot, 1.0)
+    name.draw_left(mut fb, c, s.x + 11.0, s.y + 16.7, fit, fit * 0.232, z.hot, 1.0)
     line(mut fb, c, s.x + s.w - 17.0, s.y + 11.0, s.x + s.w - 13.0, s.y + 15.0, 2.0, z.light, 0.8)
     line(mut fb, c, s.x + s.w - 9.0, s.y + 11.0, s.x + s.w - 13.0, s.y + 15.0, 2.0, z.light, 0.8)
 
@@ -239,7 +240,7 @@ fn Panel.draw_track_head(p: Panel, mut fb: [u32], c: Canvas, z: Palette, t: u64)
     // a name that is too long goes by its first word
     if name.width(6.0) > s.w - 2.0 { for k in 1..name.n { if k < name.n && name.b[k] == ' ' { name.n = k } } }
     let size = std.f32.min(6.8, 6.8 * (s.w - 2.0) / std.f32.max(name.width(6.8), 1.0))
-    name.draw(mut fb, c, s.x + 2.0, s.y + 12.4, size, size * 0.23, if p.tk.over == TI_SOUND + i { z.light } else { tone }, if off { 0.4 } else { 1.0 })
+    name.draw_left(mut fb, c, s.x + 2.0, s.y + 12.4, size, size * 0.23, if p.tk.over == TI_SOUND + i { z.light } else { tone }, if off { 0.4 } else { 1.0 })
 
     let v = track_place(TI_LEVEL + i)
     fill_box(mut fb, c, v.x + 2.0, v.y + 4.5, v.w - 4.0, 5.0, 2.5, z.ink, 1.0)
@@ -302,7 +303,7 @@ fn Panel.draw_track_grid(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [
         let gone = if row >= heard { 0.35f32 } else { 1.0f32 }
         if row % 4 == 0 { fill_box(mut fb, c, 56.0, y, 1084.0, TG_H - 0.6, 3.0, z.deep, if row % 16 == 0 { 0.75 } else { 0.4 }) }
         if row == p.tk.row { fill_box(mut fb, c, 56.0, y, 1084.0, TG_H - 0.6, 3.0, mix(z.deep, z.light, 0.3), 0.75) }
-        if row == now { fill_box(mut fb, c, 56.0, y, 1084.0, TG_H - 0.6, 3.0, z.hot, 0.5) }
+        if row == now { fill_box(mut fb, c, 56.0, y, 1084.0, TG_H - 0.6, 3.0, if c.skin == MOD { rgb(92.0, 70.0, 196.0) } else { z.hot }, if c.skin == MOD { 0.85 } else { 0.5 }) }
         let bright = row % 4 == 0 || row == now || row == p.tk.row
         track_sign(mut fb, c, 48u8 + (row / 10).to_u8(), 74.0, base, 6.0, if bright { z.light } else { z.soft }, if bright { 1.0 } else { 0.6 })
         track_sign(mut fb, c, 48u8 + (row % 10).to_u8(), 81.0, base, 6.0, if bright { z.light } else { z.soft }, if bright { 1.0 } else { 0.6 })
@@ -348,10 +349,10 @@ fn Panel.draw_track_foot(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
     let t = p.tk.track.to_u64()
     let l = words("row ")
     l.number(p.tk.row)
-    l.draw(mut fb, c, 64.0, 445.0, 7.8, 1.8, z.light, 1.0)
+    l.draw_left(mut fb, c, 64.0, 445.0, 7.8, 1.8, z.light, 1.0)
     l = words("track ")
     l.number(p.tk.track + 1)
-    l.draw(mut fb, c, 64.0, 459.0, 7.8, 1.8, z.soft, 0.9)
+    l.draw_left(mut fb, c, 64.0, 459.0, 7.8, 1.8, z.soft, 0.9)
     for k in 0i32..5 {
         let b = track_place(TI_CELL + k)
         let on = if k == 0 { p.tk.col == 0 } else if k == 1 { p.tk.col == 1 } else if k == 2 { p.tk.col == 2 } else { p.tk.col == 3 && p.tk.half == k - 3 }
@@ -387,7 +388,7 @@ fn Panel.draw_track_foot(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
     if s.fx > 0 {
         l = label()
         effect_words(s.fx, s.num, mut l)
-        l.draw(mut fb, c, 622.0, 451.8, 8.4, 1.95, z.light, 1.0)
+        l.draw_left(mut fb, c, 622.0, 451.8, 8.4, 1.95, z.light, 1.0)
     } else { text(mut fb, c, if p.deep[TK_REC] >= 0.5 { "play the keys, and they are written down" } else { "press write to put in notes from the keys" }, 622.0, 451.4, 8.0, 1.8, z.soft, 0.9) }
 }
 
@@ -445,7 +446,7 @@ fn Panel.track_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh:
         p.draw_track_grid(mut fb, inside, z, tele)
         p.draw_track_foot(mut fb, inside, z)
         p.draw_track_pop(mut fb, inside, z)
-        if p.skin == DX { draw_crystals(mut fb, inside) }
+        glass_filter(mut fb, inside, p.skin)
         return add_rect(mut rects, count, r)
     }
     if p.tk.pop > 0 { return count }
@@ -454,12 +455,12 @@ fn Panel.track_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh:
         let r = inside.clip(54.0, TG_Y - 1.0, 1092.0, TG_ROWS.to_f32() * TG_H + 2.0)
         fill_box(mut fb, r, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, z.ink, 1.0)
         p.draw_track_grid(mut fb, r, z, tele)
-        if p.skin == DX { draw_crystals(mut fb, r) }
+        glass_filter(mut fb, r, p.skin)
         count = add_rect(mut rects, count, r)
         let f = inside.clip(54.0, 429.0, 1092.0, 40.0)
         fill_box(mut fb, f, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, z.ink, 1.0)
         p.draw_track_foot(mut fb, f, z)
-        if p.skin == DX { draw_crystals(mut fb, f) }
+        glass_filter(mut fb, f, p.skin)
         count = add_rect(mut rects, count, f)
     }
     for t in 0..TRACKS {
@@ -468,7 +469,7 @@ fn Panel.track_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh:
         fill_box(mut fb, r, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, z.ink, 1.0)
         fill_box(mut fb, r, SHEET_X, SHEET_Y, SHEET_W, SHEET_H, 0.0, z.deep, if p.tk.track == t.to_i32() { 0.85 } else { 0.38 })
         p.draw_track_face(mut fb, r, z, t)
-        if p.skin == DX { draw_crystals(mut fb, r) }
+        glass_filter(mut fb, r, p.skin)
         count = add_rect(mut rects, count, r)
     }
     count

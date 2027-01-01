@@ -30,6 +30,7 @@ pub struct Mood {
 }
 
 pub fn draw_mascot(mut fb: [u32], c: Canvas, m: Mood) {
+    let c = sprite(c)
     let z = skin(c.skin).screen
     let coat = skin(c.skin).coat
     let x = MASCOT_X

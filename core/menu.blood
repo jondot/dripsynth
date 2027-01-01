@@ -218,6 +218,7 @@ fn Panel.draw_coats(p: Panel, mut fb: [u32], c: Canvas) {
         // none of it is to be painted now
         if to.x0 >= to.x1 || to.y0 >= to.y1 { continue }
         to.skin = i
+        to.px = pixel_for(i, to.s)
         to.solo = soloing(p)
         to.chords = here == FACE_CHORDS
         to.groove = c.groove && here != FACE_DRUMS
@@ -250,7 +251,7 @@ fn Panel.draw_coats(p: Panel, mut fb: [u32], c: Canvas) {
         let m = p.still(over)
         let glass = to.clip(SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H)
         if here == FACE_SYNTH { draw_mascot(mut fb, glass, m) } else if here == FACE_MONO { draw_whale(mut fb, glass, m, 0.3, 0.4, 0.0) } else if here == FACE_CHORDS { draw_octopus(mut fb, glass, m, [0.3, 0.3, 0.3, 0.3]) } else { draw_bunny(mut fb, glass, m, [0.0, 0.0], [0.0, 0.0]) }
-        if i == DX { draw_crystals(mut fb, glass) }
+        glass_filter(mut fb, glass, i)
         if on || over { frame_box(mut fb, c, x - 2.0, COAT_Y - 2.0, COAT_W + 4.0, COAT_H + 4.0, 13.0, 3.0, if on { z.hot } else { z.light }, if on { 1.0 } else { 0.6 }) }
         text_mid(mut fb, c, SKIN_NAMES[i.to_u64()], x + COAT_W * 0.5, COAT_Y + COAT_H + 18.0, 8.6, 1.8, if dark { rgb(30.0, 48.0, 40.0) } else if on { z.light } else { z.soft }, if on { 1.0 } else { 0.85 })
     }

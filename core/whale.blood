@@ -5,7 +5,7 @@ namespace drip
 @derive(Copy)
 struct Hide { light: Rgb, dark: Rgb, belly: Rgb, groove: Rgb }
 
-const HIDES: [Hide; 8] = [
+const HIDES: [Hide; 9] = [
     Hide { light: Rgb { r: 118.0, g: 178.0, b: 238.0 }, dark: Rgb { r: 40.0, g: 84.0, b: 158.0 }, belly: Rgb { r: 240.0, g: 246.0, b: 250.0 }, groove: Rgb { r: 158.0, g: 190.0, b: 218.0 } },
     Hide { light: Rgb { r: 84.0, g: 84.0, b: 84.0 }, dark: Rgb { r: 236.0, g: 236.0, b: 236.0 }, belly: Rgb { r: 8.0, g: 8.0, b: 8.0 }, groove: Rgb { r: 120.0, g: 120.0, b: 120.0 } },
     Hide { light: Rgb { r: 108.0, g: 162.0, b: 218.0 }, dark: Rgb { r: 32.0, g: 66.0, b: 120.0 }, belly: Rgb { r: 238.0, g: 234.0, b: 222.0 }, groove: Rgb { r: 150.0, g: 176.0, b: 198.0 } },
@@ -14,10 +14,12 @@ const HIDES: [Hide; 8] = [
     Hide { light: Rgb { r: 120.0, g: 214.0, b: 255.0 }, dark: Rgb { r: 46.0, g: 74.0, b: 186.0 }, belly: Rgb { r: 255.0, g: 255.0, b: 255.0 }, groove: Rgb { r: 170.0, g: 190.0, b: 240.0 } },
     Hide { light: Rgb { r: 92.0, g: 122.0, b: 176.0 }, dark: Rgb { r: 28.0, g: 44.0, b: 86.0 }, belly: Rgb { r: 250.0, g: 244.0, b: 232.0 }, groove: Rgb { r: 170.0, g: 176.0, b: 190.0 } },
     Hide { light: Rgb { r: 250.0, g: 204.0, b: 104.0 }, dark: Rgb { r: 150.0, g: 92.0, b: 22.0 }, belly: Rgb { r: 255.0, g: 246.0, b: 218.0 }, groove: Rgb { r: 214.0, g: 172.0, b: 96.0 } },
+    Hide { light: Rgb { r: 84.0, g: 176.0, b: 255.0 }, dark: Rgb { r: 30.0, g: 52.0, b: 160.0 }, belly: Rgb { r: 240.0, g: 246.0, b: 255.0 }, groove: Rgb { r: 140.0, g: 170.0, b: 230.0 } },
 ]
 
 /// `blow` is how high the spout goes, `warm` its colour, and `tail` where the tail swings.
 fn draw_whale(mut fb: [u32], c: Canvas, m: Mood, blow: f32, warm: f32, tail: f32) {
+    let c = sprite(c)
     let z = skin(c.skin).screen
     let coat = skin(c.skin).coat
     let hide = HIDES[std.num.clamp(c.skin, 0, SKIN_COUNT - 1).to_u64()]

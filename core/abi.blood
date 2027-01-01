@@ -106,7 +106,7 @@ pub fn c_panel_blur(mut p: Panel) { p.blur() }
 @export("drip_panel_param")
 pub fn c_panel_param(mut p: Panel, id: i32, value: f32) { p.param(id, value) }
 
-/// Puts on a skin: 0 for plastic, 1 for fm 83, 2 for poly 84, 3 for drip, 4 for walnut, 5 for anime, 6 for washi, 7 for gold. It never changes the sound.
+/// Puts on a skin: 0 for plastic, 1 for fm 83, 2 for poly 84, 3 for drip, 4 for walnut, 5 for anime, 6 for washi, 7 for gold, 8 for mod 94. It never changes the sound.
 @export("drip_panel_skin")
 pub fn c_panel_skin(mut p: Panel, skin: i32) { p.wear(skin) }
 

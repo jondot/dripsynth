@@ -24,7 +24,7 @@ fn draw_drum_body(mut fb: [u32], c: Canvas) {
     let z = suit(c.skin)
     let dark = k.dark
     let bright = is_pale(c.skin)
-    if c.skin == WALNUT { walnut_body(mut fb, c) } else if c.skin == ANIME { anime_body(mut fb, c) } else if c.skin == WASHI { washi_body(mut fb, c) } else if c.skin == GILT { gold_body(mut fb, c) } else {
+    if c.skin == WALNUT { walnut_body(mut fb, c) } else if c.skin == ANIME { anime_body(mut fb, c) } else if c.skin == WASHI { washi_body(mut fb, c) } else if c.skin == GILT { gold_body(mut fb, c) } else if c.skin == MOD { mod_body(mut fb, c) } else {
         soft_box(mut fb, c, 58.0, 76.0, 1084.0, 652.0, 40.0, 44.0, dark, 0.32)
         soft_box(mut fb, c, 42.0, 40.0, 1116.0, 674.0, 24.0, 8.0, dark, 0.34)
         fill_box(mut fb, c, 40.0, 35.0, 1120.0, 676.0, 24.0, shade(z.body[1], -0.3, dark), 1.0)
@@ -47,7 +47,7 @@ fn draw_drum_body(mut fb: [u32], c: Canvas) {
         sticker(mut fb, c, "drum machine", 732.0, 75.0, 6.8, 1.6)
         if c.making == 0 { sticker(mut fb, c, "eleven drums + a bunny", 732.0, 92.0, 6.8, 1.6) }
     } else {
-        text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, z.ink, 1.0)
+        if c.skin == MOD { mod_name(mut fb, c) } else { text(mut fb, c, "drip", 641.0, 90.0, 19.0, 4.6, z.ink, 1.0) }
         text(mut fb, c, "drum machine", 732.0, 75.0, 6.8, 1.35, z.ink, 1.0)
         if c.making == 0 { text(mut fb, c, "eleven drums + a bunny", 732.0, 92.0, 6.8, 1.35, z.soft, 1.0) }
     }
@@ -61,6 +61,7 @@ fn draw_drum_body(mut fb: [u32], c: Canvas) {
     }
     // the holes of a speaker
     for i in 0..17 {
+        if c.skin == MOD { break }
         for j in 0..4 {
             let x = 948.0 + i.to_f32() * 11.4 + (j % 2).to_f32() * 5.7
             if x > 1086.0 { continue }
@@ -93,6 +94,7 @@ fn sunk(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, col: R
         return fill_box(mut fb, c, x, y, w, h, r, col, 1.0)
     }
     if c.skin == GILT { return onyx(mut fb, c, x, y, w, h, r) }
+    if c.skin == MOD { return mod_well(mut fb, c, x, y, w, h, col) }
     fill_box(mut fb, c, x, y + 1.4, w, h, r, WHITE, if is_pale(c.skin) { 0.9 } else { 0.13 })
     fill_box(mut fb, c, x, y - 0.6, w, h, r, shade(col, -0.24, dark), 1.0)
     fill_box(mut fb, c, x, y + 0.8, w, h - 0.8, r, col, 1.0)
@@ -250,6 +252,7 @@ fn key_box(mut fb: [u32], c: Canvas, d: Piece, r: f32, tone: Rgb, press: f32, ho
     let dark = skin(c.skin).dark
     let y = d.y + press * 1.6
     if c.skin == ANIME { return ink_cap(mut fb, c, d, y, d.h - 1.0, r, mix(tone, WHITE, hover * 0.3), 2.0) }
+    if c.skin == MOD { return mod_key(mut fb, c, d.x + 1.0, d.y + 1.0, d.w - 2.0, d.h - 2.0, tone, press > 0.4 || is_lit(tone), hover) }
     fill_box(mut fb, c, d.x, d.y + 2.6, d.w, d.h - 1.0, r, dark, 0.34)
     lit_box(mut fb, c, d.x, y, d.w, d.h - 1.0, r, shade(tone, 0.07 + hover * 0.09, dark), shade(tone, -0.05 - press * 0.05, dark), 0.26)
 }
@@ -300,7 +303,7 @@ fn Panel.draw_piece(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece, tele: 
             let ink = if is_pale(c.skin) { z.ink } else { z.board_ink }
             if on || hover > 0.05 { fill_box(mut fb, c, d.x, d.y, d.w, d.h, 6.0, if is_pale(c.skin) { WHITE } else { z.cells[0] }, if on { 1.0 } else { hover * 0.5 }) }
             fill_box(mut fb, c, d.x + 4.0, d.y + 5.0, 3.6 + light * 2.0, 10.4, 1.8, tone, a)
-            text(mut fb, c, LANE_NAMES[k], d.x + 11.5, d.y + 12.7, if k == 4 { 4.6 } else { 5.5 }, 1.12, ink, a)
+            text(mut fb, c, LANE_NAMES[k], d.x + 11.5, d.y + 12.7, if k == 4 || k == 5 && c.skin == MOD { 4.6 } else { 5.5 }, 1.12, ink, a)
         }
         .Mute | .Solo => {
             let mute = d.bit is .Mute
@@ -330,7 +333,7 @@ fn Panel.draw_piece(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece, tele: 
             let ink = if on { lit_ink } else { z.key_ink }
             text_mid(mut fb, c, PART_NAMES[k], mx, my + 2.0 + press, 9.4, 2.1, ink, 1.0)
             // full, and playing
-            if playing { fill_circle(mut fb, c, mx, d.y + d.h - 7.0 + press, 3.4, if on { lit_ink } else if c.skin == GILT { COPPER } else { hot }, 1.0) } else if p.filled(d.index) { fill_circle(mut fb, c, mx, d.y + d.h - 7.0 + press, 1.7, ink, 0.6) }
+            if playing { fill_circle(mut fb, c, mx, d.y + d.h - 7.0 + press, 3.4, if on { lit_ink } else if c.skin == GILT { COPPER } else if c.skin == MOD { z.key_ink } else { hot }, 1.0) } else if p.filled(d.index) { fill_circle(mut fb, c, mx, d.y + d.h - 7.0 + press, 1.7, ink, 0.6) }
         }
         .Chain => {
             let on = p.deep[B_CHAIN] >= 0.5
@@ -404,6 +407,13 @@ fn Panel.draw_piece(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece, tele: 
 
 /// Only the edge of a box.
 fn frame_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, col: Rgb, a: f32) {
+    if c.px > 0 {
+        let e = width * 0.5
+        mod_box(mut fb, c, x - e, y - e, w + width, width, col, a)
+        mod_box(mut fb, c, x - e, y + h - e, w + width, width, col, a)
+        mod_box(mut fb, c, x - e, y + e, width, h - width, col, a)
+        return mod_box(mut fb, c, x + w - e, y + e, width, h - width, col, a)
+    }
     let s = c.s
     paint(mut fb, c, x - width, y - width, x + w + width, y + h + width) { px, py =>
         let d = box_distance(px, py, x + w * 0.5, y + h * 0.5, w * 0.5, h * 0.5, r)
@@ -529,26 +539,28 @@ fn Panel.draw_drum_dial(p: Panel, mut fb: [u32], c: Canvas, i: u64, d: Piece) {
     let v = p.pads.shown[i]
     let x = d.x + d.w * 0.5
     let y = d.y + 21.0
-    // an arc from seven o'clock to five; what has a middle grows from there
-    let from = if voice && d.index > 0 && d.index < 5 { 0.5 } else { 0.0 }
-    let lo = std.f32.min(v, from)
-    let hi = std.f32.max(v, from)
-    let track = z.board_ink
-    paint(mut fb, c, x - 20.0, y - 20.0, x + 20.0, y + 20.0) { px, py =>
-        let lx = px - x
-        let ly = py - y
-        let r = length(lx, ly)
-        let t = std.f32.atan2(lx, -ly) / 6.2831853
-        let at = (t + 0.375) / 0.75
-        let ring = cover((r - 17.6).abs() - 1.4, s)
-        if at < -0.012 || at > 1.012 { (track, 0.0) } else if at >= lo - 0.012 && at <= hi + 0.012 { (tone, ring) } else { (track, ring * 0.17) }
+    if c.skin == MOD { mod_dial(mut fb, c, x, y, 18.0, v, tone, hover, press) } else {
+        // an arc from seven o'clock to five; what has a middle grows from there
+        let from = if voice && d.index > 0 && d.index < 5 { 0.5 } else { 0.0 }
+        let lo = std.f32.min(v, from)
+        let hi = std.f32.max(v, from)
+        let track = z.board_ink
+        paint(mut fb, c, x - 20.0, y - 20.0, x + 20.0, y + 20.0) { px, py =>
+            let lx = px - x
+            let ly = py - y
+            let r = length(lx, ly)
+            let t = std.f32.atan2(lx, -ly) / 6.2831853
+            let at = (t + 0.375) / 0.75
+            let ring = cover((r - 17.6).abs() - 1.4, s)
+            if at < -0.012 || at > 1.012 { (track, 0.0) } else if at >= lo - 0.012 && at <= hi + 0.012 { (tone, ring) } else { (track, ring * 0.17) }
+        }
+        fill_circle(mut fb, c, x, y + 2.2, 13.4, dark, 0.3)
+        draw_disc(mut fb, c, x, y, 13.4 - press * 0.5, z.key, hover)
+        let turn = (v * 0.75 - 0.375)
+        let dx = sin_turn(turn)
+        let dy = -sin_turn(turn + 0.25)
+        line(mut fb, c, x + dx * 5.6, y + dy * 5.6, x + dx * 10.4, y + dy * 10.4, 2.6, if voice { shade(tone, -0.1, dark) } else if c.skin == GILT { z.key_ink } else { tone }, 1.0)
     }
-    fill_circle(mut fb, c, x, y + 2.2, 13.4, dark, 0.3)
-    draw_disc(mut fb, c, x, y, 13.4 - press * 0.5, z.key, hover)
-    let turn = (v * 0.75 - 0.375)
-    let dx = sin_turn(turn)
-    let dy = -sin_turn(turn + 0.25)
-    line(mut fb, c, x + dx * 5.6, y + dy * 5.6, x + dx * 10.4, y + dy * 10.4, 2.6, if voice { shade(tone, -0.1, dark) } else if c.skin == GILT { z.key_ink } else { tone }, 1.0)
     let name: view str = if voice { LANE_KNOBS[d.index.to_u64()] } else { BUS_NAMES[(d.index - 8).to_u64()] }
     text_mid(mut fb, c, name, x, d.y + 52.0, if text_width(name, 5.4) > 41.0 { 4.9 } else { 5.4 }, 1.15, z.board_ink, 0.75 + hover * 0.25)
 }
@@ -653,15 +665,15 @@ fn Panel.draw_drum_screen(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
         let a = unit((1.5 - since) * 6.0)
         let lane = if id >= B_DRUMS { p.pads.lane } else { -1 }
         let tone = if lane >= 0 { lane_tone(u, lane) } else { z.hot }
-        name.draw(mut fb, c, 264.0, 150.0, 7.0, 1.45, z.soft, a)
-        v.draw(mut fb, c, 263.0, 185.0, 16.0, 3.3, z.light, a)
+        name.draw_left(mut fb, c, 264.0, 150.0, 7.0, 1.45, z.soft, a)
+        v.draw_left(mut fb, c, 263.0, 185.0, 16.0, 3.3, z.light, a)
         fill_box(mut fb, c, 264.0, 196.0, 324.0, 4.0, 2.0, z.light, 0.12 * a)
         fill_box(mut fb, c, 264.0, 196.0, std.f32.max(324.0 * p.deep[id], 4.0), 4.0, 2.0, tone, a)
     } else {
         let hosted = tele[6] > 0.5 && tele[5] > 10.0
         let l = label()
         l.number((if hosted { std.f32.floor(tele[5] + 0.5) } else { knob_bpm(p.params[P_BPM]) }).to_i32())
-        l.draw(mut fb, c, 263.0, 182.0, 28.0, 5.2, z.light, 1.0)
+        l.draw_left(mut fb, c, 263.0, 182.0, 28.0, 5.2, z.light, 1.0)
         text(mut fb, c, if hosted { "bpm, host" } else { "bpm" }, 264.0, 199.0, 6.0, 1.25, dim, 0.9)
         let part = if on { std.num.clamp(tele[438].to_i32(), 0, 7) } else { p.part() }
         text(mut fb, c, PART_NAMES[part.to_u64()], 420.0, 182.0, 28.0, 5.2, z.warm, 1.0)
@@ -755,7 +767,7 @@ fn Panel.drum_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: 
         let r = p.menu_part(c)
         restore(mut fb, back, r)
         if p.open == MENU { p.draw_menu(mut fb, r) } else { p.draw_settings(mut fb, c) }
-        if p.skin == DX { draw_crystals(mut fb, r.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0)) }
+        glass_filter(mut fb, r.clip(SHEET_X + 2.0, SHEET_Y + 2.0, SHEET_W - 4.0, SHEET_H - 4.0), p.skin)
         if p.open == MENU { p.draw_coats(mut fb, r) }
         p.stale = 0
         return grow_rects(mut rects, count, r)
@@ -763,7 +775,7 @@ fn Panel.drum_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: 
     let r = c.clip(SCREEN_X, SCREEN_Y, SCREEN_W, SCREEN_H)
     restore(mut fb, back, r)
     p.draw_drum_screen(mut fb, r, tele)
-    if p.skin == DX { draw_crystals(mut fb, c.clip(SCREEN_X + 6.0, SCREEN_Y + 6.0, SCREEN_W - 12.0, SCREEN_H - 12.0)) }
+    glass_filter(mut fb, c.clip(SCREEN_X + 6.0, SCREEN_Y + 6.0, SCREEN_W - 12.0, SCREEN_H - 12.0), p.skin)
     grow_rects(mut rects, count, r)
 }
 
