@@ -1023,6 +1023,66 @@ static Steinberg_Vst_IEditControllerVtbl CONTROLLER = {
     controller_value, controller_plain, controller_normal, controller_get, controller_set, controller_handler, controller_view,
 };
 
+// ---- the song as sound
+
+enum { F_BOOK = 2, F_SONG = 5, F_WAVE = 6, F_PARTS = 7, WAVE_RATE = 48000, WAVE_HEAD = 44 };
+
+// A thread of its own writes the sound to the disk, far faster than it would play, while the window
+// and the host go on.
+typedef struct Making {
+    Worker *worker;
+    atomic_bool stop, over, good;
+    _Atomic float done;
+    int parts;
+    char path[PATH_ROOM];
+    float values[SLOTS];
+} Making;
+
+// Writes one file: all of the song, or one of its four parts.
+static bool make_file(Making *m, drip_Bounce *b, int only, const char *path) {
+    char aside[PATH_ROOM + 32];
+    unsigned char out[1 << 14] = {0};
+    memset(b, 0, sizeof *b); // it starts from nothing, and the part before left its echoes
+    if (!drip_bounce_begin(b, WAVE_RATE, m->values, SLOTS, only)) return false;
+    FILE *f = file_begin(path, aside);
+    if (!f) return false;
+    uint64_t length = 0;
+    bool good = fwrite(out, 1, WAVE_HEAD, f) == WAVE_HEAD;
+    for (size_t n; good && (n = drip_bounce_step(b, out, sizeof out)) > 0;) {
+        good = fwrite(out, 1, n, f) == n && !atomic_load(&m->stop) && length + n < UINT32_MAX - WAVE_HEAD;
+        length += n;
+        float part = drip_bounce_progress(b);
+        atomic_store(&m->done, m->parts ? ((float)only + part) / 4 : part);
+    }
+    drip_wave_head((uint32_t)length, WAVE_RATE, out, WAVE_HEAD);
+    good = good && fseek(f, 0, SEEK_SET) == 0 && fwrite(out, 1, WAVE_HEAD, f) == WAVE_HEAD;
+    return file_end(f, aside, path, good);
+}
+
+static void make(void *making) {
+    Making *m = making;
+#if defined(__SSE__) || defined(_M_X64)
+    _mm_setcsr(_mm_getcsr() | 0x8040); // as in `processor_process`
+#elif defined(__aarch64__)
+    uint64_t was;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(was));
+    __asm__ volatile("msr fpcr, %0" : : "r"(was | (1ull << 24)));
+#endif
+    drip_Bounce *b = calloc(1, sizeof *b);
+    bool good = b != NULL;
+    if (good && !m->parts) good = make_file(m, b, -1, m->path);
+    for (int i = 0; good && m->parts && i < 4; i++) {
+        static const char *const NAMES[4] = {"beat", "bass", "chords", "you"};
+        char path[PATH_ROOM + 32];
+        snprintf(path, sizeof path, "%s %s.wav", m->path, NAMES[i]);
+        for (int k = 2; file_exists(path) && k < 100; k++) snprintf(path, sizeof path, "%s %s %d.wav", m->path, NAMES[i], k); // nobody was asked about these
+        good = strlen(path) < PATH_ROOM && !file_exists(path) && make_file(m, b, i, path);
+    }
+    free(b);
+    atomic_store(&m->good, good);
+    atomic_store(&m->over, true);
+}
+
 // ---- the window
 
 struct Editor {
@@ -1047,6 +1107,7 @@ struct Editor {
     unsigned long long book;   // how that file was then
     unsigned char *base;       // and what was in it
     size_t base_length;
+    Making *making;            // the song on its way to become sound, or NULL
     bool broken, unsaved;      // nobody can read that file; it still has to be written
 };
 
@@ -1073,8 +1134,6 @@ static void unsaved(Steinberg_Vst_IComponentHandler *h) {
 }
 
 // ---- files
-
-enum { F_BOOK = 2 };
 
 // What the panel writes in a file of that kind, or NULL. Free it.
 static unsigned char *give(Editor *e, int kind, size_t *length) {
@@ -1156,11 +1215,67 @@ static void drag_out(Editor *e, int kind) {
     free(bytes);
 }
 
+// A link to the page with the whole song in it. Nothing is sent anywhere until somebody opens it.
+static void copy_link(Editor *e) {
+    static const char PAGE[] = "https://jondot.github.io/dripsynth/#s=";
+    static const char SIGNS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    size_t n;
+    unsigned char *bytes = give(e, F_SONG, &n);
+    char *text = bytes ? malloc(sizeof PAGE + n * 4 / 3 + 4) : NULL;
+    if (text) {
+        strcpy(text, PAGE);
+        char *out = text + sizeof PAGE - 1;
+        for (size_t i = 0; i < n; i += 3) {
+            uint32_t v = (uint32_t)bytes[i] << 16 | (i + 1 < n ? (uint32_t)bytes[i + 1] << 8 : 0) | (i + 2 < n ? bytes[i + 2] : 0);
+            for (size_t k = 0; k < 4 && k < n - i + 1; k++) *out++ = SIGNS[v >> (18 - 6 * k) & 63];
+        }
+        *out = 0;
+    }
+    drip_panel_told(&e->panel, 2, text && e->window && window_copy(e->window, text) ? 1 : 0);
+    free(text);
+    free(bytes);
+}
+
+static void making_end(Editor *e) {
+    if (!e->making) return;
+    atomic_store(&e->making->stop, true);
+    worker_wait(e->making->worker);
+    free(e->making);
+    e->making = NULL;
+}
+
+static void making_begin(Editor *e, int kind, const char *path) {
+    making_end(e);
+    Making *m = calloc(1, sizeof *m);
+    if (!m) return;
+    m->parts = kind == F_PARTS;
+    // The four parts get their names after this one, and not every system adds the ending.
+    size_t n = strlen(path);
+    const char *end = n > 4 ? path + n - 4 : "";
+    bool ends = strcmp(end, ".wav") == 0 || strcmp(end, ".WAV") == 0;
+    snprintf(m->path, sizeof m->path, "%.*s%s", (int)(m->parts && ends ? n - 4 : n), path, !m->parts && !ends ? ".wav" : "");
+    // That name is not the one that the system asked about.
+    if (!m->parts && !ends && file_exists(m->path)) snprintf(m->path, sizeof m->path, "%s", path);
+    for (int i = 0; i < SLOTS; i++) m->values[i] = atomic_load(&e->drip->values[i]);
+    drip_panel_told(&e->panel, 3, m->parts ? 2 : 1);
+    if ((m->worker = worker_begin(make, m)) != NULL) { e->making = m; return; }
+    free(m);
+    drip_panel_told(&e->panel, 1, -1);
+}
+
+static void making_look(Editor *e) {
+    Making *m = e->making;
+    if (!m) return;
+    if (!atomic_load(&m->over)) { drip_panel_told(&e->panel, 1, atomic_load(&m->done)); return; }
+    drip_panel_told(&e->panel, 1, atomic_load(&m->good) ? 2 : -1);
+    making_end(e);
+}
+
 // Passes what happened on the panel to the host and to the sound.
 static void editor_drain(Editor *e) {
     Drip *d = e->drip;
     Steinberg_Vst_IComponentHandler *h = d->handler;
-    bool quiet = false, book = false; // whether something changed that a host can't automate
+    bool link = false, quiet = false, book = false; // whether something changed that a host can't automate
     int drag = 0;
     float out[2];
     for (int kind; (kind = drip_panel_poll(&e->panel, out, 2)) != 0;) {
@@ -1180,6 +1295,11 @@ static void editor_drain(Editor *e) {
         if (kind == 11) e->wish = 1;
         if (kind == 12) e->wish = 1 + id;
         if (kind == 13) drag = id;
+        if (kind == 18) link = true;
+        if (kind == 19) {
+            making_end(e);
+            if (id) e->wish = 1 + (id == 2 ? F_PARTS : F_WAVE), drip_panel_told(&e->panel, 3, 0); // it begins when we know where it goes
+        }
         if (kind == 14) book = true;
         int slot = kind == 1 || kind == 4 || kind == 5 ? id : kind == 10 || kind == 15 || kind == 16 ? id + PARAMS : -1;
         if (id < 0 || slot < 0 || slot >= (kind < 10 ? PARAMS : SLOTS)) continue;
@@ -1200,18 +1320,23 @@ static void editor_drain(Editor *e) {
     }
     if (quiet) unsaved(h);
     if (book) book_save(e);
+    if (link) copy_link(e);
     if (drag && e->window) drag_out(e, drag);
     // The system's window for files would swallow the letting go of the button.
     if (e->wish && !e->pressed && e->window) {
         int kind = e->wish - 1;
         char name[64] = "";
         e->wish = 0;
-        if (kind) file_name(e, kind, name);
+        if (kind) file_name(e, kind == F_PARTS ? F_WAVE : kind, name);
         window_ask(e->window, kind, name);
     }
 }
 
 void editor_file(Editor *e, int kind, const char *path) {
+    if (kind == F_WAVE || kind == F_PARTS) {
+        making_begin(e, kind, path);
+        return;
+    }
     size_t n;
     unsigned char *bytes = kind ? give(e, kind, &n) : file_read(path, &n);
     if (bytes && kind) {
@@ -1275,6 +1400,7 @@ Drawn editor_tick(Editor *e) {
         atomic_flag_clear_explicit(&d->looking, memory_order_release);
     }
     editor_hear(e);
+    making_look(e);
     if (atomic_load(&d->active)) drip_panel_answered(&e->panel); // `answer` does it, at the right moment
     size_t n = (size_t)e->w * (size_t)e->h;
     int count = drip_panel_frame(&e->panel, e->front, n, e->back, n, e->w, e->h, (float)(dt > 0.05 ? 0.05 : dt < 0 ? 0 : dt), e->telemetry, TELEMETRY, e->rects, RECTS);
@@ -1337,6 +1463,7 @@ static uint32_t editor_release(Editor *e) {
     uint32_t left = atomic_fetch_sub(&e->refs, 1) - 1;
     if (left == 0) {
         view_shut(e);
+        making_end(e); // the host may take our code away after this
         if (e->unsaved) book_save(e);
         if (e->drip->editor == e) e->drip->editor = NULL;
         drip_release(e->drip);
@@ -1481,6 +1608,7 @@ static struct Steinberg_IPlugView *CALL controller_view(void *p, Steinberg_FIDSt
     editor_skin(e, atomic_load(&d->skin));
     for (int i = 0; i < SETTINGS; i++) editor_rule(e, i, atomic_load(&d->rules[i]));
     drip_panel_link(&e->panel, 0, 0, 0);
+    drip_panel_told(&e->panel, 0, 3); // there is a clipboard, and a thread for sound
     d->editor = e;
     return (struct Steinberg_IPlugView *)&e->view;
 }

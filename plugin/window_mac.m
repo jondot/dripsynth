@@ -154,7 +154,7 @@ static void point(DripSynthEditorView_1 *v, int kind, NSEvent *e, double delta) 
 - (BOOL)panel:(id)sender shouldEnableURL:(NSURL *)url {
     (void)sender;
     const char *end = [[[url pathExtension] lowercaseString] UTF8String];
-    return [url hasDirectoryPath] || (end && (strcmp(end, "syx") == 0 || strcmp(end, "drip") == 0));
+    return [url hasDirectoryPath] || (end && (strcmp(end, "syx") == 0 || strcmp(end, "drip") == 0 || strcmp(end, "dripsong") == 0));
 }
 
 - (void)dealloc {
@@ -203,6 +203,13 @@ void window_ask(Pane *w, int kind, const char *name) {
         v->asking = NO;
         if (answer == NSModalResponseOK && v->editor) editor_file(v->editor, 0, [[panel URL] fileSystemRepresentation]);
     }];
+}
+
+int window_copy(Pane *w, const char *text) {
+    (void)w;
+    NSPasteboard *board = [NSPasteboard generalPasteboard];
+    [board clearContents];
+    return [board setString:[NSString stringWithUTF8String:text] forType:NSPasteboardTypeString];
 }
 
 void window_drag(Pane *w, const char *path) {

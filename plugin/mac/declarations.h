@@ -55,6 +55,7 @@ typedef NSInteger NSModalResponse;
 @class NSString, NSDictionary, NSWindow, NSView, NSPasteboard, NSImage, NSDraggingSession;
 extern NSString *const NSRunLoopCommonModes;
 extern NSString *const NSPasteboardTypeFileURL;
+extern NSString *const NSPasteboardTypeString;
 
 __attribute__((objc_root_class))
 @interface NSObject {
@@ -92,6 +93,9 @@ __attribute__((objc_root_class))
 @end
 
 @interface NSPasteboard : NSObject
++ (NSPasteboard *)generalPasteboard;
+- (NSInteger)clearContents;
+- (BOOL)setString:(NSString *)text forType:(NSString *)type;
 - (BOOL)canReadObjectForClasses:(NSArray *)classes options:(NSDictionary *)options;
 - (NSArray *)readObjectsForClasses:(NSArray *)classes options:(NSDictionary *)options;
 @end

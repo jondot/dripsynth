@@ -7,6 +7,8 @@
 
 enum { BIGGEST = 16 << 20 }; // far more than any file of sounds has
 
+enum { WORKER_STACK = 4 << 20 }; // some systems give a thread very little
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -35,6 +37,7 @@ static bool home(char out[PATH_ROOM]) {
 }
 #define stat _stat64
 #else
+#include <pthread.h>
 #include <unistd.h>
 
 static FILE *open_file(const char *path, bool write) { return fopen(path, write ? "wb" : "rb"); }
@@ -97,6 +100,19 @@ bool file_replace(const char *path, const void *bytes, size_t length) {
     return false;
 }
 
+FILE *file_begin(const char *path, char aside[PATH_ROOM + 32]) {
+    snprintf(aside, PATH_ROOM + 32, "%s.%lu", path, process());
+    return file_exists(aside) ? NULL : open_file(aside, true);
+}
+
+bool file_end(FILE *f, const char *aside, const char *path, bool good) {
+    good = fflush(f) == 0 && !ferror(f) && good;
+    good = fclose(f) == 0 && good;
+    if (good && move(aside, path)) return true;
+    file_remove(aside);
+    return false;
+}
+
 bool file_exists(const char *path) { struct stat s; return look(path, &s); }
 bool file_move(const char *path, const char *to) { return !file_exists(to) && move(path, to); }
 
@@ -126,4 +142,43 @@ bool file_own(char out[PATH_ROOM], const char *folder, const char *name) {
         make_folder(at);
     }
     return snprintf(out, PATH_ROOM, "%s/%s", at, name) < PATH_ROOM;
+}
+
+struct Worker {
+    void (*work)(void *);
+    void *with;
+#ifdef _WIN32
+    HANDLE thread;
+#else
+    pthread_t thread;
+#endif
+};
+
+#ifdef _WIN32
+static DWORD WINAPI worker(void *p) { Worker *w = p; w->work(w->with); return 0; }
+static bool worker_start(Worker *w) {
+    w->thread = CreateThread(NULL, WORKER_STACK, worker, w, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    return w->thread != NULL;
+}
+void worker_wait(Worker *w) { WaitForSingleObject(w->thread, INFINITE); CloseHandle(w->thread); free(w); }
+#else
+static void *worker(void *p) { Worker *w = p; w->work(w->with); return NULL; }
+static bool worker_start(Worker *w) {
+    pthread_attr_t how;
+    if (pthread_attr_init(&how) != 0) return false;
+    pthread_attr_setstacksize(&how, WORKER_STACK);
+    bool runs = pthread_create(&w->thread, &how, worker, w) == 0;
+    pthread_attr_destroy(&how);
+    return runs;
+}
+void worker_wait(Worker *w) { pthread_join(w->thread, NULL); free(w); }
+#endif
+
+Worker *worker_begin(void (*work)(void *), void *with) {
+    Worker *w = calloc(1, sizeof *w);
+    if (!w) return NULL;
+    w->work = work, w->with = with;
+    if (worker_start(w)) return w;
+    free(w);
+    return NULL;
 }
