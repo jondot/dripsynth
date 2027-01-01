@@ -457,7 +457,7 @@ fn Panel.song_watch(mut p: Panel, tele: [f32], step: f32) {
 pub fn Panel.song_going(p: Panel, tele: [f32]) -> bool { p.track_going() && tele[4] > 0.5 }
 
 /// The row of a place from which play starts.
-fn Panel.song_row(p: Panel) -> i32 { if p.tk.view == V_BLOCKS && p.tk.blocks.zoom == 1 { p.tk.blocks.half * 32 } else { 0 } }
+fn Panel.song_row(p: Panel) -> i32 { if p.tk.view == V_ROLL { p.roll_row() } else if p.tk.view == V_BLOCKS && p.tk.blocks.zoom == 1 { p.tk.blocks.half * 32 } else { 0 } }
 
 /// A note that you played, or let go of with `loud` 0: the place in the song and the row, and whether the song plays.
 fn Panel.track_hear(mut p: Panel, x: i32) {

@@ -68,6 +68,12 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         46 => track_wild(mut p, seed)
         47 => blocks_change(mut p)
         48 => blocks_song(mut p)
+        50 => roll_edits(mut p)
+        51 => view_wild(mut p, seed, V_ROLL)
+        52 => roll_plays(mut p)
+        53 => line_draws(mut p)
+        54 => view_wild(mut p, seed, V_LINE)
+        55 => line_bends(mut p)
         _ => { assert false }
     }
 }

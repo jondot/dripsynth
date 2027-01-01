@@ -1,0 +1,132 @@
+/// Tests for the paper roll.
+namespace drip
+
+test "a hole goes in, moves, grows and goes, one step back for each" { provide { std.Unsafe } { provide { Room } { with_panel(50, 0u64) } } }
+test "wild hands do the roll no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(51, seed) } } }
+test "what you play stays on the paper, as long as you held it" { provide { std.Unsafe } { provide { Room } { with_panel(52, 0u64) } } }
+
+fn open_roll(mut p: Panel) {
+    new_song(mut p)
+    tap_song(mut p, SG_TAB + V_ROLL)
+    assert p.tk.view == V_ROLL
+    p.roll_go(40.0, false)
+}
+
+fn same_cells(p: Panel, before: [f32; 13848]) -> bool {
+    for i in TK_CELL..TK_LANES { if p.deep[i] != before[i] { return false } }
+    true
+}
+
+/// The middle of a row on the paper, above a key.
+fn paper_at(p: Panel, semi: i32, row: i32) -> (f32, f32) { (roll_x(p.skin, semi), RL_FLOOR - (p.tk.roll.at - row.to_f32() - 0.5) * RL_ROW) }
+
+fn roll_edits(mut p: Panel) {
+    open_roll(mut p)
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    for who in 0i32..4 {
+        tap_tray(mut p, who)
+        song_rest(mut p, tele)
+        p.roll_go(40.0, false)
+        assert p.tk.who == who
+        let before = p.deep
+        let list = [NO_HOLE; 420]
+        let semi = [7i32, 7, 7, 7][who.to_u64()]
+        let (x, y) = paper_at(p, semi, 8)
+        p.time += 0.5
+        click(mut p, x, y)
+        assert p.holes(who.to_u64(), false, mut list) == 1
+        let h = list[0]
+        assert h.row == 8 && h.s.note > 1
+        if who == 0 {
+            tap_song(mut p, SG_UNDO)
+            assert same_cells(p, before)
+            continue
+        }
+        // its end, then to another key
+        let (ex, ey) = paper_at(p, semi, 8 + h.long - 1)
+        pull(mut p, ex, ey + 2.0, ex, ey + 2.0 + RL_ROW * 4.0)
+        assert p.holes(who.to_u64(), false, mut list) == 1
+        assert list[0].long == h.long + 4 && list[0].s.note == h.s.note
+        let (mx, _) = paper_at(p, semi + 2, 8)
+        pull(mut p, x, y, mx, y)
+        assert p.holes(who.to_u64(), false, mut list) == 1
+        assert list[0].long == h.long + 4 && list[0].s.note != h.s.note
+        let moved = p.deep
+        // a tap takes it away
+        p.time += 0.5
+        click(mut p, mx, y)
+        assert p.holes(who.to_u64(), false, mut list) == 0
+        tap_song(mut p, SG_UNDO)
+        assert same_cells(p, moved)
+        tap_song(mut p, SG_UNDO)
+        assert p.holes(who.to_u64(), false, mut list) == 1 && list[0].s.note == h.s.note && list[0].long == h.long + 4
+        tap_song(mut p, SG_UNDO)
+        assert p.holes(who.to_u64(), false, mut list) == 1 && list[0].long == h.long
+        tap_song(mut p, SG_UNDO)
+        assert same_cells(p, before)
+    }
+}
+
+fn roll_plays(mut p: Panel) {
+    open_roll(mut p)
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    tele[4] = 1.0
+    tele[5] = 120.0
+    tap_tray(mut p, 3)
+    p.track_watch(tele, 0.02)
+    let before = p.deep
+    hear_note(mut p, mut tele, 64, 13, 4)
+    hear_note(mut p, mut tele, 64, 0, 9)
+    hear_note(mut p, mut tele, 67, 9, 12)
+    hear_note(mut p, mut tele, 67, 0, 14)
+    let list = [NO_HOLE; 420]
+    assert p.holes(3, false, mut list) == 2
+    assert list[0].row == 4 && list[0].long == 5 && list[0].s.note == 66 && list[0].s.vol == 13
+    assert list[1].row == 12 && list[1].long == 2 && list[1].s.note == 69 && list[1].s.vol == 9
+    assert p.punches() == 0
+    tap_song(mut p, SG_UNDO)
+    assert p.holes(3, false, mut list) == 1
+    tap_song(mut p, SG_UNDO)
+    assert same_cells(p, before)
+}
+
+/// Any pointer, key and news from the engine, in one view.
+fn view_wild(mut p: Panel, seed: u64, view: i32) {
+    open_track(mut p)
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    let tele = [0.0f32; 480]
+    let out = [0.0f32; 8]
+    for i in 0..500 {
+        if p.open != TRACKER {
+            p.track_mode(true)
+            p.open_tracker()
+        }
+        if p.tk.view != view { tap_song(mut p, SG_TAB + view) }
+        let x = 50.0 + (next(mut s) % 1100).to_f32()
+        let y = 86.0 + (next(mut s) % 460).to_f32()
+        p.time += 0.02
+        p.pointer((next(mut s) % 5).to_i32(), x, y, (next(mut s) % 9).to_f32() - 4.0, 0)
+        if i % 7 == 0 { p.key((next(mut s) % 128).to_i32(), (next(mut s) % 2).to_i32()) }
+        if i % 40 == 0 { tap_song(mut p, if next(mut s) % 2 == 0 { SG_UNDO } else { SG_REDO }) }
+        tele[T_BAND] = 2.0
+        tele[4] = (i / 50 % 2).to_f32()
+        tele[5] = 120.0
+        for k in 1..12 { tele[T_BAND + k] = (next(mut s) % 90).to_f32() - 9.0 }
+        if i % 4 == 0 { tele[T_BAND + 12] = (next(mut s) % 20).to_f32() }
+        for k in 13..21 { tele[T_BAND + k] = (next(mut s) % 8388608).to_f32() }
+        p.track_watch(tele, 0.02)
+        if i % 10 == 0 { wait_frames(mut p, 1) }
+        count_events(mut p, 0)
+        assert p.tk.page >= 0 && p.tk.page < 16 && p.tk.who >= 0 && p.tk.who < 4 && p.tk.order >= 0 && p.tk.order < 32
+        assert p.tk.roll.at >= 0.0 && p.tk.roll.at <= 2100.0
+    }
+    for i in TK_MODE..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+    // all fingers up and the song stopped: nothing is held
+    p.pointer(2, 600.0, 300.0, 0.0, 0)
+    tele[4] = 0.0
+    song_rest(mut p, tele)
+    if p.tk.view == view { tap_song(mut p, SG_TAB + V_BLOCKS) }
+    assert p.punches() == 0 && p.tk.roll.hold == RH_NONE && !p.tk.line.hold
+}
