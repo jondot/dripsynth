@@ -1,25 +1,812 @@
-/// The line view of the song.
+/// The tune of one place as a line of light. You draw it with a finger: higher is higher, slow is
+/// loud, a wiggle shakes, a big jump slides. Notes of the song's chords and key come out of it.
 namespace drip
 
+/// Where the line lies on the glass.
+const LN_X: f32 = 108.0
+const LN_W: f32 = 1020.0
+const LN_TOP: f32 = 136.0
+const LN_LOW: f32 = 422.0
+/// The places of the song, below it.
+const LN_STRIP: f32 = 448.0
+/// Points of a line: four to a row, and one where it ends.
+const LN_POINTS: u64 = 257
+/// Where the drums lie in a line, which has 0 where it rests.
+const LN_DRUM: f32 = 10.0
+/// How long the light lasts behind the song.
+const LN_TAIL: f32 = 120.0
+
+const FEEL_WORDS: [str; 4] = ["long", "even", "skip", "busy"]
+/// The rows of a bar on which a note starts, one bit each.
+const FEEL_ROWS: [i32; 4] = [0x1, 0x1111, 0x1449, 0xDDDD]
+/// How low and how high each of them draws.
+const LN_FROM: [f32; 4] = [10.0, 33.0, 60.0, 60.0]
+const LN_TO: [f32; 4] = [17.0, 57.0, 88.0, 91.0]
+
 @repr(C)
-struct Line { over: i32 }
+struct Line {
+    /// How high, and how loud, for each of the four; what is drawn by hand; and the notes it stands for.
+    y: [f32; 1028],
+    w: [f32; 1028],
+    hand: [f32; 1028],
+    sum: [i32; 4],
+    from: [f32; 4],
+    to: [f32; 4],
+    feel: [i32; 4],
+    round: i32,
+    place: i32,
+    who: i32,
+    hold: bool,
+    moved: bool,
+    a: i32,
+    b: i32,
+    i: i32,
+    m: f32,
+    at: f32,
+    loud: f32,
+    said: i32,
+    x0: f32,
+    /// What to paint again, as points.
+    wet_a: i32,
+    wet_b: i32,
+    pop: f32,
+    pop_a: i32,
+    pop_b: i32,
+    /// Where the song is and was, and how high each friend stands.
+    head: f32,
+    was: f32,
+    stand: [f32; 4],
+    walk: bool,
+    going: bool,
+}
 
-fn Panel.line_open(mut p: Panel) { p.track_put(TK_LOOP, 0.0) }
+// ---- where things lie
 
-fn Panel.line_shut(mut p: Panel) {}
+fn Panel.line_rows(p: Panel) -> i32 { std.num.max(p.place_rows(p.tk.order), 1) }
 
-fn Panel.line_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, live: bool) {}
+fn Panel.line_x(p: Panel, i: f32) -> f32 { LN_X + i / (p.line_rows() * 4).to_f32() * LN_W }
 
-fn Panel.line_watch(mut p: Panel, tele: [f32], step: f32) {}
+fn Panel.line_y(p: Panel, part: u64, v: f32) -> f32 {
+    // who you are fills the glass, the others stand where they sound
+    let (from, to) = if part == p.tk.who.to_u64() || part == PART_BEAT { (p.tk.line.from[part], p.tk.line.to[part]) } else { (30.0f32, 98.0f32) }
+    LN_LOW - std.f32.clamp((v - from) / (to - from), -0.06, 1.06) * (LN_LOW - LN_TOP)
+}
 
-fn Panel.line_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {}
+/// The track that has the line of a part. What you draw for the octopus runs over its chords.
+fn Panel.line_track(p: Panel, page: i32, part: u64) -> u64 {
+    if part != PART_CHORDS { return PART_MAIN[part] }
+    for r in 0i32..64 { if spot_at(p.deep, page, r, 7).note > 1 { return 7 } }
+    chord_track(p.deep, page)
+}
 
-fn Panel.line_tray(p: Panel, k: i32) -> Place { NO_SPOT }
+/// How high a note lies in its line.
+fn jot_high(part: u64, s: Jot) -> f32 {
+    if part == PART_BEAT { return LN_DRUM + drum_row(s.note - 2).to_f32() }
+    if s.fx != FX_CHORD { return (s.note - 2).to_f32() }
+    let notes = [0i32; 4]
+    let n = shape_notes(s.note - 2, s.num, mut notes)
+    let top = s.note - 2
+    for i in 0..n { top = std.num.max(top, notes[i]) }
+    top.to_f32()
+}
 
-fn Panel.line_press(mut p: Panel, k: i32) {}
+fn jot_loud(s: Jot) -> f32 { unit(((if s.vol == 0 { 12 } else { s.vol }) - 6).to_f32() / 9.0) }
 
-fn Panel.draw_line_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {}
+/// A number for all that a part plays at this place.
+fn Panel.line_sum(p: Panel, part: u64) -> i32 {
+    let page = lane_page(p.deep, p.tk.order, part)
+    let n = (p.tk.order * 131 + page + 1) * 64 + p.line_rows()
+    if page < 0 { return n }
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 {
+        let v = (p.deep[spot_id(page, r, t)] * 16777215.0).to_i32()
+        n = (n * 31 + v % 1000003) % 60000011
+    } }
+    n
+}
 
-fn Panel.draw_line(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+/// Bends a line through the notes of a part.
+fn Panel.line_read(mut p: Panel, part: u64) {
+    let base = part * LN_POINTS
+    for i in base..base + LN_POINTS {
+        p.tk.line.y[i] = 0.0
+        p.tk.line.w[i] = 0.5
+        p.tk.line.hand[i] = 0.0
+    }
+    p.tk.line.from[part] = LN_FROM[part]
+    p.tk.line.to[part] = LN_TO[part]
+    let page = lane_page(p.deep, p.tk.order, part)
+    if page < 0 || part == PART_BEAT { return }
+    let rows = p.line_rows()
+    let t = p.line_track(page, part)
+    let r = 0i32
+    while r < rows {
+        let s = spot_at(p.deep, page, r, t)
+        let next = r + 1
+        while next < rows && spot_at(p.deep, page, next, t).note == 0 { next += 1 }
+        if s.note > 1 {
+            let v = jot_high(part, s)
+            p.tk.line.from[part] = std.f32.min(p.tk.line.from[part], v)
+            p.tk.line.to[part] = std.f32.max(p.tk.line.to[part], v)
+            let to = if next < rows { spot_at(p.deep, page, next, t) } else { s }
+            let goes = to.note > 1
+            let high = if goes { jot_high(part, to) } else { v }
+            let n = (next - r) * 4
+            // it stays on the note and then bends to the next
+            let bend = std.num.min(n, 22)
+            for i in 0..n + 1 {
+                let u = unit((i - n + bend).to_f32() / bend.to_f32())
+                let k = if goes { u * u * (3.0 - 2.0 * u) } else { 0.0 }
+                let id = base + (r * 4 + i).to_u64()
+                p.tk.line.y[id] = mix_f(v, high, k)
+                p.tk.line.w[id] = mix_f(jot_loud(s), jot_loud(to), k)
+            }
+        }
+        r = next
+    }
+}
 
-fn Panel.line_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 { first }
+fn mix_f(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Lines whose notes changed by another hand are read again.
+fn Panel.line_sync(mut p: Panel) {
+    for part in 0..CAST {
+        let n = p.line_sum(part)
+        if p.tk.line.sum[part] == n { continue }
+        p.tk.line.sum[part] = n
+        p.line_read(part)
+        p.stale = 1
+    }
+}
+
+// ---- in and out
+
+fn Panel.line_open(mut p: Panel) {
+    p.tk.blocks.key = p.song_key()
+    let place = p.tk.place
+    if !p.track_going() || place >= order_len(p.deep) { place = p.tk.order }
+    p.tk.order = std.num.clamp(place, 0, std.num.max(order_len(p.deep) - 1, 0))
+    p.tk.page = std.num.max(p.page_at(p.tk.order), 0)
+    p.track_put(TK_LOOP, choice_value(1, 4))
+    p.tk.line.round = 1
+    if p.tk.line.place == 0 { p.tk.line.feel = [1, 3, 3, 2] }
+    p.tk.line.place = p.tk.order + 1
+    p.tk.line.who = p.tk.who
+    p.tk.line.sum = [-1, -1, -1, -1]
+    p.tk.line.stand = [LN_LOW, LN_LOW, LN_LOW, LN_LOW]
+    p.tk.line.hold = false
+    p.tk.line.pop = 0.0
+    p.tk.line.wet_b = -1
+    p.tk.line.head = 0.0
+    p.tk.line.was = 0.0
+    p.punch_none()
+    p.line_sync()
+}
+
+fn Panel.line_shut(mut p: Panel) {
+    p.tk.line.hold = false
+    p.punch_none()
+}
+
+fn Panel.line_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, live: bool) {
+    if !live || p.tk.line.hold { return }
+    if loud == 0 { p.punch_end(note, place, row, live) } else { p.punch(note, loud, place, row, 1) }
+}
+
+/// To another place, and the song goes along.
+fn Panel.line_visit(mut p: Panel, place: i32) {
+    if place == p.tk.order { return }
+    p.punch_none()
+    p.tk.order = std.num.clamp(place, 0, std.num.max(order_len(p.deep) - 1, 0))
+    p.tk.page = std.num.max(p.page_at(p.tk.order), 0)
+    if p.track_going() { p.track_from(p.tk.order, 0) } else {
+        p.tk.place = p.tk.order
+        p.tk.row = 0.0
+    }
+    p.line_sync()
+    p.stale = 1
+}
+
+fn Panel.line_watch(mut p: Panel, tele: [f32], step: f32) {
+    let going = p.song_going(tele)
+    if p.tk.line.who != p.tk.who {
+        p.tk.line.who = p.tk.who
+        p.tk.line.hold = false
+        p.punch_none()
+        p.stale = 1
+    }
+    if !p.tk.line.hold {
+        if going && p.tk.line.round == 0 && p.tk.place != p.tk.order && p.tk.place < order_len(p.deep) {
+            p.tk.order = p.tk.place
+            p.tk.page = std.num.max(p.page_at(p.tk.order), 0)
+            p.stale = 1
+        }
+        p.line_sync()
+    }
+    if going != p.tk.line.going {
+        p.tk.line.going = going
+        p.stale = 1
+    }
+    p.tk.line.was = p.tk.line.head
+    p.tk.line.head = if p.tk.place == p.tk.order { std.f32.clamp(p.tk.row, 0.0, p.line_rows().to_f32()) } else if going { p.tk.line.head } else { 0.0 }
+    p.tk.line.pop = std.f32.max(p.tk.line.pop - step * 2.2, 0.0)
+    p.tk.line.walk = false
+    let i = std.num.clamp((p.tk.line.head * 4.0).to_i32(), 0, LN_POINTS.to_i32() - 1).to_u64()
+    for part in 0..CAST {
+        let v = p.tk.line.y[part * LN_POINTS + i]
+        let to = if v > 0.0 { p.line_y(part, v) + 2.0 } else { LN_LOW + 12.0 }
+        let off = to - p.tk.line.stand[part]
+        if off.abs() < 0.2 { continue }
+        p.tk.line.stand[part] = p.tk.line.stand[part] + off * std.f32.min(1.0, step * 18.0)
+        p.tk.line.walk = true
+    }
+}
+
+// ---- drawing
+
+/// The note that a point of your line sounds as.
+fn Panel.line_note(p: Panel, part: u64, row: i32, v: f32, strong: bool) -> i32 {
+    if part == PART_BEAT { return DRUM_ROWS[std.num.clamp((v - LN_DRUM + 0.5).to_i32(), 0, 7).to_u64()] }
+    let chords = strong || part == PART_CHORDS
+    let (root, shape) = if chords { p.chord_at(p.tk.order, row) } else { (0i32, 0i32) }
+    let notes = [0i32; 4]
+    let n = if root > 0 { shape_notes(root, shape << 4, mut notes) } else { 0 }
+    let best = std.num.clamp((v + 0.5).to_i32(), 12, 110)
+    let least = 99.0f32
+    for m in best - 7..best + 8 {
+        let fits = false
+        if n > 0 { for i in 0..n { if ((m - notes[i]) % 12 + 12) % 12 == 0 { fits = true } } } else { fits = in_key(p.tk.blocks.key, m) }
+        let far = (m.to_f32() - v).abs()
+        if fits && far < least {
+            least = far
+            best = m
+        }
+    }
+    best
+}
+
+fn Panel.line_mark(mut p: Panel, x: f32, y: f32) {
+    let part = p.tk.who.to_u64()
+    let most = p.line_rows() * 4
+    let i = std.num.clamp(((x - LN_X) / LN_W * most.to_f32() + 0.5).to_i32(), 0, most)
+    let u = std.f32.clamp((LN_LOW - y) / (LN_LOW - LN_TOP), 0.0, 1.0)
+    let m = mix_f(p.tk.line.from[part], p.tk.line.to[part], u)
+    if p.tk.line.i < 0 {
+        p.tk.line.i = i
+        p.tk.line.m = m
+        p.tk.line.a = i
+        p.tk.line.b = i
+        p.tk.line.loud = 0.6
+    } else {
+        let far = length((i - p.tk.line.i).to_f32(), (m - p.tk.line.m) * 2.0)
+        let speed = far / std.f32.max((p.time - p.tk.line.at) * 62.0, 0.25)
+        p.tk.line.loud = mix_f(p.tk.line.loud, std.f32.clamp(1.15 - speed / 16.0, 0.15, 1.0), 0.25)
+    }
+    p.tk.line.at = p.time
+    let n = std.num.max((i - p.tk.line.i).abs(), 1)
+    for k in 0..n + 1 {
+        let t = k.to_f32() / n.to_f32()
+        let j = p.tk.line.i + (if i > p.tk.line.i { k } else if i < p.tk.line.i { -k } else { 0 })
+        let id = part * LN_POINTS + j.to_u64()
+        p.tk.line.y[id] = mix_f(p.tk.line.m, m, t)
+        p.tk.line.w[id] = p.tk.line.loud
+        p.tk.line.hand[id] = 1.0
+    }
+    p.tk.line.a = std.num.min(p.tk.line.a, i)
+    p.tk.line.b = std.num.max(p.tk.line.b, i)
+    p.line_wet(std.num.min(i, p.tk.line.i), std.num.max(i, p.tk.line.i))
+    p.tk.line.i = i
+    p.tk.line.m = m
+    let row = std.num.min(i / 4, p.line_rows() - 1)
+    let note = p.line_note(part, row, m, true)
+    if note != p.tk.line.said {
+        p.tk.line.said = note
+        p.song_say(note, 0.4 + 0.55 * p.tk.line.loud, if part == PART_BEAT { 0.1 } else { 0.4 })
+    }
+}
+
+fn Panel.line_wet(mut p: Panel, a: i32, b: i32) {
+    if p.tk.line.wet_b < 0 {
+        p.tk.line.wet_a = a
+        p.tk.line.wet_b = b
+    }
+    p.tk.line.wet_a = std.num.min(p.tk.line.wet_a, a)
+    p.tk.line.wet_b = std.num.max(p.tk.line.wet_b, b)
+}
+
+/// What you drew becomes notes, from one row to another. The desk is open.
+fn Panel.line_compose(mut p: Panel, a: i32, b: i32) {
+    let part = p.tk.who.to_u64()
+    let base = part * LN_POINTS
+    let rows = p.tk.desk.rows
+    let feel = FEEL_ROWS[p.tk.line.feel[part].to_u64()]
+    let none = Jot { note: 0, vol: 0, fx: 0, num: 0 }
+    if part == PART_BEAT {
+        // each drum that the line goes over is new there, and the others play on
+        for r in a..b + 1 {
+            let n = p.line_drum(r)
+            if n < 0 { continue }
+            for k in a..b + 1 { for t in 0..DRUM_TRACKS { if p.desk_cell(t, k).note == DRUM_ROWS[n.to_u64()] + 2 && p.tk.line.hand[(k * 4 + 1).to_u64()] == 1.0 { p.desk_write(t, k, none) } } }
+        }
+        for r in a..b + 1 {
+            let n = p.line_drum(r)
+            if n < 0 || a != b && feel >> (r & 15) & 1 == 0 { continue }
+            p.desk_write(p.drum_track(r, n), r, Jot { note: DRUM_ROWS[n.to_u64()] + 2, vol: p.line_loud(base, r), fx: 0, num: 0 })
+        }
+        return
+    }
+    let t = if part == PART_CHORDS { 7u64 } else { PART_MAIN[part] }
+    // what sounded here goes on behind the line
+    let rest = Jot { note: 1, vol: 0, fx: 0, num: 0 }
+    if b + 1 < rows && p.desk_cell(t, b + 1).note == 0 {
+        let r = b
+        while r > 0 && p.desk_cell(t, r).note == 0 { r -= 1 }
+        let s = p.desk_cell(t, r)
+        if s.note > 1 && p.tk.line.hand[base + (b * 4 + 5).to_u64()] == 0.0 && p.desk_long(t, r) - (b + 1 - r) > 1 {
+            rest = s
+            if rest.fx == FX_GLIDE { rest = Jot { note: s.note, vol: s.vol, fx: 0, num: 0 } }
+        }
+    }
+    for r in a..b + 1 { p.desk_write(t, r, none) }
+    let sounds = false
+    let last = 0i32
+    for r in a..b + 1 {
+        let v = p.tk.line.y[base + (r * 4 + 1).to_u64()]
+        if v <= 0.0 { continue }
+        let on = feel >> (r & 15) & 1 == 1
+        // the first one waits for the beat when that is next
+        if !on && (sounds || r < b && feel >> (r + 1 & 15) & 1 == 1) { continue }
+        let high = v + (if part == PART_CHORDS { [0.0f32, 4.0, 8.0, 4.0][(r & 3).to_u64()] } else { 0.0 })
+        let note = p.line_note(part, r, high, r & 7 == 0)
+        let s = Jot { note: note + 2, vol: p.line_loud(base, r), fx: 0, num: 0 }
+        if part != PART_CHORDS {
+            if p.line_shakes(base, r, b) {
+                s.fx = FX_SHAKE
+                s.num = 0x54
+            } else if sounds && (last - note).abs() > 6 {
+                s.fx = FX_GLIDE
+                s.num = 0x50
+            }
+        }
+        p.desk_write(t, r, s)
+        last = note
+        sounds = true
+    }
+    if b + 1 < rows && p.desk_cell(t, b + 1).note == 0 { p.desk_write(t, b + 1, rest) }
+}
+
+fn Panel.line_drum(p: Panel, row: i32) -> i32 {
+    let v = p.tk.line.y[(row * 4 + 1).to_u64()]
+    if v <= 0.0 || p.tk.line.hand[(row * 4 + 1).to_u64()] == 0.0 { -1 } else { std.num.clamp((v - LN_DRUM + 0.5).to_i32(), 0, 7) }
+}
+
+fn Panel.line_loud(p: Panel, base: u64, row: i32) -> i32 { std.num.clamp((7.5 + 8.0 * p.tk.line.w[base + (row * 4 + 1).to_u64()]).to_i32(), 7, 15) }
+
+/// Whether the line wiggles in the rows after a note.
+fn Panel.line_shakes(p: Panel, base: u64, row: i32, end: i32) -> bool {
+    let turns = 0i32
+    let way = 0i32
+    let edge = p.tk.line.y[base + (row * 4).to_u64()]
+    for i in row * 4 + 1..std.num.min(row * 4 + 18, end * 4 + 4) {
+        let v = p.tk.line.y[base + i.to_u64()]
+        if v <= 0.0 { break }
+        // only what goes back by some steps counts
+        if way >= 0 && v < edge - 0.7 {
+            if way > 0 { turns += 1 }
+            way = -1
+            edge = v
+        } else if way <= 0 && v > edge + 0.7 {
+            if way < 0 { turns += 1 }
+            way = 1
+            edge = v
+        } else if way >= 0 && v > edge || way < 0 && v < edge { edge = v }
+    }
+    turns > 2
+}
+
+/// Turns every stretch that you drew here into notes again.
+fn Panel.line_again(mut p: Panel) {
+    let part = p.tk.who.to_u64()
+    let base = part * LN_POINTS
+    let rows = p.line_rows()
+    let any = false
+    for r in 0..rows { if p.tk.line.hand[base + (r * 4 + 1).to_u64()] == 1.0 { any = true } }
+    if !any || !p.desk_open(p.tk.order, part) { return }
+    let r = 0i32
+    while r < rows {
+        if p.tk.line.hand[base + (r * 4 + 1).to_u64()] == 0.0 {
+            r += 1
+            continue
+        }
+        let end = r
+        while end + 1 < rows && p.tk.line.hand[base + (end * 4 + 5).to_u64()] == 1.0 { end += 1 }
+        p.line_compose(r, end)
+        r = end + 1
+    }
+    p.line_done(0, rows * 4)
+}
+
+fn Panel.line_done(mut p: Panel, a: i32, b: i32) {
+    p.desk_done()
+    p.tk.line.sum[p.tk.who.to_u64()] = p.line_sum(p.tk.who.to_u64())
+    p.tk.line.pop = 1.0
+    p.tk.line.pop_a = a
+    p.tk.line.pop_b = b
+    p.stale = 1
+}
+
+/// A tap takes the note below it away.
+fn Panel.line_tap(mut p: Panel, x: f32, y: f32) -> bool {
+    let part = p.tk.who.to_u64()
+    let page = lane_page(p.deep, p.tk.order, part)
+    if page < 0 { return false }
+    let from = if part == PART_BEAT { 0u64 } else { p.line_track(page, part) }
+    let to = if part == PART_BEAT { DRUM_TRACKS } else { from + 1 }
+    for r in 0i32..p.line_rows() { for t in from..to {
+        let s = spot_at(p.deep, page, r, t)
+        if s.note < 2 || (p.line_x((r * 4).to_f32()) - x).abs() > 9.0 || (p.bead_y(part, r, s) - y).abs() > 15.0 { continue }
+        if !p.desk_open(p.tk.order, part) { return false }
+        p.desk_cut(t, r)
+        p.desk_done()
+        p.stale = 1
+        return true
+    } }
+    false
+}
+
+fn Panel.bead_y(p: Panel, part: u64, row: i32, s: Jot) -> f32 {
+    let v = p.tk.line.y[part * LN_POINTS + (row * 4).to_u64()]
+    p.line_y(part, if part == PART_BEAT || v <= 0.0 { jot_high(part, s) } else { v })
+}
+
+fn Panel.line_spot(p: Panel, i: i32) -> Place {
+    let w = std.f32.min(LN_W / std.num.max(order_len(p.deep), 1).to_f32(), 52.0)
+    at_spot(LN_X + i.to_f32() * w, LN_STRIP, w - std.f32.min(w * 0.12, 4.0), 9.0)
+}
+
+fn Panel.line_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    if kind == DOWN || kind == DOUBLE {
+        if p.tk.line.hold { p.line_up() }
+        let n = order_len(p.deep)
+        if n == 0 { return }
+        if y > LN_STRIP - 10.0 {
+            for i in 0i32..n {
+                let s = p.line_spot(i)
+                if x >= s.x - 2.0 && x < p.line_spot(i + 1).x - 2.0 { return p.line_visit(i) }
+            }
+            return
+        }
+        p.line_sync()
+        p.tk.line.hold = true
+        p.tk.line.moved = false
+        p.tk.line.i = -1
+        p.tk.line.said = -1
+        p.tk.line.x0 = x
+        p.tk.line.m = y
+        return
+    }
+    if !p.tk.line.hold { return }
+    if kind == MOVE {
+        if !p.tk.line.moved {
+            if (x - p.tk.line.x0).abs() + (y - p.tk.line.m).abs() < 5.0 { return }
+            p.tk.line.moved = true
+            p.line_mark(p.tk.line.x0, p.tk.line.m)
+        }
+        return p.line_mark(x, y)
+    }
+    if kind == UP {
+        if !p.tk.line.moved {
+            if p.line_tap(x, y) {
+                p.tk.line.hold = false
+                return
+            }
+            p.line_mark(p.tk.line.x0, p.tk.line.m)
+        }
+        p.line_up()
+    }
+}
+
+fn Panel.line_up(mut p: Panel) {
+    p.tk.line.hold = false
+    if p.tk.line.i < 0 { return }
+    let part = p.tk.who.to_u64()
+    let base = part * LN_POINTS
+    let rows = p.line_rows()
+    // a short one is still a note
+    let a = std.num.min(p.tk.line.a / 4, rows - 1)
+    let b = std.num.max(a, std.num.min(p.tk.line.b / 4, rows - 1))
+    if b - a < 1 && part != PART_BEAT { b = std.num.min(a + 1, rows - 1) }
+    for i in a * 4..b * 4 + 5 {
+        let j = std.num.clamp(i, p.tk.line.a, p.tk.line.b)
+        if i == j { continue }
+        if i > p.tk.line.b && i == b * 4 + 4 && b + 1 < rows { continue }
+        p.tk.line.y[base + i.to_u64()] = p.tk.line.y[base + j.to_u64()]
+        p.tk.line.w[base + i.to_u64()] = p.tk.line.w[base + j.to_u64()]
+        p.tk.line.hand[base + i.to_u64()] = 1.0
+    }
+    // a hand shakes a little
+    for _ in 0..2 {
+        let last = p.tk.line.y[base + (a * 4).to_u64()]
+        for i in a * 4 + 1..b * 4 + 3 {
+            let id = base + i.to_u64()
+            let v = p.tk.line.y[id]
+            if last > 0.0 && p.tk.line.y[id + 1] > 0.0 { p.tk.line.y[id] = (last + v * 2.0 + p.tk.line.y[id + 1]) * 0.25 }
+            last = v
+        }
+    }
+    // and it runs into what was there
+    for end in [a * 4, b * 4 + 4] { for _ in 0..8 {
+        for i in std.num.max(end - 6, 1)..std.num.min(end + 7, rows * 4) {
+            let id = base + i.to_u64()
+            let v = p.tk.line.y[id]
+            let last = p.tk.line.y[id - 1]
+            if last > 0.0 && v > 0.0 && p.tk.line.y[id + 1] > 0.0 {
+                p.tk.line.y[id] = (last + v * 2.0 + p.tk.line.y[id + 1]) * 0.25
+                p.tk.line.w[id] = (p.tk.line.w[id - 1] + p.tk.line.w[id] * 2.0 + p.tk.line.w[id + 1]) * 0.25
+            }
+        }
+    } }
+    if !p.desk_open(p.tk.order, part) {
+        p.tk.line.sum[part] = -1
+        return
+    }
+    p.line_compose(a, b)
+    p.line_done(a * 4, b * 4 + 4)
+}
+
+// ---- the tray: four feels, wipe, and round and round
+
+fn Panel.line_tray(p: Panel, k: i32) -> Place {
+    let y = TRAY_Y + 5.0
+    let h = TRAY_H - 11.0
+    if k >= 0 && k < 4 { return at_spot(640.0 + k.to_f32() * 80.0, y, 76.0, h) }
+    match k {
+        4 => at_spot(982.0, y, 72.0, h)
+        5 => at_spot(1058.0, y, 72.0, h)
+        _ => NO_SPOT
+    }
+}
+
+fn Panel.line_press(mut p: Panel, k: i32) {
+    if p.tk.line.hold { p.line_up() }
+    let part = p.tk.who.to_u64()
+    if k < 4 {
+        p.tk.line.feel[part] = k
+        p.line_again()
+    } else if k == 4 {
+        let page = lane_page(p.deep, p.tk.order, part)
+        if page < 0 { return }
+        p.part_wipe(p.tk.order, part, if part == PART_CHORDS { p.line_track(page, part).to_i32() } else { -1 })
+        p.line_sync()
+    } else {
+        p.tk.line.round = 1 - p.tk.line.round
+        p.track_put(TK_LOOP, choice_value(p.tk.line.round, 4))
+    }
+    p.stale = 1
+}
+
+/// What a key that is chosen looks like: dark, or in your colour where the keys would hide that.
+fn pick_tone(look: i32, part: u64) -> Rgb {
+    let z = suit(look)
+    let dark = mix(z.board_ink, z.board, 0.06)
+    if dark.r + dark.g + dark.b < 300.0 { dark } else { paper(look).tones[part] }
+}
+
+fn Panel.tray_pick(p: Panel, mut fb: [u32], c: Canvas, q: Tints, i: i32, word: str, on: bool) {
+    p.tray_key(mut fb, c, i, if on { "" } else { word }, label(), false, true)
+    if !on { return }
+    let s = p.tray_spot(i)
+    let down = if p.tk.held == i { 1.0f32 } else { 0.0 }
+    let tone = pick_tone(c.skin, p.tk.who.to_u64())
+    key_box(mut fb, c, plain_piece(s), 8.0, tone, down, if p.tk.hot == i { 1.0 } else { 0.0 })
+    text_mid(mut fb, c, word, s.x + s.w * 0.5, s.y + s.h * 0.5 + 2.6 + down * 1.6, 9.6, 2.2, ink_on(tone), 1.0)
+}
+
+fn Panel.draw_line_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let z = suit(c.skin)
+    let part = p.tk.who.to_u64()
+    for k in 0i32..4 {
+        let s = p.line_tray(k)
+        let on = p.tk.line.feel[part] == k
+        p.tray_pick(mut fb, c, q, k + 4, "", on)
+        let down = if p.tk.held == k + 4 { 1.6f32 } else { 0.0 }
+        let tone = if on { pick_tone(c.skin, part) } else { z.key }
+        let ink = if on { ink_on(tone) } else { z.key_ink }
+        for i in 0i32..16 {
+            let hit = FEEL_ROWS[k.to_u64()] >> i & 1 == 1
+            fill_circle(mut fb, c, s.x + 8.0 + i.to_f32() * 4.0, s.y + 15.0 + down, if hit { 2.0 } else { 0.8 }, if hit && on && tone.r + tone.g + tone.b < 300.0 { q.tones[part] } else { ink }, if hit { if on { 1.0 } else { 0.5 } } else { 0.3 })
+        }
+        text_mid(mut fb, c, FEEL_WORDS[k.to_u64()], s.x + s.w * 0.5, s.y + s.h - 11.0 + down, 9.0, 2.1, ink, 1.0)
+    }
+    let page = lane_page(p.deep, p.tk.order, part)
+    p.tray_key(mut fb, c, 8, "wipe", label(), false, page >= 0 && !p.part_blank(page, part))
+    p.tray_pick(mut fb, c, q, 9, "loop", p.tk.line.round == 1)
+}
+
+// ---- pictures
+
+/// The glass is as dark as the colours allow.
+fn line_glass(q: Tints) -> Rgb { if q.ink.r + q.ink.g + q.ink.b < 380.0 { mix(q.ink, BLACK, 0.4) } else { mix(q.bg, BLACK, 0.45) } }
+
+fn Panel.draw_line(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    let r = c.clip(SHEET_X, VIEW_Y, SHEET_W, VIEW_H)
+    if r.x1 <= r.x0 || r.y1 <= r.y0 { return }
+    let glass = line_glass(q)
+    fill_box(mut fb, r, 56.0, VIEW_Y + 3.0, 1088.0, 379.0, 11.0, glass, 1.0)
+    frame_box(mut fb, r, 56.0, VIEW_Y + 3.0, 1088.0, 379.0, 11.0, 1.0, WHITE, 0.07)
+    let who = p.tk.who.to_u64()
+    let rows = p.line_rows()
+    let going = p.song_going(tele)
+    let head = p.line_x(p.tk.line.head * 4.0)
+    let k = 0i32
+    while k <= rows {
+        let x = p.line_x((k * 4).to_f32())
+        flat_box(mut fb, r, x - 0.5, LN_TOP - 22.0, 0.5, LN_LOW - LN_TOP + 32.0, WHITE, if k % 16 == 0 { 0.13 } else { 0.05 })
+        k += 4
+    }
+    if who == PART_BEAT {
+        for n in 0..8 {
+            let y = p.line_y(0, LN_DRUM + n.to_f32())
+            flat_box(mut fb, r, LN_X, y - 0.5, LN_W, 0.5, WHITE, 0.045)
+            text_end(mut fb, r, DRUM_WORDS[n], LN_X - 7.0, y + 2.3, 5.8, 1.3, WHITE, 0.42)
+        }
+    }
+    if going {
+        paint(mut fb, r, head - 90.0, VIEW_Y + 4.0, head, VIEW_Y + 381.0) { x, _ =>
+            let t = unit(1.0 - (head - x) / 90.0)
+            (WHITE, t * t * 0.085)
+        }
+    }
+    for i in 1..5 {
+        let part = (who + i) % CAST
+        if part != who && p.part_asleep(part) { continue }
+        if part == who || part != PART_BEAT { p.draw_string(mut fb, r, q, part, part == who, going, head) }
+        p.draw_beads(mut fb, r, q, part, part == who, going)
+    }
+    for i in 1..5 {
+        let part = (who + i) % CAST
+        let page = lane_page(p.deep, p.tk.order, part)
+        if part != who && (p.part_asleep(part) || page < 0 || p.part_blank(page, part)) { continue }
+        let up = if going || p.part_bounce(part).abs() > 0.02 { p.part_bounce(part) } else { 0.0 }
+        p.draw_friend(mut fb, r, part, std.f32.clamp(head, 92.0, 1112.0), p.tk.line.stand[part], if part == who { 64.0 } else { 42.0 }, up, !p.part_asleep(part))
+    }
+    // the places of the song
+    for i in 0i32..order_len(p.deep) {
+        let s = p.line_spot(i)
+        let page = lane_page(p.deep, i, who)
+        let on = i == p.tk.order
+        if on { fill_box(mut fb, r, s.x - 2.5, s.y - 2.5, s.w + 5.0, s.h + 5.0, 5.5, WHITE, 0.95) }
+        fill_box(mut fb, r, s.x, s.y, s.w, s.h, 3.5, if on || page >= 0 && !p.part_blank(page, who) { q.tones[who] } else { WHITE }, if on { 1.0 } else if page >= 0 && !p.part_blank(page, who) { 0.5 } else { 0.1 })
+    }
+}
+
+/// One line of light. Every column of pixels looks for the bit of line that is nearest.
+fn Panel.draw_string(p: Panel, mut fb: [u32], c: Canvas, q: Tints, part: u64, mine: bool, going: bool, head: f32) {
+    let base = part * LN_POINTS
+    let most = p.line_rows() * 4
+    let step = LN_W / most.to_f32()
+    let wide = std.num.max(c.px, 1)
+    let tone = q.tones[part]
+    let s = c.s
+    let ax = std.num.max(((LN_X - 24.0) * s).to_i32() + c.ox, c.x0)
+    let bx = std.num.min(((LN_X + LN_W + 24.0) * s).to_i32() + c.ox, c.x1)
+    if wide > 1 { ax -= big_rest(ax - c.ox, wide) }
+    let pop = if mine { p.tk.line.pop } else { 0.0 }
+    let col = ax
+    while col < bx {
+        let x = ((col - c.ox).to_f32() + wide.to_f32() * 0.5) / s
+        col += wide
+        let at = (x - LN_X) / step
+        let near = std.num.clamp(at.to_i32(), 0, most)
+        let tail = if going && x <= head { unit(1.0 - (head - x) / LN_TAIL) } else { 0.0 }
+        let lit = tail * tail
+        let fresh = if near >= p.tk.line.pop_a && near <= p.tk.line.pop_b { pop } else { 0.0 }
+                let w = p.tk.line.w[base + near.to_u64()]
+        let half = if mine { mix_f(1.5, 6.5, w) + fresh * 1.2 } else { 1.5 + lit * 0.8 }
+        let halo = if mine { half + 15.0 + fresh * 9.0 + lit * 5.0 } else { 2.5 }
+        let reach = std.num.min((halo / step).to_i32() + 1, 24)
+        // the bits of line around this column
+        let xs = [0.0f32; 52]
+        let ys = [0.0f32; 52]
+        let on = [false; 52]
+        let n = 0u64
+        let top = 9999.0f32
+        let low = -9999.0f32
+        for i in std.num.max(near - reach, 0)..std.num.min(near + reach + 1, most) + 1 {
+            let v = p.tk.line.y[base + i.to_u64()]
+            on[n] = v > 0.0
+            if v > 0.0 {
+                xs[n] = LN_X + i.to_f32() * step - x
+                ys[n] = p.line_y(part, v)
+                top = std.f32.min(top, ys[n])
+                low = std.f32.max(low, ys[n])
+            }
+            n += 1
+        }
+        if top > low { continue }
+        let shine = if mine { mix(tone, WHITE, lit * 0.5 + fresh * 0.35) } else { mix(tone, WHITE, lit * 0.35) }
+        let body = if mine { 1.0f32 } else { 0.42 + lit * 0.3 }
+        let strong = if mine { 0.42 + fresh * 0.25 + lit * 0.25 } else { 0.0 }
+        let far = std.f32.max(halo, half + 1.0)
+        paint(mut fb, c, x, top - far, x, low + far) { _, y =>
+            let best = far * far
+            for i in 0..n - 1 {
+                if !on[i] { continue }
+                let bxx = if on[i + 1] { xs[i + 1] } else { xs[i] }
+                let byy = if on[i + 1] { ys[i + 1] } else { ys[i] }
+                let dx = bxx - xs[i]
+                let dy = byy - ys[i]
+                let px = -xs[i]
+                let py = y - ys[i]
+                let t = unit((px * dx + py * dy) / (dx * dx + dy * dy + 0.000001))
+                let ex = px - dx * t
+                let ey = py - dy * t
+                let d = ex * ex + ey * ey
+                if d < best { best = d }
+            }
+            let d = std.f32.sqrt(best)
+            let g = unit(1.0 - d / halo)
+            let solid = cover(d - half, s) * body
+            (shine, unit(solid + g * g * strong * (1.0 - solid)))
+        }
+    }
+}
+
+/// The notes, as beads on the line.
+fn Panel.draw_beads(p: Panel, mut fb: [u32], c: Canvas, q: Tints, part: u64, mine: bool, going: bool) {
+    let page = lane_page(p.deep, p.tk.order, part)
+    if page < 0 || !mine && part != PART_BEAT { return }
+    let beat = part == PART_BEAT
+    let rows = p.line_rows()
+    let from = if beat { 0u64 } else { p.line_track(page, part) }
+    let to = if beat { DRUM_TRACKS } else { from + 1 }
+    for r in 0i32..rows {
+        let x = p.line_x((r * 4).to_f32())
+        if (x + 26.0) * c.s < (c.x0 - c.ox).to_f32() || (x - 26.0) * c.s > (c.x1 - c.ox).to_f32() { continue }
+        for t in from..to {
+            let s = spot_at(p.deep, page, r, t)
+            if s.note < 2 { continue }
+            // those that the line goes over now make room
+            if mine && !beat && p.tk.line.hold && p.tk.line.i >= 0 && r * 4 >= p.tk.line.a && r * 4 <= p.tk.line.b { continue }
+            let y = p.bead_y(part, r, s)
+            let ago = p.tk.line.head - r.to_f32()
+            let near = if going && ago >= 0.0 { unit(1.0 - ago / 3.0) } else { 0.0 }
+            if !mine {
+                fill_circle(mut fb, c, x, y, 1.9 + near * 2.0, q.tones[part], 0.42 + near * 0.4)
+                continue
+            }
+            let fresh = if r * 4 >= p.tk.line.pop_a && r * 4 <= p.tk.line.pop_b { p.tk.line.pop } else { 0.0 }
+            if beat {
+                let w = jot_loud(s)
+                glow(mut fb, c, x, y, 13.0 + near * 10.0, q.tones[part], 0.35 + near * 0.4)
+                fill_circle(mut fb, c, x, y, 3.4 + w * 2.6 + near * 3.5 + fresh * 2.0, mix(q.tones[part], WHITE, near * 0.4), 1.0)
+            }
+            fill_circle(mut fb, c, x, y, (if beat { 1.7f32 } else { 2.6 }) + near * (if beat { 2.0 } else { 5.0 }) + fresh * 2.4, WHITE, 1.0)
+        }
+    }
+}
+
+/// Only where the song is, where you draw, and where notes came out is painted again.
+fn Panel.line_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let count = first
+    let high = VIEW_H
+    if p.tk.line.wet_b >= 0 {
+        let a = p.line_x(p.tk.line.wet_a.to_f32()) - 30.0
+        let b = p.line_x(p.tk.line.wet_b.to_f32()) + 30.0
+        p.tk.line.wet_b = -1
+        count = p.song_patch(mut fb, c, at_spot(a, VIEW_Y, b - a, high), tele, mut rects, count)
+    }
+    if p.tk.line.pop > 0.0 {
+        let a = p.line_x(p.tk.line.pop_a.to_f32()) - 30.0
+        let b = p.line_x(p.tk.line.pop_b.to_f32()) + 30.0
+        count = p.song_patch(mut fb, c, at_spot(a, VIEW_Y, b - a, high), tele, mut rects, count)
+    }
+    let going = p.song_going(tele)
+    let a = p.line_x(p.tk.line.was * 4.0)
+    let b = p.line_x(p.tk.line.head * 4.0)
+    if !going && a == b && !p.tk.line.walk { return count }
+    if b < a || b - a > 200.0 {
+        count = p.song_patch(mut fb, c, at_spot(a - LN_TAIL - 26.0, VIEW_Y, LN_TAIL + 74.0, high), tele, mut rects, count)
+        a = b
+    }
+    p.song_patch(mut fb, c, at_spot(a - LN_TAIL - 26.0, VIEW_Y, b - a + LN_TAIL + 74.0, high), tele, mut rects, count)
+}

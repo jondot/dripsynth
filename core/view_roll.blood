@@ -1,25 +1,871 @@
-/// The roll view of the song.
+/// The song as a roll of paper that comes out of the keys. A hole stands right above the key that
+/// plays it, and what you play on the keys is punched where the paper comes out.
 namespace drip
 
+/// The paper: its edges, where it comes out of the case, and how long a row is on it.
+const RL_X0: f32 = 154.0
+const RL_X1: f32 = 1146.0
+const RL_FLOOR: f32 = 463.0
+const RL_ROW: f32 = 7.2
+/// How many rows you see.
+const RL_SEEN: f32 = 54.0
+/// How much of the paper lies in the shade, at the top and at the slot. Only there it changes while it runs.
+const RL_TOP: f32 = 22.0
+const RL_LOW: f32 = 46.0
+
+// what the pointer holds
+const RH_NONE: i32 = 0
+const RH_NOTE: i32 = 1
+const RH_END: i32 = 2
+const RH_PAPER: i32 = 3
+const RH_MAP: i32 = 4
+
+/// A note on the paper: where it is in the song, and at which row of the paper it stands.
 @repr(C)
-struct Rolls { over: i32 }
+@derive(Copy)
+struct Hole { place: i32, row: i32, long: i32, track: i32, s: Jot, at: f32 }
 
-fn Panel.roll_open(mut p: Panel) { p.track_put(TK_LOOP, 0.0) }
+const NO_HOLE: Hole = Hole { place: 0, row: 0, long: 0, track: 0, s: Jot { note: 0, vol: 0, fx: 0, num: 0 }, at: 0.0 }
 
-fn Panel.roll_shut(mut p: Panel) {}
+/// A key that you hold while its note is on the paper.
+@repr(C)
+@derive(Copy)
+struct Punch { note: i32, place: i32, row: i32, track: i32, group: i32, at: f32 }
 
-fn Panel.roll_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, live: bool) {}
+const NO_PUNCH: Punch = Punch { note: 0, place: 0, row: 0, track: 0, group: 0, at: 0.0 }
 
-fn Panel.roll_watch(mut p: Panel, tele: [f32], step: f32) {}
+@repr(C)
+struct Rolls {
+    /// The row at the slot now, a frame ago, and where the paper wants to be while the song rests.
+    at: f32,
+    was: f32,
+    view: f32,
+    spin: f32,
+    /// 1 while one place goes round.
+    round: i32,
+    who: i32,
+    shift: i32,
+    over: i32,
+    hold: i32,
+    fresh: bool,
+    going: bool,
+    moved: bool,
+    x: f32,
+    y: f32,
+    from: f32,
+    had: Hole,
+    now: Hole,
+    key: i32,
+    live: [Punch; 8],
+    /// Where the keys write while the song rests, and when the first of them went down.
+    feed: f32,
+    feed_at: f32,
+    feed_on: bool,
+    /// The bits of paper that fly where a hole came or went.
+    bits_at: f32,
+    bits_x: f32,
+    bits_y: f32,
+    bits_part: i32,
+}
 
-fn Panel.roll_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {}
+// ---- where things stand
 
-fn Panel.roll_tray(p: Panel, k: i32) -> Place { NO_SPOT }
+/// The middle of a key on the case, counted from the lowest.
+fn roll_x(look: i32, semi: i32) -> f32 {
+    let k = ((semi % 12 + 12) % 12).to_u64()
+    176.0 + (KEY_SLOT[k] + ((semi - k.to_i32()) / 12).to_f32() * 7.0) * 56.6 + (if has_piano(look) && !KEY_BLACK[k] { 27.7 } else { 26.0 })
+}
 
-fn Panel.roll_press(mut p: Panel, k: i32) {}
+/// The key that stands below a point of the paper.
+fn roll_key(look: i32, x: f32) -> i32 {
+    let best = 0i32
+    for semi in 1i32..29 { if (roll_x(look, semi) - x).abs() < (roll_x(look, best) - x).abs() { best = semi } }
+    best
+}
 
-fn Panel.draw_roll_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {}
+fn Panel.roll_low(p: Panel) -> i32 { 48 + p.shift() }
 
-fn Panel.draw_roll(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+fn Panel.roll_looped(p: Panel) -> bool { p.tk.roll.round == 1 }
 
-fn Panel.roll_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 { first }
+/// How many rows the paper has before it starts over.
+fn Panel.roll_total(p: Panel) -> i32 {
+    if p.roll_looped() { return p.place_rows(p.tk.order) }
+    let n = 0i32
+    for i in 0i32..order_len(p.deep) { n += p.place_rows(i) }
+    std.num.max(n, 16)
+}
+
+/// The row of the paper on which a place starts.
+fn Panel.roll_first(p: Panel, place: i32) -> i32 {
+    if p.roll_looped() { return 0 }
+    let n = 0i32
+    for i in 0i32..place { n += p.place_rows(i) }
+    n
+}
+
+/// The place in the song and its row, for a row of the paper.
+fn Panel.roll_find(p: Panel, at: i32) -> (i32, i32) {
+    let total = p.roll_total()
+    let r = (at % total + total) % total
+    if p.roll_looped() { return (p.tk.order, r) }
+    for i in 0i32..order_len(p.deep) {
+        let rows = p.place_rows(i)
+        if r < rows { return (i, r) }
+        r -= rows
+    }
+    (0, 0)
+}
+
+fn roll_wrap(at: f32, total: f32) -> f32 {
+    let r = at - std.f32.floor(at / total) * total
+    if r >= total || r < 0.0 { 0.0 } else { r }
+}
+
+/// The paper moves by whole pixels, so that what is on it can slide along.
+fn roll_steps(c: Canvas, at: f32) -> i32 {
+    let u = std.num.max(c.px, 1)
+    std.f32.floor(at * RL_ROW * c.s / u.to_f32() + 0.5).to_i32() * u
+}
+
+fn roll_y(c: Canvas, at: f32, row: f32) -> f32 { RL_FLOOR - roll_steps(c, at).to_f32() / c.s + row * RL_ROW }
+
+/// The notes of one part that are in sight, or of all the others. Gives how many there are.
+fn Panel.holes(p: Panel, part: u64, others: bool, mut out: [Hole; 420]) -> u64 {
+    let n = 0u64
+    let total = p.roll_total().to_f32()
+    let at = p.tk.roll.at
+    let first = 0i32
+    let from = if p.roll_looped() { p.tk.order } else { 0 }
+    let to = if p.roll_looped() { p.tk.order + 1 } else { order_len(p.deep) }
+    for place in from..to {
+        let rows = p.place_rows(place)
+        let start = first.to_f32()
+        first += rows
+        if roll_wrap(at - start, total) > RL_SEEN + rows.to_f32() { continue }
+        for c in 0..CAST {
+            if (c == part) == others { continue }
+            let page = lane_page(p.deep, place, c)
+            if page < 0 || others && p.part_asleep(c) { continue }
+            for t in PART_FROM[c]..PART_TO[c] {
+                let r = 0i32
+                while r < rows {
+                    let s = spot_at(p.deep, page, r, t)
+                    let next = r + 1
+                    if c != PART_BEAT { while next < rows && p.deep[spot_id(page, next, t)] == 0.0 { next += 1 } }
+                    if s.note > 1 {
+                        let gone = roll_wrap(at - start - r.to_f32(), total)
+                        let long = next - r
+                        for l in p.tk.roll.live { if l.note > 0 && l.place == place && l.row == r && l.track == t.to_i32() && c != PART_BEAT { long = gone.to_i32() + 2 } }
+                        while gone < RL_SEEN + long.to_f32() && n < 420 {
+                            out[n] = Hole { place: place, row: r, long: long, track: t.to_i32(), s: s, at: at - gone }
+                            n += 1
+                            gone += total
+                        }
+                    }
+                    r = next
+                }
+            }
+        }
+    }
+    n
+}
+
+/// The keys that a note goes down on, counted from the lowest one on the case.
+fn Panel.hole_keys(p: Panel, h: Hole, mut out: [i32; 4]) -> u64 {
+    if h.track < DRUM_TRACKS.to_i32() {
+        out[0] = drum_key(h.s.note - 2) - 60
+        return 1
+    }
+    let n = if h.s.fx == FX_CHORD { shape_notes(h.s.note - 2, h.s.num, mut out) } else { 0 }
+    if n == 0 {
+        out[0] = h.s.note - 2
+        n = 1
+    }
+    for i in 0..n { out[i] -= p.roll_low() }
+    n
+}
+
+fn hole_long(h: Hole) -> f32 { if h.track < DRUM_TRACKS.to_i32() { 1.5 } else { h.long.to_f32() } }
+
+/// The keys go to where most of what the part plays is.
+fn Panel.roll_reach(mut p: Panel) {
+    let who = p.tk.who.to_u64()
+    if who == PART_BEAT { return }
+    let now = choice(p.params[P_OCT], 5)
+    let sums = [0i32; 5]
+    for page in 0i32..16 {
+        if p.part_plays(page, who) == 0 { continue }
+        for r in 0i32..64 { for t in PART_FROM[who]..PART_TO[who] {
+            let s = spot_at(p.deep, page, r, t)
+            if s.note < 2 { continue }
+            for o in 0i32..5 { if s.note - 2 >= 24 + o * 12 && s.note - 2 <= 52 + o * 12 { sums[o.to_u64()] += 1 } }
+        } }
+    }
+    let best = now
+    for o in 0i32..5 { if sums[o.to_u64()] > sums[best.to_u64()] { best = o } }
+    // with nothing to show, where each of them sounds best
+    if sums[best.to_u64()] == 0 { best = [2i32, 1, 2, 3][who] }
+    if best != now { p.set(P_OCT, choice_value(best, 5)) }
+}
+
+// ---- in and out
+
+fn Panel.roll_open(mut p: Panel) {
+    p.tk.blocks.key = p.song_key()
+    let r = p.tk.place
+    if !p.track_going() || r >= order_len(p.deep) { r = p.tk.order }
+    p.tk.order = std.num.clamp(r, 0, std.num.max(order_len(p.deep) - 1, 0))
+    p.tk.roll.round = 0
+    p.tk.roll.hold = RH_NONE
+    p.tk.roll.who = -1
+    p.tk.roll.spin = 0.0
+    p.tk.roll.bits_at = -1.0
+    p.punch_none()
+    p.track_put(TK_LOOP, 0.0)
+    let row = if p.tk.place == p.tk.order { std.f32.min(p.tk.row, p.place_rows(p.tk.order).to_f32() - 1.0) } else { 0.0 }
+    p.tk.roll.at = p.roll_first(p.tk.order).to_f32() + std.f32.max(row, 0.0)
+    p.tk.roll.was = p.tk.roll.at
+    p.tk.roll.view = p.tk.roll.at
+}
+
+fn Panel.roll_shut(mut p: Panel) {
+    p.tk.roll.hold = RH_NONE
+    p.punch_none()
+}
+
+/// The row that the song starts from when you press play here.
+fn Panel.roll_row(p: Panel) -> i32 {
+    let (_, row) = p.roll_find(std.f32.floor(p.tk.roll.view + 0.5).to_i32())
+    row
+}
+
+/// The paper goes to a row, and the song with it.
+fn Panel.roll_go(mut p: Panel, at: f32, seek: bool) {
+    let total = p.roll_total().to_f32()
+    p.tk.roll.view = roll_wrap(at, total)
+    let (place, row) = p.roll_find(std.f32.floor(p.tk.roll.view).to_i32())
+    p.tk.order = place
+    p.tk.page = std.num.max(p.page_at(place), 0)
+    if !p.track_going() {
+        p.tk.place = place
+        p.tk.row = row.to_f32()
+    } else if seek { p.track_from(place, row) }
+}
+
+/// One place goes round, or the whole song.
+fn Panel.roll_round(mut p: Panel, on: bool) {
+    let (place, row) = p.roll_find(std.f32.floor(p.tk.roll.at).to_i32())
+    let part = p.tk.roll.at - std.f32.floor(p.tk.roll.at)
+    p.tk.order = place
+    p.tk.page = std.num.max(p.page_at(place), 0)
+    p.tk.roll.round = if on { 1 } else { 0 }
+    p.track_put(TK_LOOP, choice_value(if on { 1 } else { 0 }, 4))
+    p.tk.roll.at = (p.roll_first(place) + row).to_f32() + part
+    p.tk.roll.view = p.tk.roll.at
+    p.tk.seen = 0
+    p.stale = 1
+}
+
+// ---- what you play
+
+fn Panel.punch_none(mut p: Panel) {
+    for i in 0..8 { p.tk.roll.live[i] = NO_PUNCH }
+    p.tk.roll.feed_on = false
+}
+
+fn Panel.punches(p: Panel) -> i32 {
+    let n = 0i32
+    for l in p.tk.roll.live { if l.note > 0 { n += 1 } }
+    n
+}
+
+/// What changes now goes back together with what changed last, when that was part of it.
+fn Panel.punch_join(mut p: Panel, group: i32) { if p.tk.undo_at > 0 && p.tk.undo[((p.tk.undo_at - 1) % SWAPS).to_u64()].group == group { p.tk.group = group } }
+
+/// How many rows a note can last, so that it ends before its place does.
+fn Panel.punch_room(p: Panel, place: i32, row: i32) -> i32 { std.num.max(p.place_rows(place) - 1 - row, 1) }
+
+/// Writes down a key that went down. Keys that go down together are one chord of the octopus.
+fn Panel.punch(mut p: Panel, note: i32, loud: i32, at_place: i32, at_row: i32, long: i32) {
+    let who = p.tk.who.to_u64()
+    let place = at_place
+    let row = at_row
+    if place >= order_len(p.deep) || row >= p.place_rows(place) { return }
+    let s = Jot { note: note + 2, vol: loud, fx: 0, num: 0 }
+    let join = -1i32
+    if who == PART_CHORDS {
+        let list = [0i32; 4]
+        list[0] = note
+        let n = 1u64
+        for l in p.tk.roll.live {
+            if l.note == 0 || l.note == note + 1 || l.place != place || row - l.row > 1 || row < l.row || n > 3 { continue }
+            list[n] = l.note - 1
+            n += 1
+            join = l.group
+            row = l.row
+        }
+        if n > 1 {
+            let (root, num) = find_chord(list, n)
+            if root > 0 { s = Jot { note: root + 2, vol: loud, fx: FX_CHORD, num: num } }
+        }
+    }
+    if !p.desk_open(place, who) { return }
+    if join >= 0 { p.punch_join(join) }
+    let track = if who == PART_BEAT { p.drum_track(row, drum_row(note)) } else if who == PART_CHORDS { chord_track(p.deep, p.tk.desk.page) } else { PART_FROM[who] }
+    p.desk_put(track, row, long, s)
+    if s.fx == FX_CHORD { p.desk_tune(row, long, s, track) }
+    let group = p.tk.group
+    p.desk_done()
+    p.stale = 1
+    if who == PART_BEAT { return }
+    let free = 7u64
+    for i in 0..8 { if p.tk.roll.live[7 - i].note == 0 || p.tk.roll.live[7 - i].note == note + 1 { free = 7 - i } }
+    p.tk.roll.live[free] = Punch { note: note + 1, place: place, row: row, track: track.to_i32(), group: group, at: p.time }
+}
+
+/// You let go of a key, and its note is as long as you held it.
+fn Panel.punch_end(mut p: Panel, note: i32, place: i32, row: i32, live: bool) {
+    for i in 0..8 {
+        let l = p.tk.roll.live[i]
+        if l.note != note + 1 { continue }
+        p.tk.roll.live[i] = NO_PUNCH
+        p.stale = 1
+        let rows = p.place_rows(l.place)
+        let long = if !live { std.num.max(2, ((p.time - l.at) * p.roll_speed() + 0.5).to_i32()) } else if place == l.place { ((row - l.row) % rows + rows) % rows } else { rows }
+        long = std.num.clamp(long, 1, p.punch_room(l.place, l.row))
+        if l.place >= order_len(p.deep) || !p.desk_open(l.place, p.tk.who.to_u64()) { return }
+        p.punch_join(l.group)
+        let s = p.desk_cell(l.track.to_u64(), l.row)
+        if s.note > 1 { p.desk_put(l.track.to_u64(), l.row, long, s) }
+        return p.desk_done()
+    }
+}
+
+/// Rows in a second.
+fn Panel.roll_speed(p: Panel) -> f32 { (60.0 + p.params[P_BPM] * 120.0) / 15.0 }
+
+fn Panel.roll_bits(mut p: Panel, x: f32, y: f32) {
+    p.tk.roll.bits_at = p.time
+    p.tk.roll.bits_x = x
+    p.tk.roll.bits_y = y
+    p.tk.roll.bits_part = p.tk.who
+}
+
+fn Panel.roll_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, live: bool) {
+    if p.tk.roll.hold == RH_NOTE || p.tk.roll.hold == RH_END { return }
+    let beat = p.tk.who == 0
+    if loud == 0 {
+        p.punch_end(note, place, row, live)
+        if !live && p.punches() == 0 && p.tk.roll.feed_on { p.roll_feed_end() }
+        return
+    }
+    let semi = if beat { drum_key(note) - 60 } else { note - p.roll_low() }
+    p.roll_bits(roll_x(p.skin, semi), RL_FLOOR)
+    if live { return p.punch(note, loud, place, row, 1) }
+    // the song rests, so the paper waits for each key and runs while you hold it
+    let r = p.tk.roll
+    if !r.feed_on || beat && p.time - r.feed_at > 0.12 {
+        if p.tk.roll.feed_on { p.roll_feed_end() }
+        p.tk.roll.feed = std.f32.floor(p.tk.roll.view + 0.5)
+        p.tk.roll.feed_at = p.time
+        p.tk.roll.feed_on = true
+        p.tk.roll.spin = 0.0
+    }
+    let (at, line) = p.roll_find(p.tk.roll.feed.to_i32())
+    p.punch(note, loud, at, line, 2)
+}
+
+/// The paper stops two rows on, or where you let go.
+fn Panel.roll_feed_end(mut p: Panel) {
+    let held = if p.tk.who == 0 { 0.0 } else { std.f32.floor((p.time - p.tk.roll.feed_at) * p.roll_speed() + 0.5) }
+    p.tk.roll.feed_on = false
+    p.roll_go(p.tk.roll.feed + std.f32.max(held, 2.0), false)
+}
+
+// ---- every frame
+
+fn Panel.roll_watch(mut p: Panel, tele: [f32], step: f32) {
+    p.tk.roll.was = p.tk.roll.at
+    if p.tk.roll.who != p.tk.who {
+        p.punch_none()
+        p.tk.roll.who = p.tk.who
+        p.roll_reach()
+        p.stale = 1
+    }
+    if p.tk.roll.shift != p.shift() {
+        p.tk.roll.shift = p.shift()
+        p.stale = 1
+    }
+    let was = p.tk.moving
+    p.tk.moving = if p.time - p.tk.roll.bits_at < 0.34 && !(p.song_going(tele) && p.tk.roll.bits_y >= RL_FLOOR) { 1 } else { 0 }
+    if was == 1 && p.tk.moving == 0 { p.stale = 1 }
+    if p.song_going(tele) != p.tk.roll.going {
+        p.tk.roll.going = p.song_going(tele)
+        p.stale = 1
+    }
+    let total = p.roll_total().to_f32()
+    let holds = p.tk.roll.hold
+    if p.song_going(tele) {
+        if holds == RH_PAPER {
+            p.tk.roll.at = roll_wrap(p.tk.roll.view, total)
+            return
+        }
+        let n = order_len(p.deep)
+        if p.tk.place >= n || p.roll_looped() && p.tk.place != p.tk.order { return }
+        if p.tk.order != p.tk.place {
+            p.tk.order = p.tk.place
+            p.tk.page = std.num.max(p.page_at(p.tk.order), 0)
+        }
+        p.tk.roll.at = roll_wrap(p.roll_first(p.tk.place).to_f32() + std.f32.max(p.tk.row, 0.0), total)
+        p.tk.roll.view = p.tk.roll.at
+        return
+    }
+    if p.tk.roll.feed_on {
+        let on = (p.time - p.tk.roll.feed_at) * p.roll_speed()
+        if p.tk.who == 0 {
+            if p.time - p.tk.roll.feed_at > 0.12 { p.roll_feed_end() }
+        } else if p.punches() == 0 { p.roll_feed_end() } else { p.tk.roll.view = roll_wrap(p.tk.roll.feed + std.f32.max(on, 2.0), total) }
+    } else if p.tk.roll.spin != 0.0 {
+        p.roll_go(p.tk.roll.view + p.tk.roll.spin * step, false)
+        p.tk.roll.spin = p.tk.roll.spin * std.f32.max(1.0 - step * 4.0, 0.0)
+        if p.tk.roll.spin.abs() < 3.0 { p.tk.roll.spin = 0.0 }
+    } else if holds != RH_PAPER { p.tk.roll.view = roll_wrap(std.f32.floor(p.tk.roll.view + 0.5), total) }
+    // the short way round
+    let off = p.tk.roll.view - p.tk.roll.at
+    off -= std.f32.floor(off / total + 0.5) * total
+    p.tk.roll.at = if off.abs() < 0.03 { roll_wrap(p.tk.roll.view, total) } else { roll_wrap(p.tk.roll.at + off * std.f32.min(1.0, step * 24.0), total) }
+}
+
+// ---- under the pointer
+
+/// What of yours is at a point, and its key.
+fn Panel.hole_under(p: Panel, x: f32, y: f32) -> (Hole, i32, bool) {
+    let list = [NO_HOLE; 420]
+    let n = p.holes(p.tk.who.to_u64(), false, mut list)
+    let best = NO_HOLE
+    let key = -1i32
+    let least = 15.0f32
+    for i in 0..n {
+        let a = RL_FLOOR - (p.tk.roll.at - list[i].at) * RL_ROW
+        let b = std.f32.min(a + hole_long(list[i]) * RL_ROW, RL_FLOOR)
+        if y < a - 3.0 || y > std.f32.max(b, a + 9.0) + 3.0 { continue }
+        let keys = [0i32; 4]
+        let m = p.hole_keys(list[i], mut keys)
+        for k in 0..m {
+            let far = (roll_x(p.skin, keys[k]) - x).abs()
+            // the one that the finger is on comes before the one it is beside
+            if y < a || y > b { far += 6.0 }
+            if far >= least { continue }
+            least = far
+            best = list[i]
+            key = keys[k]
+        }
+    }
+    (best, key, key >= 0)
+}
+
+/// The song at the left, from the top down.
+fn Panel.roll_map(p: Panel, i: i32) -> Place {
+    let h = std.f32.min(24.0, 268.0 / std.num.max(order_len(p.deep), 1).to_f32())
+    at_spot(62.0, 94.0 + i.to_f32() * h, 80.0, h)
+}
+
+fn Panel.roll_map_go(mut p: Panel, y: f32) {
+    let s = p.roll_map(0)
+    let place = std.num.clamp(std.f32.floor((y - s.y) / s.h).to_i32(), 0, std.num.max(order_len(p.deep) - 1, 0))
+    if place == p.tk.order && p.tk.roll.moved { return }
+    p.tk.roll.moved = true
+    p.punch_none()
+    p.tk.order = place
+    p.roll_go(p.roll_first(place).to_f32(), true)
+    p.stale = 1
+}
+
+fn Panel.roll_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    if kind == WHEEL {
+        if p.tk.roll.hold == RH_NONE && !p.track_going() && !p.tk.roll.feed_on && delta != 0.0 {
+            p.tk.roll.spin = 0.0
+            p.roll_go(p.tk.roll.view + std.f32.clamp(delta, -6.0, 6.0) * 2.0, false)
+        }
+        return
+    }
+    if kind == DOWN || kind == DOUBLE { return p.roll_down(x, y) }
+    if kind == MOVE { return p.roll_move(x, y) }
+    if kind == UP { p.roll_up() }
+}
+
+/// The note that a key writes on the paper.
+fn Panel.roll_jot(p: Panel, semi: i32, vol: i32) -> Jot {
+    let note = p.roll_low() + semi
+    if p.tk.who == 0 { return Jot { note: lane_for(note) + 2, vol: vol, fx: 0, num: 0 } }
+    if p.tk.who == 2 { return Jot { note: note + 2, vol: vol, fx: FX_CHORD, num: key_shape(p.tk.blocks.key, note) << 4 } }
+    Jot { note: note + 2, vol: vol, fx: 0, num: 0 }
+}
+
+fn Panel.roll_say(mut p: Panel, s: Jot, key: i32) {
+    let note = if p.tk.who == 0 || s.fx == FX_CHORD { s.note - 2 } else { p.roll_low() + key }
+    p.song_say(note, 0.35 + 0.65 * (if s.vol == 0 { 12 } else { s.vol }).to_f32() / 15.0, if p.tk.who == 2 { 0.5 } else { 0.22 })
+}
+
+fn Panel.roll_down(mut p: Panel, x: f32, y: f32) {
+    if p.tk.roll.hold != RH_NONE { p.roll_up() }
+    p.tk.roll.x = x
+    p.tk.roll.y = y
+    p.tk.roll.moved = false
+    p.tk.roll.spin = 0.0
+    if x < RL_X0 - 2.0 {
+        if y > p.roll_map(order_len(p.deep)).y + 4.0 { return }
+        p.tk.roll.hold = RH_MAP
+        return p.roll_map_go(y)
+    }
+    if x < 174.0 || x > 1138.0 {
+        p.tk.roll.hold = RH_PAPER
+        p.tk.roll.from = p.tk.roll.at
+        p.tk.roll.view = p.tk.roll.at
+        return p.punch_none()
+    }
+    if p.punches() > 0 || order_len(p.deep) == 0 { return }
+    let (h, key, found) = p.hole_under(x, y)
+    if found {
+        let b = RL_FLOOR - (p.tk.roll.at - h.at - h.long.to_f32()) * RL_ROW
+        p.tk.roll.hold = if p.tk.who != 0 && h.long > 1 && b <= RL_FLOOR && b - y < 9.0 && h.long.to_f32() * RL_ROW - (b - y) > 6.0 { RH_END } else { RH_NOTE }
+        p.tk.roll.had = h
+        p.tk.roll.now = h
+        p.tk.roll.key = key
+        p.tk.roll.fresh = false
+        p.stale = 1
+        return p.roll_say(h.s, key)
+    }
+    let at = std.f32.floor(p.tk.roll.at - (RL_FLOOR - std.f32.min(y, RL_FLOOR - 1.0)) / RL_ROW)
+    let (place, row) = p.roll_find(at.to_i32())
+    if !p.desk_open(place, p.tk.who.to_u64()) { return }
+    let semi = roll_key(p.skin, x)
+    let s = p.roll_jot(semi, 12)
+    let track = if p.tk.who == 2 { chord_track(p.deep, p.tk.desk.page) } else { PART_FROM[p.tk.who.to_u64()] }
+    p.tk.roll.had = Hole { place: place, row: row, long: 2, track: track.to_i32(), s: s, at: at }
+    p.tk.roll.now = p.tk.roll.had
+    p.tk.roll.key = semi
+    p.tk.roll.hold = RH_END
+    p.tk.roll.fresh = true
+    p.tk.roll.moved = true
+    p.roll_bits(roll_x(p.skin, if p.tk.who == 0 { drum_key(s.note - 2) - 60 } else { semi }), y)
+    p.roll_apply()
+    p.roll_say(s, semi)
+}
+
+/// Lays what the pointer holds where it is now.
+fn Panel.roll_apply(mut p: Panel) {
+    let h = p.tk.roll.had
+    let n = p.tk.roll.now
+    let t = h.track.to_u64()
+    p.desk_back()
+    p.stale = 1
+    if !p.tk.roll.fresh && (h.row != n.row || p.tk.who == 0) { p.desk_cut(t, h.row) }
+    if p.tk.who == 0 {
+        t = p.drum_track(n.row, drum_row(n.s.note - 2))
+        p.tk.roll.now.track = t.to_i32()
+    }
+    // pulled over the notes behind it, it takes their place
+    if p.tk.who != 0 && n.long > h.long { for i in n.row + 1..std.num.min(n.row + n.long, p.tk.desk.rows) { p.desk_write(t, i, Jot { note: 0, vol: 0, fx: 0, num: 0 }) } }
+    p.desk_put(t, n.row, n.long, n.s)
+    if n.s.fx == FX_CHORD && t == chord_track(p.deep, p.tk.desk.page) { p.desk_tune(n.row, n.long, n.s, t) }
+    p.desk_show()
+}
+
+/// A note of the key that is nearest.
+fn near_key(key: i32, note: i32) -> i32 { if in_key(key, note) { note } else if in_key(key, note - 1) { note - 1 } else { note + 1 } }
+
+fn Panel.roll_move(mut p: Panel, x: f32, y: f32) {
+    let holds = p.tk.roll.hold
+    if holds == RH_NONE {
+        let over = if x < RL_X0 { 0 } else if x < 174.0 || x > 1138.0 { 2 } else { 1 }
+        p.tk.roll.over = over
+        return
+    }
+    if holds == RH_MAP { return p.roll_map_go(y) }
+    if holds == RH_PAPER {
+        // the paper follows the finger, and runs on when you let it go
+        let to = p.tk.roll.from - (y - p.tk.roll.y) / RL_ROW
+        let by = to - p.tk.roll.view
+        let total = p.roll_total().to_f32()
+        by -= std.f32.floor(by / total + 0.5) * total
+        p.tk.roll.spin = p.tk.roll.spin * 0.6 + by * 60.0 * 0.4
+        p.tk.roll.moved = true
+        return p.roll_go(to, false)
+    }
+    let dx = x - p.tk.roll.x
+    let dy = y - p.tk.roll.y
+    if !p.tk.roll.moved {
+        if dx * dx + dy * dy < 36.0 { return }
+        if !p.desk_open(p.tk.roll.had.place, p.tk.who.to_u64()) {
+            p.tk.roll.hold = RH_NONE
+            return
+        }
+        p.tk.roll.moved = true
+    }
+    let h = p.tk.roll.had
+    let n = h
+    let by = roll_key(p.skin, x) - roll_key(p.skin, p.tk.roll.x)
+    if holds == RH_END && dx.abs() < 20.0 { by = 0 }
+    if by != 0 {
+        if p.tk.who == 0 { n.s.note = lane_for(p.roll_low() + p.tk.roll.key + by) + 2 } else if h.s.fx == FX_CHORD {
+            let root = std.num.clamp(near_key(p.tk.blocks.key, h.s.note - 2 + by), 12, 110)
+            n.s.note = root + 2
+            n.s.num = key_shape(p.tk.blocks.key, root) << 4 | (h.s.num & 15)
+        } else { n.s.note = std.num.clamp(h.s.note + by, 3, 126) }
+    }
+    if holds == RH_END {
+        if p.tk.who != 0 { n.long = std.num.clamp(h.long + std.f32.floor(dy / RL_ROW + 0.5).to_i32(), 1, std.num.max(p.punch_room(h.place, h.row), h.long)) }
+    } else if dy.abs() > 10.0 {
+        let rows = std.f32.floor((if dy > 0.0 { dy - 6.0 } else { dy + 6.0 }) / RL_ROW + 0.5).to_i32()
+        n.row = std.num.clamp(h.row + rows, 0, p.place_rows(h.place) - 1)
+    }
+    n.at = h.at + (n.row - h.row).to_f32()
+    let old = p.tk.roll.now
+    if old.row == n.row && old.long == n.long && old.s.note == n.s.note { return }
+    p.tk.roll.now = n
+    p.roll_apply()
+    if old.s.note != n.s.note { p.roll_say(n.s, p.tk.roll.key + by) }
+}
+
+fn Panel.roll_up(mut p: Panel) {
+    let holds = p.tk.roll.hold
+    p.tk.roll.hold = RH_NONE
+    p.stale = 1
+    if holds == RH_PAPER {
+        if p.track_going() {
+            p.tk.roll.spin = 0.0
+            if p.tk.roll.moved { p.roll_go(p.tk.roll.view, true) }
+        } else { p.tk.roll.spin = std.f32.clamp(p.tk.roll.spin, -260.0, 260.0) }
+        return
+    }
+    if holds != RH_NOTE && holds != RH_END { return }
+    if p.tk.roll.moved { return p.desk_done() }
+    // a tap takes it away
+    let h = p.tk.roll.had
+    if !p.desk_open(h.place, p.tk.who.to_u64()) { return }
+    p.desk_cut(h.track.to_u64(), h.row)
+    p.desk_done()
+    p.roll_bits(roll_x(p.skin, p.tk.roll.key), p.tk.roll.y)
+}
+
+// ---- the tray: from the top, nothing here, and one place or all
+
+fn Panel.roll_tray(p: Panel, k: i32) -> Place {
+    let y = TRAY_Y + 5.0
+    let h = TRAY_H - 11.0
+    match k {
+        0 => at_spot(640.0, y, 116.0, h)
+        1 => at_spot(760.0, y, 86.0, h)
+        2 => at_spot(1044.0, y, 86.0, h)
+        _ => NO_SPOT
+    }
+}
+
+/// Everything that a part plays at a place goes, in one step.
+fn Panel.part_wipe(mut p: Panel, place: i32, part: u64, only: i32) {
+    let page = lane_page(p.deep, place, part)
+    if page < 0 || p.part_blank(page, part) || !p.desk_open(place, part) { return }
+    for t in PART_FROM[part]..PART_TO[part] {
+        if only >= 0 && t.to_i32() != only { continue }
+        for r in 0i32..64 { p.desk_write(t, r, Jot { note: if r == 0 && part != PART_BEAT { 1 } else { 0 }, vol: 0, fx: 0, num: 0 }) }
+    }
+    p.desk_done()
+    p.stale = 1
+}
+
+fn Panel.roll_press(mut p: Panel, k: i32) {
+    if p.tk.roll.hold != RH_NONE { p.roll_up() }
+    match k {
+        0 => {
+            p.tk.roll.spin = 0.0
+            if p.roll_looped() { return p.roll_go(0.0, true) }
+            p.tk.order = 0
+            p.roll_go(0.0, true)
+        }
+        1 => p.part_wipe(p.tk.order, p.tk.who.to_u64(), -1)
+        _ => p.roll_round(!p.roll_looped())
+    }
+}
+
+fn Panel.draw_roll_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let page = lane_page(p.deep, p.tk.order, p.tk.who.to_u64())
+    p.tray_key(mut fb, c, 4, "to the top", label(), false, true)
+    p.tray_key(mut fb, c, 5, "wipe", label(), false, page >= 0 && !p.part_blank(page, p.tk.who.to_u64()))
+    p.tray_pick(mut fb, c, q, 6, "loop", p.roll_looped())
+}
+
+// ---- pictures
+
+/// A box without round corners, in one colour.
+fn flat_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, col: Rgb, a: f32) { paint(mut fb, c, x, y, x + w, y + h) { _, _ => (col, a) } }
+
+fn Panel.draw_roll(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    let left = c.clip(SHEET_X, VIEW_Y, RL_X0 - 3.0 - SHEET_X, VIEW_H)
+    if left.x1 > left.x0 && left.y1 > left.y0 { p.draw_roll_side(mut fb, left, q, tele) }
+    let r = c.clip(RL_X0 - 8.0, VIEW_Y, RL_X1 - RL_X0 + 14.0, VIEW_H)
+    if r.x1 <= r.x0 || r.y1 <= r.y0 { return }
+    let at = p.tk.roll.at
+    let going = p.song_going(tele)
+    let who = p.tk.who.to_u64()
+    // the paper, and where the black keys are below it
+    soft_box(mut fb, c.clip(RL_X0 - 8.0, VIEW_Y, 8.0, VIEW_H), RL_X0, VIEW_Y - 10.0, 60.0, VIEW_H, 0.0, 7.0, q.shadow, 0.3)
+    soft_box(mut fb, c.clip(RL_X1, VIEW_Y, 6.0, VIEW_H), RL_X1 - 60.0, VIEW_Y - 10.0, 60.0, VIEW_H, 0.0, 7.0, q.shadow, 0.3)
+    flat_box(mut fb, r, RL_X0, VIEW_Y, RL_X1 - RL_X0, RL_FLOOR - VIEW_Y + 1.0, q.card, 1.0)
+    let band = mix(q.card, q.bg, 0.55)
+    for semi in 0i32..29 { if KEY_BLACK[(semi % 12).to_u64()] { flat_box(mut fb, r, roll_x(c.skin, semi) - 14.1, VIEW_Y, 28.2, RL_FLOOR - VIEW_Y + 1.0, band, 1.0) } }
+    let top = std.f32.floor(at - RL_SEEN).to_i32()
+    for row in top..std.f32.floor(at).to_i32() + 2 {
+        let y = roll_y(c, at, row.to_f32())
+        if (y + 14.0) * c.s < (r.y0 - c.oy).to_f32() || (y - 3.0) * c.s > (r.y1 - c.oy).to_f32() { continue }
+        if row % 2 == 0 {
+            fill_circle(mut fb, r, 164.0, y, 2.4, q.bg, 1.0)
+            fill_circle(mut fb, r, 1142.0, y, 2.4, q.bg, 1.0)
+        }
+        let (place, line) = p.roll_find(row)
+        if line == 0 {
+            flat_box(mut fb, r, 176.0, y - 0.75, 962.0, 1.5, mix(q.card, q.ink, 0.34), 1.0)
+            let l = label()
+            l.number(place + 1)
+            l.draw(mut fb, r, 1130.0 - l.width(9.0), y + 16.0, 9.0, 2.1, q.soft, 0.9)
+        } else if line % 16 == 0 { flat_box(mut fb, r, 176.0, y - 0.5, 962.0, 1.0, mix(q.card, q.ink, 0.17), 1.0) } else if line % 4 == 0 { flat_box(mut fb, r, 176.0, y - 0.5, 962.0, 1.0, mix(q.card, q.ink, 0.065), 1.0) }
+    }
+    // what the others play shines through
+    let list = [NO_HOLE; 420]
+    let n = p.holes(who, true, mut list)
+    for i in 0..n { p.draw_hole(mut fb, r, q, list[i], false, going) }
+    n = p.holes(who, false, mut list)
+    for i in 0..n { p.draw_hole(mut fb, r, q, list[i], true, going) }
+    // the shade where the paper comes in and goes out
+    let shade = q.shadow
+    paint(mut fb, r, RL_X0, VIEW_Y, RL_X1, VIEW_Y + RL_TOP) { _, y =>
+        let t = unit(1.0 - (y - VIEW_Y) / RL_TOP)
+        (shade, t * t * 0.16)
+    }
+    paint(mut fb, r, RL_X0, RL_FLOOR - 26.0, RL_X1, RL_FLOOR) { _, y =>
+        let t = unit(1.0 - (RL_FLOOR - y) / 26.0)
+        (shade, t * t * 0.24)
+    }
+    // the slot, with a light over every key that sounds
+    fill_box(mut fb, r, RL_X0 - 7.0, RL_FLOOR - 0.5, RL_X1 - RL_X0 + 10.0, 7.0, 3.0, mix(if q.ink.r + q.ink.g + q.ink.b < 380.0 { q.ink } else { q.bg }, BLACK, 0.25), 1.0)
+    if going || p.tk.roll.feed_on { for i in 0..n { p.draw_hole_light(mut fb, r, q, list[i]) } }
+    // bits of paper
+    let u = (p.time - p.tk.roll.bits_at) / 0.34
+    if u >= 0.0 && u < 1.0 {
+        let part = p.tk.roll.bits_part.to_u64()
+        for i in 0..7 {
+            let k = i.to_f32()
+            let way = (k - 3.0) * 5.4 + std.f32.sin(k * 7.3 + p.tk.roll.bits_x) * 4.0
+            let high = 24.0 + std.f32.sin(k * 4.1 + p.tk.roll.bits_x) * 9.0
+            let x = p.tk.roll.bits_x + way * (0.4 + u)
+            let y = p.tk.roll.bits_y - 4.0 - high * 4.0 * u * (1.0 - u * 0.8)
+            fill_circle(mut fb, r, x, y, 2.5 * (1.0 - u * 0.6), if i % 3 == 0 { q.lights[part] } else { q.tones[part] }, 1.0 - u * u)
+        }
+    }
+}
+
+fn Panel.draw_hole(p: Panel, mut fb: [u32], c: Canvas, q: Tints, h: Hole, mine: bool, going: bool) {
+    let part = PART_OF[h.track.to_u64()]
+    let a = roll_y(c, p.tk.roll.at, h.at)
+    let b = std.f32.min(a + hole_long(h) * RL_ROW - 1.4, RL_FLOOR + 8.0)
+    if (b + 12.0) * c.s < (c.y0 - c.oy).to_f32() || (a - 12.0) * c.s > (c.y1 - c.oy).to_f32() { return }
+    let keys = [0i32; 4]
+    let n = p.hole_keys(h, mut keys)
+    let w = 9.0 + 16.0 * (if h.s.vol == 0 { 12 } else { h.s.vol }).to_f32() / 15.0
+    let high = std.f32.max(b - a - 1.0, 5.0)
+    let holds = p.tk.roll.hold
+    let held = mine && (holds == RH_NOTE || holds == RH_END) && h.place == p.tk.roll.now.place && h.row == p.tk.roll.now.row && h.track == p.tk.roll.now.track
+    let tone = q.tones[part]
+    let clip = c.clip(RL_X0, VIEW_Y, RL_X1 - RL_X0, RL_FLOOR - VIEW_Y + 1.0)
+    for i in 0..n {
+        if keys[i] < 0 || keys[i] > 28 {
+            // it is beside the keys: a dot at the edge tells which way
+            if mine { fill_circle(mut fb, clip, if keys[i] < 0 { 178.0 } else { 1136.0 }, a + 4.0, 3.0, tone, 0.85) }
+            continue
+        }
+        let x = roll_x(c.skin, keys[i])
+        let r = std.f32.min(std.f32.min(w * 0.5, high * 0.5), 7.0)
+        fill_box(mut fb, clip, x - w * 0.5, a + 1.0, w, high, r, tone, if mine { 1.0 } else { 0.2 })
+        if !mine { continue }
+        // the paper is thick, so a hole has a shade at its top
+        fill_box(mut fb, clip, x - w * 0.5 + r * 0.45, a + 1.0, w - r * 0.9, 2.2, 1.1, q.sides[part], 0.75)
+        if held { frame_box(mut fb, clip, x - w * 0.5 - 3.0, a - 2.0, w + 6.0, high + 6.0, r + 3.0, 1.8, q.ink, 1.0) }
+    }
+}
+
+fn Panel.hole_sounds(p: Panel, h: Hole) -> bool { p.tk.roll.at - h.at < hole_long(h) + 0.4 }
+
+fn Panel.draw_hole_light(p: Panel, mut fb: [u32], c: Canvas, q: Tints, h: Hole) {
+    if !p.hole_sounds(h) { return }
+    let part = PART_OF[h.track.to_u64()]
+    let keys = [0i32; 4]
+    let n = p.hole_keys(h, mut keys)
+    let age = p.tk.roll.at - h.at
+    let hit = unit(1.0 - age / 3.0)
+    for i in 0..n {
+        if keys[i] < 0 || keys[i] > 28 { continue }
+        let x = roll_x(c.skin, keys[i])
+        // it glows where it touches its key
+        let clip = c.clip(RL_X0, VIEW_Y, RL_X1 - RL_X0, RL_FLOOR - VIEW_Y)
+        glow(mut fb, clip, x, RL_FLOOR, 28.0 + hit * 14.0, q.tones[part], 0.32 + hit * 0.45)
+        let w = 9.0 + 16.0 * (if h.s.vol == 0 { 12 } else { h.s.vol }).to_f32() / 15.0
+        let a = roll_y(c, p.tk.roll.at, h.at) + 1.0
+        let high = RL_FLOOR - a + 8.0
+        fill_box(mut fb, clip.clip(RL_X0, RL_FLOOR - 42.0, RL_X1 - RL_X0, 43.0), x - w * 0.5, a, w, high, std.f32.min(w * 0.5, 7.0), mix(q.tones[part], WHITE, 0.16 + hit * 0.4), 1.0)
+        fill_box(mut fb, c, x - 15.0 - hit * 3.0, RL_FLOOR + 0.6, 30.0 + hit * 6.0, 4.8, 2.4, mix(q.tones[part], WHITE, 0.15 + hit * 0.5), 1.0)
+    }
+}
+
+/// At the left: the song from its first place to its last, and who you are.
+fn Panel.draw_roll_side(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    let n = order_len(p.deep)
+    for i in 0i32..n {
+        let s = p.roll_map(i)
+        if (s.y + s.h + 4.0) * c.s < (c.y0 - c.oy).to_f32() || (s.y - 4.0) * c.s > (c.y1 - c.oy).to_f32() { continue }
+        let on = i == p.tk.order
+        let gap = std.f32.min(s.h * 0.2, 3.0)
+        let h = s.h - gap
+        let r = std.f32.min(h * 0.35, 6.0)
+        if on { fill_box(mut fb, c, s.x - 3.5, s.y - 2.5, s.w + 7.0, h + 5.0, r + 3.0, q.ink, 1.0) }
+        for k in 0..CAST {
+            let page = lane_page(p.deep, i, k)
+            let plays = page >= 0 && !p.part_blank(page, k)
+            let mine = k == p.tk.who.to_u64()
+            let x = s.x + k.to_f32() * (s.w / 4.0)
+            fill_box(mut fb, c, x + 1.0, s.y, s.w / 4.0 - 2.0, h, std.f32.min(r, 4.0), if plays { q.tones[k] } else { q.cells[0] }, if plays { if mine || on { 1.0 } else { 0.42 } } else if on { 0.25 } else { 1.0 })
+        }
+        if on {
+            let u = unit((p.tk.roll.at - p.roll_first(i).to_f32()) / p.place_rows(i).to_f32())
+            fill_box(mut fb, c, s.x, s.y + u * (h - 2.4), s.w, 2.4, 1.2, WHITE, 1.0)
+        }
+    }
+    let who = p.tk.who.to_u64()
+    let up = if p.song_going(tele) || p.part_bounce(who).abs() > 0.02 { p.part_bounce(who) } else { 0.0 }
+    p.draw_friend(mut fb, c, who, 101.0, RL_FLOOR + 1.0, 74.0, up, !p.part_asleep(who))
+}
+
+/// The paper slides up by itself, and only its ends are painted again.
+fn Panel.roll_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let going = p.song_going(tele)
+    let by = roll_steps(c, p.tk.roll.at) - roll_steps(c, p.tk.roll.was)
+    if by == 0 && !going && !p.tk.roll.feed_on { return first }
+    let all = c.clip(RL_X0, VIEW_Y, RL_X1 - RL_X0, VIEW_H)
+    let count = first
+    if by < 0 || by > 60 || p.tk.pop > 0 { p.draw_song(mut fb, all, tele) } else {
+        let end = (RL_FLOOR * c.s).to_i32() + c.oy
+        if by > 0 {
+            for y in all.y0..end - by {
+                let to = (y * c.w).to_u64()
+                let from = ((y + by) * c.w).to_u64()
+                for x in all.x0.to_u64()..all.x1.to_u64() { fb[to + x] = fb[from + x] }
+            }
+            p.draw_song(mut fb, all.clip(RL_X0, VIEW_Y, RL_X1 - RL_X0, RL_TOP + 2.0), tele)
+        }
+        let more = by.to_f32() / c.s + 3.0
+        p.draw_song(mut fb, all.clip(RL_X0, RL_FLOOR - RL_LOW - more, RL_X1 - RL_X0, RL_LOW + more + 9.0), tele)
+    }
+    count = add_rect(mut rects, count, all)
+    let s = p.roll_map(p.tk.order)
+    count = p.song_patch(mut fb, c, at_spot(SHEET_X, s.y - 6.0, RL_X0 - 8.0 - SHEET_X, s.h + 12.0), tele, mut rects, count)
+    p.song_patch(mut fb, c, at_spot(SHEET_X, 372.0, RL_X0 - 8.0 - SHEET_X, 100.0), tele, mut rects, count)
+}

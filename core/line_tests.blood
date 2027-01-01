@@ -1,0 +1,105 @@
+/// Tests for the line that you draw.
+namespace drip
+
+test "a line becomes notes that fit, one step back for each stroke" { provide { std.Unsafe } { provide { Room } { with_panel(53, 0u64) } } }
+test "wild hands do the line no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(54, seed) } } }
+test "a wiggle, a jump, the feels and the drums of a line" { provide { std.Unsafe } { provide { Room } { with_panel(55, 0u64) } } }
+
+/// Draws from one row to another, as high as you say (0 to 1).
+fn stroke(mut p: Panel, from: i32, to: i32, high: fn(f32) -> f32) {
+    p.time += 0.5
+    for i in 0..193 {
+        let t = i.to_f32() / 192.0
+        p.time += 0.008
+        p.pointer(if i == 0 { 1 } else { 0 }, p.line_x(mix_f(from.to_f32(), to.to_f32(), t) * 4.0), LN_LOW - (LN_LOW - LN_TOP) * high(t), 0.0, 0)
+    }
+    p.pointer(2, p.line_x(to.to_f32() * 4.0), LN_LOW - (LN_LOW - LN_TOP) * high(1.0), 0.0, 0)
+}
+
+fn open_line(mut p: Panel) {
+    new_song(mut p)
+    tap_song(mut p, SG_TAB + V_LINE)
+    assert p.tk.view == V_LINE
+}
+
+fn count_jots(p: Panel, track: u64, from: i32, to: i32) -> i32 {
+    let n = 0i32
+    for r in from..to { if spot_at(p.deep, 0, r, track).note > 1 { n += 1 } }
+    n
+}
+
+fn line_draws(mut p: Panel) {
+    open_line(mut p)
+    for who in [1i32, 3] {
+        tap_tray(mut p, who)
+        let tele = [0.0f32; 480]
+        tele[T_BAND] = 2.0
+        song_rest(mut p, tele)
+        let track = PART_MAIN[who.to_u64()]
+        let before = p.deep
+        stroke(mut p, 0, 60) { t => 0.3 + 0.4 * t }
+        let n = count_jots(p, track, 0, 64)
+        assert n > 6
+        let low = 0i32
+        for r in 0i32..64 {
+            let s = spot_at(p.deep, 0, r, track)
+            if s.note < 2 { continue }
+            assert in_key(p.tk.blocks.key, s.note - 2) && s.vol >= 7 && s.note + 4 >= low
+            low = s.note
+        }
+        let first = p.deep
+        // only the stretch under the finger is new
+        stroke(mut p, 16, 32) { t => 0.8 }
+        for r in 0i32..14 { assert spot_value(spot_at(p.deep, 0, r, track)) == spot_value(spot_at(first, 0, r, track)) }
+        for r in 36i32..64 { assert spot_value(spot_at(p.deep, 0, r, track)) == spot_value(spot_at(first, 0, r, track)) }
+        assert !same_page(p, first)
+        tap_song(mut p, SG_UNDO)
+        assert same_page(p, first)
+        tap_song(mut p, SG_UNDO)
+        assert same_page(p, before)
+        tap_song(mut p, SG_REDO)
+        assert same_page(p, first)
+    }
+}
+
+fn line_bends(mut p: Panel) {
+    open_line(mut p)
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    tap_tray(mut p, 3)
+    song_rest(mut p, tele)
+    let count = [0i32; 4]
+    stroke(mut p, 0, 63) { t => 0.5 + 0.1 * t }
+    for i in 0i32..4 {
+        tap_tray(mut p, 4 + i)
+        count[i.to_u64()] = count_jots(p, 4, 0, 64)
+    }
+    assert count[0] == 4 && count[1] == 16 && count[0] < count[2] && count[3] > count[2]
+    tap_tray(mut p, 5)
+    stroke(mut p, 0, 63) { t => 0.5 + 0.12 * std.f32.sin(t * 160.0) }
+    let shakes = 0i32
+    for r in 0i32..64 {
+        let s = spot_at(p.deep, 0, r, 4)
+        if s.fx == FX_SHAKE && s.num == 0x54 { shakes += 1 }
+    }
+    assert shakes > 3
+    stroke(mut p, 0, 63) { t => if t < 0.5 { 0.2 } else { 0.9 } }
+    let slides = 0i32
+    for r in 0i32..64 {
+        let s = spot_at(p.deep, 0, r, 4)
+        if s.fx == FX_GLIDE && s.num == 0x50 { slides += 1 }
+    }
+    assert slides == 1
+    // drums: low is the kick, and the hat goes on top of it
+    tap_tray(mut p, 0)
+    song_rest(mut p, tele)
+    stroke(mut p, 0, 63) { t => 0.0 }
+    stroke(mut p, 0, 63) { t => 3.0 / 7.0 }
+    let kicks = 0i32
+    let hats = 0i32
+    for r in 0i32..64 { for t in 0..3 {
+        let note = spot_at(p.deep, 0, r, t).note - 2
+        if note == DRUM_ROWS[0] { kicks += 1 } else if note == DRUM_ROWS[3] { hats += 1 } else { assert note < 0 }
+    } }
+    assert kicks > 3 && hats > 3
+}

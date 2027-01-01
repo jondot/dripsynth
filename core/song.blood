@@ -124,11 +124,23 @@ pub fn Panel.part_rest(mut p: Panel, part: u64, rest: bool) {
 
 /// From here on your hands are those of this part: the keys play its sound.
 pub fn Panel.song_who(mut p: Panel, part: i32) {
-    p.tk.who = std.num.clamp(part, 0, 3)
+    let to = std.num.clamp(part, 0, 3)
+    if to != p.tk.who { p.hands_off() }
+    p.tk.who = to
     p.release_key()
     p.track_put(TK_HAND, choice_value(PART_MAIN[p.tk.who.to_u64()].to_i32(), 8))
     p.tk.seen = 0
     p.stale = 1
+}
+
+/// Lets go of every note that you hold, for they belong to the friend you leave.
+fn Panel.hands_off(mut p: Panel) {
+    if p.tk.line.hold { p.line_up() }
+    if p.tk.roll.hold == RH_NOTE || p.tk.roll.hold == RH_END { p.tk.roll.hold = RH_NONE }
+    let h = p.tk.blocks.hold
+    if h == H_OLD || h == H_EDGE || h == H_NEW || h == H_PAINT { p.tk.blocks.hold = H_NONE }
+    p.punch_none()
+    p.desk_done()
 }
 
 // ---- hearing
@@ -459,12 +471,13 @@ fn Panel.song_watch(mut p: Panel, tele: [f32], step: f32) {
 pub fn Panel.song_going(p: Panel, tele: [f32]) -> bool { p.track_going() && tele[4] > 0.5 }
 
 /// The row of a place from which play starts.
-fn Panel.song_row(p: Panel) -> i32 { if p.tk.view == V_BLOCKS && p.tk.blocks.zoom == 1 { p.tk.blocks.half * 32 } else { 0 } }
+fn Panel.song_row(p: Panel) -> i32 { if p.tk.view == V_ROLL { p.roll_row() } else if p.tk.view == V_BLOCKS && p.tk.blocks.zoom == 1 { p.tk.blocks.half * 32 } else { 0 } }
 
 /// A note that you played, or let go of with `loud` 0: the place in the song and the row, and whether the song plays.
 fn Panel.track_hear(mut p: Panel, x: i32) {
     if p.open != TRACKER { return }
     let note = (x & 127) - 2
+    if note < 0 { return }
     let loud = x >> 7 & 15
     let row = x >> 11 & 63
     let place = x >> 17 & 31
