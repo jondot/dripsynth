@@ -753,13 +753,23 @@ fn Panel.track_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh:
 fn pop_song(i: i32) -> Place { at_spot(68.0, 92.0 + i.to_f32() * 34.0, 300.0, 31.0) }
 
 fn Panel.pop_over(p: Panel, x: f32, y: f32) -> i32 {
-    if p.tk.pop == 1 { for i in 0i32..TRACK_SONGS + 1 { if pop_song(i).has(x, y) { return SG_SONGS + i } } }
+    match p.tk.pop {
+        1 => { for i in 0i32..TRACK_SONGS + 1 { if pop_song(i).has(x, y) { return SG_SONGS + i } } }
+        2 => { return p.share_over(x, y) }
+        3 => { return p.shelf_over(x, y) }
+        _ => {}
+    }
     0
 }
 
-fn Panel.pop_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {}
+fn Panel.pop_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {
+    if p.tk.pop == 2 { p.share_pointer(kind, x, y, delta) }
+    if p.tk.pop == 3 { p.shelf_pointer(kind, x, y, delta) }
+}
 
 fn Panel.pop_press(mut p: Panel, i: i32) {
+    if p.tk.pop == 2 { return p.share_press(i) }
+    if p.tk.pop == 3 { return p.shelf_press(i) }
     if p.tk.pop == 1 && i >= SG_SONGS {
         let n = i - SG_SONGS
             p.track_spare()
@@ -772,6 +782,8 @@ fn Panel.pop_press(mut p: Panel, i: i32) {
 }
 
 fn Panel.draw_pop(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    if p.tk.pop == 2 { return p.draw_share(mut fb, c, q, tele) }
+    if p.tk.pop == 3 { return p.draw_shelf(mut fb, c, q, tele) }
     if p.tk.pop != 1 { return }
     let h = (TRACK_SONGS + 1).to_f32() * 34.0 + 13.0
     soft_box(mut fb, c, 60.0, 90.0, 316.0, h, 14.0, 12.0, q.shadow, 0.22)

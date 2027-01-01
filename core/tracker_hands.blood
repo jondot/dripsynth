@@ -52,6 +52,8 @@ pub struct TkPage {
     keep: Keep,
     stage: Stage,
     mix: Strips,
+    share: Share,
+    shelf: Shelf,
     /// What was here before a whole song came: 1 when it can come back, and 2 when the song can.
     spare_on: i32,
     spare_bpm: f32,

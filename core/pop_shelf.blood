@@ -1,0 +1,15 @@
+/// What opens from "shelf": blocks that are kept, to mix and match.
+/// What can be pressed has a number from `SG_SONGS` on.
+namespace drip
+
+@repr(C)
+struct Shelf { over: i32 }
+
+/// What of it lies under the pointer, or 0.
+fn Panel.shelf_over(p: Panel, x: f32, y: f32) -> i32 { 0 }
+
+fn Panel.shelf_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {}
+
+fn Panel.shelf_press(mut p: Panel, i: i32) {}
+
+fn Panel.draw_shelf(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}

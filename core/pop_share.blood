@@ -1,0 +1,15 @@
+/// What opens from "share": the song as a file, as sound, as a link.
+/// What can be pressed has a number from `SG_SONGS` on.
+namespace drip
+
+@repr(C)
+struct Share { over: i32 }
+
+/// What of it lies under the pointer, or 0.
+fn Panel.share_over(p: Panel, x: f32, y: f32) -> i32 { 0 }
+
+fn Panel.share_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {}
+
+fn Panel.share_press(mut p: Panel, i: i32) {}
+
+fn Panel.draw_share(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
