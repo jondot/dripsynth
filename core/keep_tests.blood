@@ -1,0 +1,170 @@
+/// Tests for the keep view: what you play becomes a ring.
+namespace drip
+
+test "what you played becomes a ring, and the knobs turn it" { provide { std.Unsafe } { provide { Room } { with_panel(56, 0u64) } } }
+test "what you play along is kept where you played it" { provide { std.Unsafe } { provide { Room } { with_panel(57, 0u64) } } }
+test "wild hands do the keep view no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(58, seed) } } }
+
+/// The engine tells of a note after a while: a loud one, or one that is let go.
+fn keep_tell(mut p: Panel, mut tele: [f32; 480], wait: f32, note: i32, level: i32, place: i32, row: i32, live: i32) {
+    p.time += wait
+    p.track_watch(tele, 0.0)
+    let n = tele[T_BAND + 12].to_i32()
+    tele[T_BAND + 13 + (n % 8).to_u64()] = (note + 2 | level << 7 | row << 11 | place << 17 | live << 22).to_f32()
+    tele[T_BAND + 12] = (n + 1).to_f32()
+    p.track_watch(tele, 0.0)
+}
+
+fn keep_tap(mut p: Panel) {
+    p.time += 0.5
+    click(mut p, KX, KY)
+}
+
+/// How many notes a part has here.
+fn keep_notes(p: Panel, place: i32, part: u64) -> i32 {
+    let n = 0i32
+    let page = lane_page(p.deep, place, part)
+    if page < 0 { return 0 }
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 { if spot_at(p.deep, page, r, t).note > 1 { n += 1 } } }
+    n
+}
+
+fn keep_free_take(mut p: Panel) {
+    new_song(mut p)
+    tap_song(mut p, SG_TAB + V_KEEP)
+    p.view_who(3)
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    tele[5] = 120.0
+    p.track_watch(tele, 0.01)
+    // nothing was played
+    let group = p.tk.group
+    keep_tap(mut p)
+    assert p.tk.keep.miss > 0.5 && p.keep_said() == 2 && p.tk.group == group && keep_notes(p, 0, 3) == 0
+    // four notes a beat apart, a little early and late
+    p.time += 4.0
+    for i in 0i32..4 {
+        keep_tell(mut p, mut tele, if i == 0 { 0.1 } else if i == 2 { 0.27 } else { 0.24 }, 60 + i, 9, 0, 0, 0)
+        keep_tell(mut p, mut tele, 0.25, 60 + i, 0, 0, 0, 0)
+    }
+    assert p.keep_ready()
+    keep_tap(mut p)
+    assert p.keep_said() == 1 && !p.keep_ready()
+    let page = lane_page(p.deep, 0, 3)
+    // one bar, which goes round four times
+    assert page >= 0 && keep_notes(p, 0, 3) == 16
+    for r in 0i32..16 { assert spot_at(p.deep, page, r * 4, 4).note == 62 + r % 4 }
+    // few, many, and each turn is one step back
+    pull(mut p, 860.0, KNOB_Y, 860.0, KNOB_Y + 80.0)
+    let few = keep_notes(p, 0, 3)
+    assert few > 0 && few < 16
+    pull(mut p, 860.0, KNOB_Y, 860.0, KNOB_Y - 160.0)
+    assert keep_notes(p, 0, 3) > 16
+    tap_song(mut p, SG_UNDO)
+    assert keep_notes(p, 0, 3) == few
+    tap_song(mut p, SG_UNDO)
+    assert keep_notes(p, 0, 3) == 16
+    tap_song(mut p, SG_UNDO)
+    assert keep_notes(p, 0, 3) == 0
+    tap_song(mut p, SG_REDO)
+    assert keep_notes(p, 0, 3) == 16
+}
+
+fn keep_live_take(mut p: Panel) {
+    open_track(mut p)
+    tap_song(mut p, SG_TAB + V_KEEP)
+    let n = order_len(p.deep)
+    // a place whose block other places play too
+    let who = 0u64
+    let place = -1i32
+    for c in 1..CAST { for i in 0i32..n {
+        let g = lane_page(p.deep, i, c)
+        if place < 0 && c != PART_CHORDS && g >= 0 && p.part_plays(g, c) > 1 && p.part_free(c) >= 0 && p.place_rows(i) == 64 {
+            place = i
+            who = c
+        }
+    } }
+    assert place >= 0
+    p.track_visit(place)
+    p.keep_look()
+    p.view_who(who.to_i32())
+    let old = lane_page(p.deep, place, who)
+    let was = keep_notes(p, place, who)
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    tele[4] = 1.0
+    tele[5] = 120.0
+    tele[T_BAND + 1] = place.to_f32()
+    tele[T_BAND + 2] = p.page_at(place).to_f32()
+    p.time += 1.0
+    p.track_watch(tele, 0.01)
+    for r in [6i32, 20, 41] {
+        tele[T_BAND + 3] = r.to_f32()
+        keep_tell(mut p, mut tele, 0.3, 50, 9, place, r, 1)
+        keep_tell(mut p, mut tele, 0.2, 50, 0, place, r + 2, 1)
+    }
+    keep_tap(mut p)
+    let page = lane_page(p.deep, place, who)
+    assert page >= 0 && page != old && keep_notes(p, place, who) == 3
+    for r in [6i32, 20, 41] { assert spot_at(p.deep, page, r, PART_MAIN[who]).note == 52 }
+    tap_song(mut p, SG_UNDO)
+    assert lane_page(p.deep, place, who) == old && keep_notes(p, place, who) == was
+    // what it heard is forgotten after a whole round
+    keep_tell(mut p, mut tele, 0.3, 50, 9, place, 50, 1)
+    assert p.keep_ready()
+    for i in 0..170 { p.track_watch(tele, 0.05) }
+    assert !p.keep_ready()
+    // a fresh disc, and back to the first
+    let shelf = std.num.min(p.tk.keep.shelf, SHELF_DISCS)
+    tap_tray(mut p, 4 + shelf)
+    assert order_len(p.deep) == n + 1 && p.tk.order != place
+    for c in 0..CAST { assert keep_notes(p, p.tk.order, c) == 0 }
+    tap_song(mut p, SG_UNDO)
+    assert order_len(p.deep) == n
+    p.track_visit(0)
+    p.keep_look()
+    tap_tray(mut p, 5)
+    assert p.tk.order == p.tk.keep.discs[1] && p.tk.keep.disc == 1
+    // all in a row, and round one disc again
+    assert choice(p.deep[TK_LOOP], 4) == 1
+    tap_tray(mut p, 5 + SHELF_DISCS)
+    assert p.tk.keep.all == 1 && choice(p.deep[TK_LOOP], 4) == 0
+    tap_tray(mut p, 5 + SHELF_DISCS)
+    assert choice(p.deep[TK_LOOP], 4) == 1
+}
+
+fn view_wild(mut p: Panel, seed: u64, view: i32) {
+    open_track(mut p)
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    let tele = [0.0f32; 480]
+    for i in 0..500 {
+        if i % 25 == 0 || p.tk.view != view {
+            p.track_mode(true)
+            p.open_tracker()
+            p.tk.pop = 0
+            tap_song(mut p, SG_TAB + view)
+        }
+        let x = 50.0 + (next(mut s) % 1100).to_f32()
+        let y = 86.0 + (next(mut s) % 460).to_f32()
+        if i % 11 == 0 && view == V_KEEP {
+            x = KX
+            y = KY
+        }
+        p.pointer((next(mut s) % 5).to_i32(), x, y, (next(mut s) % 9).to_f32() - 4.0, 0)
+        if i % 9 == 0 { p.key((next(mut s) % 128).to_i32(), (next(mut s) % 2).to_i32()) }
+        if i % 40 == 7 { p.track_undo() }
+        tele[T_BAND] = 2.0
+        tele[4] = (next(mut s) % 8 / 4).to_f32()
+        tele[5] = 120.0
+        for k in 1..12 { tele[T_BAND + k] = (next(mut s) % 90).to_f32() - 9.0 }
+        tele[T_BAND + 12] = (i * 3 % 1000).to_f32()
+        for k in 13..21 { tele[T_BAND + k] = (next(mut s) % 8388608).to_f32() }
+        p.track_watch(tele, 0.02)
+        wait_frames(mut p, 1)
+        count_events(mut p, 0)
+        assert p.tk.order >= 0 && p.tk.order < 32 && p.tk.who >= 0 && p.tk.who < 4
+        assert p.tk.keep.tidy >= 0.0 && p.tk.keep.tidy <= 1.0 && p.tk.keep.busy >= 0.0 && p.tk.keep.busy <= 1.0
+        assert p.tk.keep.count >= 0 && p.tk.keep.count <= ARCS.to_i32() && p.tk.keep.shelf <= 32
+    }
+    for i in TK_MODE..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+}

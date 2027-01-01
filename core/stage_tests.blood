@@ -1,0 +1,89 @@
+/// Tests for the stage view: hills that say who plays how much.
+namespace drip
+
+test "a hill goes up and down, one step back for each pull" { provide { std.Unsafe } { provide { Room } { with_panel(59, 0u64) } } }
+test "the four shapes arrange the song" { provide { std.Unsafe } { provide { Room } { with_panel(60, 0u64) } } }
+test "wild hands do the stage no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(61, seed) } } }
+
+fn stage_settle(mut p: Panel) {
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    p.stale = 1
+    song_rest(mut p, tele)
+}
+
+fn stage_mid(p: Panel, place: i32) -> f32 { HX0 + (place.to_f32() + 0.5) * p.stage_step() }
+
+fn lanes_same(p: Panel, a: [[i32; 32]; 4]) -> bool {
+    for c in 0..CAST { for i in 0i32..32 { if (if i < order_len(p.deep) { lane_page(p.deep, i, c) } else { -1 }) != a[c][i.to_u64()] { return false } } }
+    true
+}
+
+fn lanes_now(p: Panel) -> [[i32; 32]; 4] {
+    let out = [[-1i32; 32]; 4]
+    for c in 0..CAST { for i in 0i32..order_len(p.deep) { out[c][i.to_u64()] = lane_page(p.deep, i, c) } }
+    out
+}
+
+fn stage_pulls(mut p: Panel) {
+    open_track(mut p)
+    tap_song(mut p, SG_TAB + V_STAGE)
+    stage_settle(mut p)
+    let n = order_len(p.deep)
+    // the beat in front, where it plays
+    let at = -1i32
+    for i in 1i32..n - 1 { if at < 0 && p.stage_high(lane_page(p.deep, i, 0), 0, p.place_rows(i)) > 0.4 { at = i } }
+    assert at > 0
+    let was = lanes_now(p)
+    let x = stage_mid(p, at)
+    let y = p.stage_crest(0, x)
+    pull(mut p, x, y + 6.0, x, y + 200.0)
+    assert lane_page(p.deep, at, 0) == -1 && p.tk.who == 0
+    assert lane_page(p.deep, at, 1) == was[1][at.to_u64()] && lane_page(p.deep, at - 1, 0) == was[0][(at - 1).to_u64()]
+    tap_song(mut p, SG_UNDO)
+    assert lanes_same(p, was)
+    tap_song(mut p, SG_REDO)
+    assert lane_page(p.deep, at, 0) == -1
+    // up again: it plays, and a wide pull is one step too
+    stage_settle(mut p)
+    let down = lanes_now(p)
+    let low = p.stage_crest(0, x)
+    pull(mut p, x, low + 4.0, stage_mid(p, at + 1), low - 110.0)
+    assert lane_page(p.deep, at, 0) >= 0
+    tap_song(mut p, SG_UNDO)
+    assert lanes_same(p, down)
+    // a tap on a hill only chooses who it is, a tap on the words goes there
+    p.time += 0.5
+    click(mut p, x, 440.0)
+    assert lanes_same(p, down)
+    p.time += 0.5
+    click(mut p, stage_mid(p, 5), VIEW_Y + 8.0)
+    assert p.tk.order == 5
+}
+
+fn stage_shapes(mut p: Panel) {
+    open_track(mut p)
+    tap_song(mut p, SG_TAB + V_STAGE)
+    stage_settle(mut p)
+    let was = lanes_now(p)
+    let n = order_len(p.deep)
+    for k in 0i32..4 {
+        tap_tray(mut p, 4 + k)
+        assert order_len(p.deep) == n
+        // everybody plays somewhere but not all of the time, and only what there was
+        let all = 0i32
+        for c in 0..CAST { for i in 0i32..n { if lane_page(p.deep, i, c) >= 0 { all += 1 } } }
+        assert all > n && all < n * 4
+        assert !lanes_same(p, was)
+        tap_song(mut p, SG_UNDO)
+        assert lanes_same(p, was)
+    }
+    // a song that is too short for a shape grows first
+    new_song(mut p)
+    tap_song(mut p, SG_TAB + V_STAGE)
+    stage_settle(mut p)
+    tap_tray(mut p, 4)
+    assert order_len(p.deep) >= 1
+    tap_song(mut p, SG_UNDO)
+    assert order_len(p.deep) == 1
+}
