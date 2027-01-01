@@ -1,23 +1,643 @@
-/// The stage view of the song.
+/// The song as four hills, one for each who plays. A high hill plays a lot, and a flat one rests.
+/// Pull a hill up or down where you like: it takes the block of the song that plays that much.
 namespace drip
 
+const HX0: f32 = 52.0
+const HW: f32 = 1096.0
+/// Where each hill stands, the beat in front, and how high it can get.
+const HILL_FEET: [f32; 4] = [454.0, 398.0, 342.0, 286.0]
+const HILL_UP: f32 = 118.0
+const HILL_END: f32 = 474.0
+const HILL_FOOT: f32 = 470.0
+/// The words above the hills: a tap there goes to that place.
+const WORDS_H: f32 = 30.0
+/// Notes in a bar that fill half of a hill.
+const HALF_FULL: [f32; 4] = [4.6, 2.8, 2.6, 2.8]
+
+const SHAPE_WORDS: [str; 4] = ["one drop", "two drops", "slow climb", "calm"]
+/// The four shapes: for each part where in the song and how high, over 64 steps.
+const SHAPE_HILLS: [[f32; 28]; 16] = [
+    [0.0, 0.0, 14.0, 0.0, 22.0, 0.45, 30.0, 0.6, 31.0, 0.1, 32.0, 1.0, 54.0, 1.0, 58.0, 0.4, 62.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0],
+    [0.0, 0.0, 16.0, 0.0, 20.0, 0.3, 30.0, 0.45, 31.0, 0.0, 32.0, 0.95, 54.0, 0.95, 60.0, 0.2, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0],
+    [0.0, 0.12, 12.0, 0.35, 24.0, 0.5, 30.0, 0.7, 32.0, 0.95, 52.0, 0.95, 60.0, 0.3, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1],
+    [0.0, 0.45, 10.0, 0.6, 16.0, 0.3, 24.0, 0.6, 30.0, 0.2, 32.0, 1.0, 52.0, 0.95, 58.0, 0.7, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2],
+    [0.0, 0.1, 6.0, 0.4, 11.0, 0.6, 12.0, 0.1, 13.0, 1.0, 27.0, 0.95, 28.0, 0.1, 36.0, 0.0, 41.0, 0.5, 43.0, 0.1, 44.0, 1.0, 59.0, 1.0, 62.0, 0.1, 64.0, 0.0],
+    [0.0, 0.0, 8.0, 0.25, 12.0, 0.1, 13.0, 0.95, 27.0, 0.9, 29.0, 0.1, 40.0, 0.3, 43.0, 0.0, 44.0, 1.0, 59.0, 0.95, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1],
+    [0.0, 0.2, 10.0, 0.5, 13.0, 0.8, 27.0, 0.75, 30.0, 0.45, 38.0, 0.3, 44.0, 1.0, 59.0, 0.95, 64.0, 0.15, 64.0, 0.15, 64.0, 0.15, 64.0, 0.15, 64.0, 0.15, 64.0, 0.15],
+    [0.0, 0.55, 8.0, 0.3, 13.0, 0.75, 27.0, 0.8, 32.0, 0.6, 38.0, 0.7, 42.0, 0.3, 44.0, 1.0, 59.0, 0.95, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4],
+    [0.0, 0.0, 12.0, 0.05, 52.0, 0.95, 58.0, 1.0, 62.0, 0.1, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0],
+    [0.0, 0.0, 20.0, 0.0, 34.0, 0.4, 56.0, 1.0, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2, 64.0, 0.2],
+    [0.0, 0.1, 30.0, 0.5, 56.0, 1.0, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4, 64.0, 0.4],
+    [0.0, 0.3, 20.0, 0.5, 40.0, 0.7, 56.0, 1.0, 64.0, 0.5, 64.0, 0.5, 64.0, 0.5, 64.0, 0.5, 64.0, 0.5, 64.0, 0.5, 64.0, 0.5, 64.0, 0.5, 64.0, 0.5, 64.0, 0.5],
+    [0.0, 0.0, 20.0, 0.12, 32.0, 0.22, 44.0, 0.12, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0, 64.0, 0.0],
+    [0.0, 0.1, 16.0, 0.25, 32.0, 0.4, 48.0, 0.25, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1, 64.0, 0.1],
+    [0.0, 0.3, 16.0, 0.5, 32.0, 0.35, 48.0, 0.55, 64.0, 0.25, 64.0, 0.25, 64.0, 0.25, 64.0, 0.25, 64.0, 0.25, 64.0, 0.25, 64.0, 0.25, 64.0, 0.25, 64.0, 0.25, 64.0, 0.25],
+    [0.0, 0.5, 16.0, 0.3, 32.0, 0.6, 48.0, 0.4, 64.0, 0.55, 64.0, 0.55, 64.0, 0.55, 64.0, 0.55, 64.0, 0.55, 64.0, 0.55, 64.0, 0.55, 64.0, 0.55, 64.0, 0.55, 64.0, 0.55],
+]
+
 @repr(C)
-struct Stage { over: i32 }
+struct Stage {
+    /// The hill under the pointer and the one in the hand, from 1. The hand on the words holds -1.
+    over: i32,
+    hold: i32,
+    x: f32,
+    y: f32,
+    /// How high it was where you took it, how high you want it, and over which place you are.
+    from: f32,
+    want: f32,
+    last: i32,
+    far: bool,
+    /// Who played what when you began, and the values that said so.
+    old: [[i32; 32]; 4],
+    was: [f32; 32],
+    /// The thinner and the fuller block made on the way, from 1, and what was there before.
+    made: [i32; 2],
+    cells: [f32; 384],
+    /// The shape that the song has now, from 1, and how to know that it still has it.
+    shape: i32,
+    sign: u32,
+    places: i32,
+    /// How many notes each bar of each pattern has, by part.
+    bars: [[f32; 64]; 4],
+    /// The hills as they should be and as they are, four points for each place.
+    goal: [[f32; 128]; 4],
+    now: [[f32; 128]; 4],
+    /// The points that moved since the last picture.
+    lo: i32,
+    hi: i32,
+    drawn_x: f32,
+    drawn_on: bool,
+    drawn_word: i32,
+}
 
-fn Panel.stage_open(mut p: Panel) { p.track_put(TK_LOOP, 0.0) }
+// ---- how much is played
 
-fn Panel.stage_shut(mut p: Panel) {}
+fn full_of(notes: f32, part: u64) -> f32 { if notes <= 0.0 { 0.0 } else { std.f32.clamp(1.0 - std.f32.exp2(-notes / HALF_FULL[part]), 0.14, 0.98) } }
 
-fn Panel.stage_watch(mut p: Panel, tele: [f32], step: f32) {}
+/// Counts the notes of a part in every bar of a pattern. A chord counts for three.
+fn Panel.stage_count(mut p: Panel, page: i32, part: u64) {
+    for b in 0i32..4 {
+        let n = 0.0f32
+        for r in b * 16..b * 16 + 16 { for t in PART_FROM[part]..PART_TO[part] {
+            let s = spot_at(p.deep, page, r, t)
+            if s.note > 1 { n += if s.fx == FX_CHORD { 3.0 } else { 1.0 } }
+        } }
+        p.tk.stage.bars[part][(page * 4 + b).to_u64()] = n
+    }
+}
 
-fn Panel.stage_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {}
+/// How high the hill of a part stands with a pattern, where a place has so many rows.
+fn Panel.stage_high(p: Panel, page: i32, part: u64, rows: i32) -> f32 {
+    if page < 0 { return 0.0 }
+    let n = 0.0f32
+    for b in 0i32..rows / 16 { n += p.tk.stage.bars[part][(page * 4 + b).to_u64()] }
+    full_of(n * 16.0 / rows.to_f32(), part)
+}
 
-fn Panel.stage_tray(p: Panel, k: i32) -> Place { NO_SPOT }
+fn Panel.stage_sign(p: Panel) -> u32 {
+    let h = 17u32
+    for i in 0i32..order_len(p.deep) { for c in 0..CAST { h = (h ^ (lane_page(p.deep, i, c) + 2).to_u32()).wrapping_mul(16777619u32) } }
+    h
+}
 
-fn Panel.stage_press(mut p: Panel, k: i32) {}
+/// Looks at the song again: what each hill should be.
+fn Panel.stage_look(mut p: Panel) {
+    for c in 0..CAST { for page in 0i32..16 { p.stage_count(page, c) } }
+    let n = order_len(p.deep)
+    // another number of places: the hills are there at once
+    let jump = n != p.tk.stage.places
+    p.tk.stage.places = n
+    for c in 0..CAST { for i in 0i32..n {
+        let page = lane_page(p.deep, i, c)
+        let rows = p.place_rows(i)
+        let high = p.stage_high(page, c, rows)
+        let held = p.tk.stage.hold == c.to_i32() + 1 && p.tk.stage.far && p.tk.stage.last == i
+        for k in 0i32..4 {
+            let own = high
+            if high > 0.0 {
+                let b = p.tk.stage.bars[c][(page * 4 + k * rows / 64).to_u64()]
+                own = high * (0.84 + 0.16 * full_of(b, c) / high)
+            }
+            // under your hand it also goes a bit along with it
+            if held { own = own * 0.5 + p.tk.stage.want * 0.5 }
+            let at = (i * 4 + k).to_u64()
+            p.tk.stage.goal[c][at] = own
+            if jump { p.tk.stage.now[c][at] = own }
+        }
+    } }
+    if p.tk.stage.shape > 0 && p.stage_sign() != p.tk.stage.sign { p.tk.stage.shape = 0 }
+}
 
-fn Panel.draw_stage_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {}
+fn Panel.stage_snap(mut p: Panel) {
+    for c in 0..CAST { for i in 0i32..32 { p.tk.stage.old[c][i.to_u64()] = if i < order_len(p.deep) { lane_page(p.deep, i, c) } else { -1 } } }
+}
 
-fn Panel.draw_stage(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+/// Whether two parts ever played these two patterns together.
+fn Panel.stage_met(p: Panel, a: u64, page: i32, b: u64, other: i32, n: i32) -> bool {
+    for i in 0..n.to_u64() { if p.tk.stage.old[a][i] == page && p.tk.stage.old[b][i] == other { return true } }
+    false
+}
 
-fn Panel.stage_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 { first }
+/// The pattern of a part that plays about so much, or -1 to rest. It likes those that go with what else plays there.
+fn Panel.stage_pick(p: Panel, part: u64, place: i32, want: f32, n: i32) -> i32 {
+    let rows = p.place_rows(place)
+    let here = p.tk.stage.old[part][(place % n).to_u64()]
+    let best = -1i32
+    let least = want + 0.02
+    for page in 0i32..16 {
+        let high = p.stage_high(page, part, rows)
+        if high <= 0.0 { continue }
+        let used = page == p.tk.stage.made[0] - 1 || page == p.tk.stage.made[1] - 1
+        for i in 0..n.to_u64() { if p.tk.stage.old[part][i] == page { used = true } }
+        if !used { continue }
+        let off = (high - want).abs()
+        if page == here { off -= 0.03 }
+        if part != PART_BEAT { for m in 1..CAST {
+            let other = lane_page(p.deep, place, m)
+            if m != part && other >= 0 && !p.part_blank(other, m) && !p.stage_met(part, page, m, other, n) { off += 0.05 }
+        } }
+        if off < least {
+            least = off
+            best = page
+        }
+    }
+    best
+}
+
+// ---- your hand
+
+fn Panel.stage_open(mut p: Panel) {
+    p.track_put(TK_LOOP, 0.0)
+    p.tk.stage.hold = 0
+    p.tk.stage.over = 0
+    p.tk.stage.places = 0
+    p.tk.stage.lo = 999
+    p.tk.stage.hi = -1
+    p.tk.blocks.key = p.song_key()
+    p.stage_look()
+}
+
+fn Panel.stage_shut(mut p: Panel) { p.stage_drop() }
+
+fn Panel.stage_step(p: Panel) -> f32 { HW / std.num.max(p.tk.stage.places, 1).to_f32() }
+
+fn Panel.stage_place(p: Panel, x: f32) -> i32 { std.num.clamp(std.f32.floor((x - HX0) / p.stage_step()).to_i32(), 0, std.num.max(p.tk.stage.places, 1) - 1) }
+
+/// The crest of a hill at `x`, as high as it is drawn.
+fn Panel.stage_crest(p: Panel, c: u64, x: f32) -> f32 {
+    let u = (x - HX0) / p.stage_step() * 4.0 - 0.5
+    let last = std.num.max(p.tk.stage.places, 1) * 4 - 1
+    let i = std.f32.floor(u).to_i32()
+    let t = u - i.to_f32()
+    let a = p.tk.stage.now[c][std.num.clamp(i, 0, last).to_u64()]
+    let b = p.tk.stage.now[c][std.num.clamp(i + 1, 0, last).to_u64()]
+    let h = a + (b - a) * t * t * (3.0 - 2.0 * t)
+    HILL_FEET[c] - h * HILL_UP + sin_turn(x / 260.0 + c.to_f32() * 0.31) * 2.2 * std.f32.min(h * 3.0, 1.0)
+}
+
+/// The hill at a point, from 1, or 0.
+fn Panel.stage_hill(p: Panel, x: f32, y: f32) -> i32 {
+    for c in 0..CAST { if y > p.stage_crest(c, x) - 14.0 { return c.to_i32() + 1 } }
+    0
+}
+
+/// Makes a thinner block (`way` 0) or a fuller one (1) of the only one that a part has.
+fn Panel.stage_make(mut p: Panel, way: u64, part: u64, from: i32) {
+    if p.tk.stage.made[way] > 0 { return }
+    let to = p.part_free(part)
+    if to < 0 || !p.part_blank(to, part) || to == p.tk.stage.made[1 - way] - 1 { return }
+    p.tk.stage.made[way] = to + 1
+    let first = PART_FROM[part]
+    // a fuller one has the same notes half a beat later as well
+    for t in first..PART_TO[part] { for r in 0i32..64 {
+        let id = spot_id(to, r, t)
+        p.tk.stage.cells[way * 192 + desk_at(t - first, r)] = p.deep[id]
+        let s = spot_at(p.deep, from, r, t)
+        if way == 0 {
+            let keep = if part == PART_BEAT { r % 8 == 0 && t < 2 || r % 4 == 2 && t == 2 } else if part == PART_CHORDS { s.fx == FX_CHORD } else { r % 8 < 2 }
+            if s.note > 1 && !keep { s = Jot { note: if part == PART_BEAT { 0 } else { 1 }, vol: 0, fx: 0, num: 0 } }
+        } else if s.note < 2 && r % 2 == 0 {
+            let back = 2i32
+            while back < 7 && r >= back && spot_at(p.deep, from, r - back, t).note < 2 { back += 2 }
+            if r >= back && back < 7 {
+                let was = spot_at(p.deep, from, r - back, t)
+                if was.fx != FX_CHORD {
+                    s = was
+                    s.vol = std.num.max((if was.vol == 0 { 15 } else { was.vol }) * 6 / 10, 3)
+                }
+            }
+        }
+        p.track_put(id, spot_value(s))
+    } }
+    p.stage_count(to, part)
+}
+
+/// The place under your hand plays as much as you want.
+fn Panel.stage_pull(mut p: Panel, place: i32) {
+    let c = (p.tk.stage.hold - 1).to_u64()
+    let n = p.tk.stage.places
+    let want = p.tk.stage.want
+    let rows = p.place_rows(place)
+    // which ones it has
+    let only = -1i32
+    let many = 0i32
+    for i in 0..n.to_u64() {
+        let page = p.tk.stage.old[c][i]
+        if page < 0 || page == only || p.part_blank(page, c) { continue }
+        only = page
+        many += 1
+    }
+    if many == 0 && p.tk.stage.made[0] == 0 && want > 0.2 {
+        // it has nothing yet, so it finds something
+        p.surprise(place, c)
+        let page = lane_page(p.deep, place, c)
+        if page >= 0 && !p.part_blank(page, c) {
+            p.stage_count(page, c)
+            p.tk.stage.old[c][place.to_u64()] = page
+        }
+    }
+    if many == 1 {
+        let high = p.stage_high(only, c, rows)
+        if want > 0.1 && want < high * 0.72 { p.stage_make(0, c, only) }
+        if want > high + 0.14 { p.stage_make(1, c, only) }
+    }
+    let to = p.stage_pick(c, place, want, n)
+    if to != lane_page(p.deep, place, c) { p.track_put(TK_LANES + place.to_u64() * CAST + c, choice_value(if to < 0 { PART_REST } else { to + 1 }, 18)) }
+}
+
+/// You let go: all of it is one step back.
+fn Panel.stage_drop(mut p: Panel) {
+    let hold = p.tk.stage.hold
+    p.tk.stage.hold = 0
+    if hold <= 0 { return }
+    p.stale = 1
+    if !p.tk.stage.far { return }
+    p.tk.stage.far = false
+    let c = (hold - 1).to_u64()
+    for way in 0..2 {
+        let page = p.tk.stage.made[way] - 1
+        p.tk.stage.made[way] = 0
+        if page < 0 { continue }
+        let used = p.part_plays(page, c) > 0
+        for t in PART_FROM[c]..PART_TO[c] { for r in 0i32..64 {
+            let id = spot_id(page, r, t)
+            let was = p.tk.stage.cells[way * 192 + desk_at(t - PART_FROM[c], r)]
+            if p.deep[id] == was { continue }
+            if used { p.track_note_change(id, was) } else { p.track_put(id, was) }
+        } }
+    }
+    for i in 0..32 {
+        let id = TK_LANES + i * CAST + c
+        if p.deep[id] != p.tk.stage.was[i] { p.track_note_change(id, p.tk.stage.was[i]) }
+    }
+}
+
+fn Panel.stage_seek(mut p: Panel, x: f32) {
+    let i = p.stage_place(x)
+    let bars = p.place_rows(i) / 16
+    let row = std.num.clamp((((x - HX0) / p.stage_step() - i.to_f32()) * bars.to_f32()).to_i32(), 0, bars - 1) * 16
+    if p.tk.place == i && std.f32.floor(p.tk.row / 16.0).to_i32() * 16 == row { return }
+    p.track_visit(i)
+    p.tk.place = i
+    p.tk.row = row.to_f32()
+    if p.track_going() { p.track_from(i, row) }
+}
+
+fn Panel.stage_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    if kind == UP { return p.stage_drop() }
+    if kind == DOWN || kind == DOUBLE {
+        p.stage_drop()
+        if y < VIEW_Y + WORDS_H {
+            p.tk.stage.hold = -1
+            return p.stage_seek(x)
+        }
+        let h = p.stage_hill(x, y)
+        p.tk.stage.hold = h
+        p.tk.stage.over = h
+        if h == 0 { return }
+        let c = (h - 1).to_u64()
+        if p.tk.who != h - 1 { p.song_who(h - 1) }
+        p.track_step()
+        p.stage_snap()
+        for i in 0..32 { p.tk.stage.was[i] = p.deep[TK_LANES + i * CAST + c] }
+        p.tk.stage.x = x
+        p.tk.stage.y = y
+        p.tk.stage.far = false
+        p.tk.stage.made = [0i32; 2]
+        p.tk.stage.last = p.stage_place(x)
+        p.tk.stage.from = p.stage_high(lane_page(p.deep, p.tk.stage.last, c), c, p.place_rows(p.tk.stage.last))
+        p.stale = 1
+        return
+    }
+    if kind != MOVE { return }
+    let h = p.tk.stage.hold
+    if h == -1 { return p.stage_seek(x) }
+    if h == 0 {
+        let over = if p.hand > 0 || y < VIEW_Y + WORDS_H { 0 } else { p.stage_hill(x, y) }
+        if over != p.tk.stage.over {
+            p.tk.stage.over = over
+            p.stale = 1
+        }
+        return
+    }
+    if !p.tk.stage.far && (x - p.tk.stage.x).abs() + (y - p.tk.stage.y).abs() < 5.0 { return }
+    p.tk.stage.far = true
+    p.tk.stage.want = std.f32.clamp(p.tk.stage.from + (p.tk.stage.y - y) / HILL_UP, 0.0, 1.0)
+    let to = p.stage_place(x)
+    // a quick hand leaves no holes
+    while p.tk.stage.last != to {
+        p.stage_pull(p.tk.stage.last)
+        p.tk.stage.last += if to > p.tk.stage.last { 1 } else { -1 }
+    }
+    p.stage_pull(to)
+    p.stale = 1
+}
+
+// ---- the tray: four shapes for the whole song
+
+fn shape_high(k: u64, c: u64, t: f32) -> f32 {
+    let s = SHAPE_HILLS[k * 4 + c]
+    for i in 0..13 {
+        if t > s[i * 2 + 2] { continue }
+        let u = unit((t - s[i * 2]) / std.f32.max(s[i * 2 + 2] - s[i * 2], 0.01))
+        return s[i * 2 + 1] + (s[i * 2 + 3] - s[i * 2 + 1]) * u * u * (3.0 - 2.0 * u)
+    }
+    s[27]
+}
+
+fn Panel.stage_tray(p: Panel, k: i32) -> Place {
+    if k < 0 || k > 3 { return NO_SPOT }
+    at_spot(636.0 + k.to_f32() * 125.0, TRAY_Y + 5.0, 121.0, TRAY_H - 11.0)
+}
+
+fn Panel.stage_press(mut p: Panel, k: i32) {
+    if k < 0 || k > 3 { return }
+    p.stage_drop()
+    p.tk.stage.made = [0i32; 2]
+    p.stage_snap()
+    p.track_step()
+    let had = order_len(p.deep)
+    // a shape needs some room
+    if had < 8 { for i in had..16 { p.place_add(true) } }
+    let n = order_len(p.deep)
+    for c in 0..CAST { for page in 0i32..16 { p.stage_count(page, c) } }
+    for i in 0i32..n {
+        let t = (i.to_f32() + 0.5) * 64.0 / n.to_f32()
+        for c in [PART_CHORDS, PART_BASS, PART_YOU, PART_BEAT] { p.part_set(i, c, -1) }
+        for c in [PART_CHORDS, PART_BASS, PART_YOU, PART_BEAT] { p.part_set(i, c, p.stage_pick(c, i, shape_high(k.to_u64(), c, t), had)) }
+    }
+    p.tk.stage.shape = k + 1
+    p.tk.stage.sign = p.stage_sign()
+    p.stale = 1
+    p.tk.seen = 0
+}
+
+fn Panel.draw_stage_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let z = suit(c.skin)
+    for k in 0i32..4 {
+        let s = p.stage_tray(k)
+        let on = p.tk.stage.shape == k + 1
+        let down = p.tk.held == k + TRAY_PARTS
+        let tone = if on { mix(z.board_ink, z.board, 0.06) } else { z.key }
+        let ink = if on { ink_on(tone) } else { z.key_ink }
+        key_box(mut fb, c, plain_piece(s), 8.0, tone, if down { 1.0 } else { 0.0 }, if p.tk.hot == k + TRAY_PARTS { 1.0 } else { 0.0 })
+        let y = s.y + s.h * 0.5 + (if down { 1.6 } else { 0.0 })
+        let tops = [0.0f32; 102]
+        for i in 0..102 {
+            let n = 0.0f32
+            for part in 0..CAST { n += shape_high(k.to_u64(), part, i.to_f32() * 64.0 / 100.0) }
+            tops[i] = y + 2.0 - n * 4.4
+        }
+        let x0 = s.x + 10.0
+        let fill = if on { accent(c.skin) } else { ink }
+        let much = if on { 1.0f32 } else { 0.3 }
+        paint(mut fb, c, x0, y - 17.0, x0 + 101.0, y + 3.0) { x, py =>
+            let u = std.f32.clamp(x - x0, 0.0, 100.9)
+            let i = u.to_u64()
+            let top = tops[i] + (tops[i + 1] - tops[i]) * (u - i.to_f32())
+            (fill, much * unit((py - top) * 1.4 + 0.5))
+        }
+        text_mid(mut fb, c, SHAPE_WORDS[k.to_u64()], s.x + s.w * 0.5, y + 16.0, 7.6, 1.76, ink, 1.0)
+    }
+}
+
+// ---- every frame
+
+fn Panel.stage_watch(mut p: Panel, tele: [f32], step: f32) {
+    if p.stale > 0 { p.stage_look() }
+    if p.tk.stage.hold == 0 && p.song_going(tele) && p.tk.place != p.tk.order && p.tk.place < order_len(p.deep) {
+        p.tk.order = p.tk.place
+        p.tk.page = std.num.max(p.page_at(p.tk.order), 0)
+    }
+    let k = std.f32.min(step * 14.0, 1.0)
+    for c in 0..CAST { for i in 0i32..p.tk.stage.places * 4 {
+        let at = i.to_u64()
+        let d = p.tk.stage.goal[c][at] - p.tk.stage.now[c][at]
+        if d == 0.0 { continue }
+        if d.abs() < 0.002 { p.tk.stage.now[c][at] = p.tk.stage.goal[c][at] } else { p.tk.stage.now[c][at] += d * k }
+        p.tk.stage.lo = std.num.min(p.tk.stage.lo, i)
+        p.tk.stage.hi = std.num.max(p.tk.stage.hi, i)
+    } }
+}
+
+// ---- pictures
+
+/// What a stretch of the song is, from how much is played there and around it.
+fn Panel.stage_word(p: Panel, i: i32) -> i32 {
+    let w = p.stage_mood(i)
+    // one step on the way up does not make a verse
+    if w == 4 && i > 0 && p.stage_mood(i - 1) == 2 && i < p.tk.stage.places - 1 && p.stage_mood(i + 1) == 2 { 2 } else { w }
+}
+
+fn Panel.stage_mood(p: Panel, i: i32) -> i32 {
+    let n = p.tk.stage.places
+    let all = [0.0f32; 3]
+    for k in 0i32..3 { if i + k - 1 >= 0 && i + k - 1 < n { for c in 0..CAST { for b in 0i32..4 { all[k.to_u64()] += p.tk.stage.goal[c][((i + k - 1) * 4 + b).to_u64()] / 16.0 } } } }
+    let e = all[1]
+    if e > 0.66 { return 3 }
+    if i == 0 { return 0 }
+    if i >= n - std.num.max(n / 10, 1) && e < 0.5 { return 5 }
+    if i < n - 1 && all[2] - e > 0.1 && e > 0.22 { return 2 }
+    if e < 0.34 { 1 } else { 4 }
+}
+
+fn Panel.stage_line(p: Panel) -> f32 {
+    let i = std.num.min(p.tk.place, std.num.max(p.tk.stage.places, 1) - 1)
+    HX0 + (i.to_f32() + unit(p.tk.row / p.place_rows(i).to_f32())) * p.stage_step()
+}
+
+fn Panel.draw_stage(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    let n = p.tk.stage.places
+    if n == 0 { return }
+    let going = p.song_going(tele)
+    let px = p.stage_line()
+    let left = (c.x0 - c.ox).to_f32() / c.s
+    let right = (c.x1 - c.ox).to_f32() / c.s
+    let here = std.num.min(p.tk.place, n - 1)
+    // the words of the stretches
+    let i = 0i32
+    while i < n {
+        let w = p.stage_word(i)
+        let to = i + 1
+        while to < n && p.stage_word(to) == w { to += 1 }
+        let x0 = HX0 + i.to_f32() * p.stage_step()
+        let x1 = HX0 + to.to_f32() * p.stage_step()
+        if x1 > left && x0 < right {
+            let word = ["intro", "quiet", "build", "drop", "verse", "end"][w.to_u64()]
+            if i > 0 { fill_box(mut fb, c, x0 - 0.5, VIEW_Y + 6.0, 1.0, HILL_END - VIEW_Y, 0.0, q.ink, 0.13) }
+            let size = std.f32.min(8.6, 8.6 * (x1 - x0 - 7.0) / text_width(word, 8.6))
+            if size > 6.0 { text(mut fb, c, word, x0 + std.f32.min(9.0, std.f32.max((x1 - x0 - text_width(word, size)) * 0.5, 2.0)), VIEW_Y + 18.0, size, size * 0.23, if here >= i && here < to { q.ink } else { q.soft }, 1.0) }
+        }
+        i = to
+    }
+    // the crests, one for each step across, and how steep they are
+    let tops = [[0.0f32; 1106]; 4]
+    let flat = [[1.0f32; 1106]; 4]
+    let a = std.num.clamp((left - HX0).to_i32() - 12, 0, 1104)
+    let b = std.num.clamp((right - HX0).to_i32() + 13, 1, 1105)
+    let high = HILL_END
+    for k in 0..CAST {
+        for x in a.to_u64()..b.to_u64() + 1 {
+            let at = HX0 + x.to_f32()
+            let y = p.stage_crest(k, at)
+            let off = (at - px).abs()
+            if going && off < 130.0 { y += sin_turn(at / 145.0 + p.time * 1.1 + k.to_f32() * 0.16) * 3.2 * std.f32.exp2(-off * off / 2500.0) * p.tk.stage.now[k][(here * 4).to_u64()] }
+            tops[k][x] = y
+            high = std.f32.min(high, y)
+        }
+        // round shoulders
+        for pass in 0..2 {
+            let sum = 0.0f32
+            let old = tops[k]
+            for j in 0i32..9 { sum += old[std.num.clamp(a + j - 5, a, b).to_u64()] }
+            for x in a..b + 1 {
+                sum += old[std.num.min(x + 4, b).to_u64()] - old[std.num.max(x - 5, a).to_u64()]
+                tops[k][x.to_u64()] = sum / 9.0
+            }
+        }
+        for x in a.to_u64()..b.to_u64() {
+            let d = tops[k][x + 1] - tops[k][x]
+            flat[k][x] = 1.0 / std.f32.sqrt(1.0 + d * d)
+        }
+    }
+    let bg = q.bg
+    let tones = q.tones
+    for k in 0..CAST { if p.part_asleep(k) { tones[k] = mix(tones[k], bg, 0.62) } }
+    // what has gone by stands in full colour
+    let less = if going { 0.34f32 } else { 0.1 }
+    let pale = [mix(tones[0], bg, less), mix(tones[1], bg, less), mix(tones[2], bg, less), mix(tones[3], bg, less)]
+    let edge = [mix(tones[0], WHITE, 0.85), mix(tones[1], WHITE, 0.85), mix(tones[2], WHITE, 0.85), mix(tones[3], WHITE, 0.85)]
+    let wide = [0.9f32, 0.9, 0.9, 0.9]
+    let hot = if p.tk.stage.hold > 0 { p.tk.stage.hold } else { p.tk.stage.over }
+    if hot > 0 {
+        let k = (hot - 1).to_u64()
+        wide[k] = if p.tk.stage.hold > 0 { 1.9 } else { 1.5 }
+        if p.tk.stage.hold > 0 { edge[k] = q.ink }
+    }
+    let s = c.s
+    paint(mut fb, c, std.f32.max(HX0 - 2.0, left), high - 3.0, HX0 + HW + 2.0, HILL_END) { x, y =>
+        let u = std.f32.clamp(x - HX0, 0.0, 1103.9)
+        let at = u.to_u64()
+        let t = u - at.to_f32()
+        let gone = unit((px - x) * s + 0.5)
+        // from the front: the first hill that is all there hides the rest
+        let k = 0u64
+        let d = [0.0f32; 4]
+        while k < 4 {
+            d[k] = (y - tops[k][at] - (tops[k][at + 1] - tops[k][at]) * t) * flat[k][at]
+            if d[k] > 2.6 { break }
+            k += 1
+        }
+        let col = if k < 4 { mix(pale[k], tones[k], gone) } else { bg }
+        let much = if k < 4 { 1.0f32 } else { 0.0 }
+        while k > 0 {
+            k -= 1
+            let in = unit(d[k] * s + 0.5)
+            let rim = unit((wide[k] - d[k].abs()) * s + 0.5)
+            if in > 0.0 { col = mix(col, mix(pale[k], tones[k], gone), in) }
+            if rim > 0.0 { col = mix(col, edge[k], rim) }
+            much = std.f32.max(much, std.f32.max(in, rim))
+        }
+        // the corners of the sheet are round
+        let cx = std.f32.max(std.f32.max(HX0 + 12.0 - x, x - HX0 - HW + 12.0), 0.0)
+        let cy = std.f32.max(y - HILL_FOOT + 12.0, 0.0)
+        if cx > 0.0 && cy > 0.0 { much = much * unit((12.0 - length(cx, cy)) * s + 0.5) }
+        (col, much)
+    }
+    // where it plays
+    let dot = std.f32.clamp(px, HX0 + 6.0, HX0 + HW - 6.0)
+    fill_box(mut fb, c, dot - 0.9, VIEW_Y + 28.0, 1.8, 13.0, 0.0, q.now, 1.0)
+    fill_circle(mut fb, c, dot, VIEW_Y + 28.0, 4.8, q.now, 1.0)
+    // and the four on top of what they play, the one behind first
+    if px + 130.0 < left || px - 130.0 > right { return }
+    let beat = if going { (sin_turn(p.tk.row / 8.0)).abs() } else { 0.0 }
+    let open = 42.0 - 24.0 * unit((p.stage_crest(0, px) - p.stage_crest(3, px)).abs() / 280.0)
+    for j in 0..CAST {
+        let k = 3 - j
+        let x = std.f32.clamp(px + (1.5 - k.to_f32()) * open, 82.0 + j.to_f32() * 24.0, 1122.0 - k.to_f32() * 24.0)
+        let high = p.tk.stage.now[k][std.num.clamp(((x - HX0) / p.stage_step() * 4.0).to_i32(), 0, n * 4 - 1).to_u64()]
+        let awake = high > 0.05 && !p.part_asleep(k)
+        let up = if awake { p.part_bounce(k) } else { 0.0 }
+        p.draw_friend(mut fb, c, k, x, p.stage_crest(k, x) + 4.0 - (if awake { beat * high * 9.0 } else { 0.0 }), 54.0 + 16.0 * high, up, awake)
+    }
+}
+
+/// Paints where the hills moved and around where the song plays.
+fn Panel.stage_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let count = first
+    let going = p.song_going(tele)
+    let x = p.stage_line()
+    let was = p.tk.stage.drawn_x
+    let live = going || p.tk.stage.drawn_on || was != x
+    p.tk.stage.drawn_x = x
+    // it gets paler when the song starts
+    if going != p.tk.stage.drawn_on {
+        p.tk.stage.drawn_on = going
+        p.tk.stage.lo = 999
+        p.tk.stage.hi = -1
+        return p.song_patch(mut fb, c, at_spot(SHEET_X, VIEW_Y, SHEET_W, VIEW_H + 4.0), tele, mut rects, count)
+    }
+    if p.tk.place != p.tk.stage.drawn_word {
+        p.tk.stage.drawn_word = p.tk.place
+        count = p.song_patch(mut fb, c, at_spot(SHEET_X, VIEW_Y, SHEET_W, 26.0), tele, mut rects, count)
+    }
+    // the friends stand within this much of it, also at the two ends
+    let lo = std.f32.min(std.f32.min(was, x) - 118.0, 1000.0)
+    let hi = std.f32.max(std.f32.max(was, x) + 118.0, 200.0)
+    let moved = p.tk.stage.hi >= 0
+    let apart = (was - x).abs() > 300.0 && p.tk.stage.hi < 0
+    if p.tk.stage.hi >= 0 {
+        let wide = p.stage_step() / 4.0
+        let a = HX0 + (p.tk.stage.lo.to_f32() - 0.6) * wide - 2.0
+        let b = HX0 + (p.tk.stage.hi.to_f32() + 1.6) * wide + 2.0
+        p.tk.stage.lo = 999
+        p.tk.stage.hi = -1
+        if b < lo || a > hi { count = p.song_patch(mut fb, c, at_spot(a, VIEW_Y, b - a, VIEW_H + 4.0), tele, mut rects, count) } else {
+            lo = std.f32.min(lo, a)
+            hi = std.f32.max(hi, b)
+            live = true
+        }
+    }
+    if !live { return count }
+    if apart {
+        count = p.song_patch(mut fb, c, at_spot(std.f32.min(was - 118.0, 1000.0), VIEW_Y, 268.0, VIEW_H + 4.0), tele, mut rects, count)
+        lo = std.f32.min(x - 118.0, 1000.0)
+        hi = std.f32.max(x + 118.0, 200.0)
+    }
+    if moved || apart { return p.song_patch(mut fb, c, at_spot(lo, VIEW_Y, hi - lo, VIEW_H + 4.0), tele, mut rects, count) }
+    // the sky and the inside of the front hill only change where the song plays
+    let top = 1000.0f32
+    let low = 0.0f32
+    for i in 0i32..13 {
+        let at = lo + (hi - lo) * i.to_f32() / 12.0
+        for k in 0..CAST { top = std.f32.min(top, p.stage_crest(k, at)) }
+        low = std.f32.max(low, p.stage_crest(0, at))
+    }
+    top = std.f32.max(top - 98.0, VIEW_Y + 42.0)
+    low = std.f32.min(low + 10.0, VIEW_Y + VIEW_H)
+    let a = std.f32.min(was, x) - 6.0
+    let b = std.f32.max(was, x) + 6.0
+    count = p.song_patch(mut fb, c, at_spot(std.f32.min(a, 1135.0), VIEW_Y + 20.0, std.f32.max(b - a, 12.0) + 8.0, top - VIEW_Y - 20.0), tele, mut rects, count)
+    count = p.song_patch(mut fb, c, at_spot(lo, top, hi - lo, low - top), tele, mut rects, count)
+    p.song_patch(mut fb, c, at_spot(a, low, b - a, VIEW_Y + VIEW_H + 4.0 - low), tele, mut rects, count)
+}

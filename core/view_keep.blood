@@ -1,25 +1,979 @@
-/// The keep view of the song.
+/// The keep view of the song: play, and what you liked goes round as a ring on the disc.
 namespace drip
 
+const KX: f32 = 260.0
+const KY: f32 = 278.0
+const KR: f32 = 186.0
+/// From where to where the ring of each part reaches, and the notes it shows.
+const KEEP_RINGS: [[f32; 2]; 4] = [[58.0, 82.0], [87.0, 108.0], [113.0, 138.0], [143.0, 177.0]]
+const KEEP_SPAN: [[f32; 2]; 4] = [[0.0, 7.0], [28.0, 62.0], [48.0, 88.0], [56.0, 92.0]]
+const KEEP_NAMES: [str; 4] = ["beat", "bass", "chords", "you"]
+const KEPT: u64 = 192
+const HEARD: u64 = 192
+const ARCS: u64 = 448
+const SHELF_DISCS: i32 = 8
+const KNOB_Y: f32 = 344.0
+const KNOB_R: f32 = 46.0
+/// How much a step of a bar matters when there have to be fewer.
+const STEP_WEIGHT: [f32; 16] = [4.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 3.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0]
+
+/// A note that you played. While the song plays `at` and `long` are rows, else seconds.
 @repr(C)
-struct Keep { over: i32 }
+@derive(Copy)
+struct Ear { at: f32, long: f32, run: f32, note: i32, loud: i32, part: i32, place: i32, live: i32, down: i32 }
 
-fn Panel.keep_open(mut p: Panel) { p.track_put(TK_LOOP, 0.0) }
+/// A note that was kept, as you played it.
+@repr(C)
+@derive(Copy)
+struct KeptNote { at: f32, long: f32, track: i32, s: Jot }
 
-fn Panel.keep_shut(mut p: Panel) {}
+/// What was kept for a part, and where: the knobs start from it again each time.
+@repr(C)
+struct Take { n: i32, place: i32, page: i32, size: i32, sum: i32, tidy: f32, busy: f32, bits: [KeptNote; 192] }
 
-fn Panel.keep_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, live: bool) {}
+/// A note on the disc: from which row on, how long, how far out and whose.
+@repr(C)
+@derive(Copy)
+struct Arc { at: f32, long: f32, r: f32, part: i32 }
 
-fn Panel.keep_watch(mut p: Panel, tele: [f32], step: f32) {}
+@repr(C)
+struct Keep {
+    /// 1 the button, 2 and 3 the knobs, 4 to 7 the friends.
+    over: i32,
+    hold: i32,
+    x: f32,
+    y: f32,
+    from: f32,
+    tidy: f32,
+    busy: f32,
+    /// Whether the song goes on, and doesn't stay on this disc.
+    all: i32,
+    ears: [Ear; 192],
+    heard: i32,
+    /// How many rows the song has played since the view opened.
+    run: f32,
+    bpm: f32,
+    began: f32,
+    last: f32,
+    takes: [Take; 4],
+    /// Whether the ring under your hands is one you kept, and which ring that is.
+    mine: i32,
+    ring: i32,
+    arcs: [Arc; 448],
+    count: i32,
+    /// The discs on the shelf: the first place of each, and what each part plays there.
+    discs: [i32; 32],
+    marks: [[u32; 4]; 32],
+    shelf: i32,
+    disc: i32,
+    pop: f32,
+    miss: f32,
+    kept_at: f32,
+    // what was last on the sheet
+    drawn_row: f32,
+    drawn_on: bool,
+    drawn_ready: bool,
+    drawn_heard: i32,
+    drawn_wild: bool,
+    drawn_said: i32,
+    drawn_up: [f32; 4],
+    drawn_beat: i32,
+    turn: i32,
+}
 
-fn Panel.keep_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {}
+fn Panel.keep_open(mut p: Panel) {
+    p.tk.keep.hold = 0
+    p.tk.keep.over = 0
+    p.tk.keep.all = 0
+    p.tk.keep.heard = 0
+    p.tk.keep.run = 0.0
+    p.tk.keep.last = -100.0
+    p.tk.keep.kept_at = -100.0
+    p.tk.keep.pop = 0.0
+    p.tk.keep.miss = 0.0
+    p.tk.keep.ring = -1
+    p.tk.keep.mine = 0
+    p.tk.keep.tidy = 0.7
+    p.tk.keep.busy = 0.5
+    for i in 0..HEARD { p.tk.keep.ears[i].loud = 0 }
+    for i in 0..CAST { p.tk.keep.takes[i].n = 0 }
+    if p.track_going() && p.tk.place < order_len(p.deep) { p.track_visit(p.tk.place) }
+    p.track_put(TK_LOOP, choice_value(1, 4))
+    p.keep_look()
+}
 
-fn Panel.keep_tray(p: Panel, k: i32) -> Place { NO_SPOT }
+fn Panel.keep_shut(mut p: Panel) {
+    p.tk.keep.hold = 0
+    p.track_put(TK_LOOP, 0.0)
+}
 
-fn Panel.keep_press(mut p: Panel, k: i32) {}
+fn Panel.keep_rows(p: Panel) -> i32 { p.place_rows(p.tk.order) }
 
-fn Panel.draw_keep_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {}
+// ---- listening
 
-fn Panel.draw_keep(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+/// Whether a note can still be kept: the song has not gone round since.
+fn Panel.ear_fresh(p: Panel, e: Ear) -> bool { e.loud > 0 && p.tk.keep.run - e.run < p.place_rows(e.place).to_f32() }
 
-fn Panel.keep_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 { first }
+fn Panel.keep_ready(p: Panel) -> bool {
+    for i in 0..HEARD { if p.tk.keep.ears[i].part == p.tk.who && p.ear_fresh(p.tk.keep.ears[i]) { return true } }
+    false
+}
+
+fn Panel.keep_forget(mut p: Panel, part: i32) { for i in 0..HEARD { if p.tk.keep.ears[i].part == part { p.tk.keep.ears[i].loud = 0 } } }
+
+fn Panel.keep_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, live: bool) {
+    let who = p.tk.who
+    if loud == 0 {
+        let i = p.tk.keep.heard
+        for n in 0i32..HEARD.to_i32() {
+            i = if i == 0 { HEARD.to_i32() - 1 } else { i - 1 }
+            let e = p.tk.keep.ears[i.to_u64()]
+            if e.loud == 0 || e.down == 0 || e.note != note { continue }
+            p.tk.keep.ears[i.to_u64()].down = 0
+            p.tk.keep.ears[i.to_u64()].long = if e.live == 1 { p.tk.keep.run - e.run } else { p.time - e.at }
+            if e.live == 0 { p.tk.keep.last = p.time }
+            return
+        }
+        return
+    }
+    let e = Ear { at: p.time, long: 0.0, run: p.tk.keep.run, note: note, loud: loud, part: who, place: p.tk.order, live: 0, down: if who == 0 { 0 } else { 1 } }
+    if live {
+        let rows = p.place_rows(place).to_f32()
+        let off = p.tk.row - row.to_f32()
+        if off > rows * 0.5 { off -= rows }
+        if off < -rows * 0.5 { off += rows }
+        e.at = row.to_f32() + std.f32.clamp(off, -0.49, 0.49)
+        e.place = place
+        e.live = 1
+    } else {
+        // after some silence it listens from the start again
+        if p.time - p.tk.keep.last > 3.0 && !p.keep_held() {
+            for i in 0..HEARD { if p.tk.keep.ears[i].live == 0 { p.tk.keep.ears[i].loud = 0 } }
+            p.tk.keep.began = p.time
+        }
+        p.tk.keep.last = p.time
+    }
+    p.tk.keep.ears[p.tk.keep.heard.to_u64()] = e
+    p.tk.keep.heard = (p.tk.keep.heard + 1) % HEARD.to_i32()
+}
+
+/// Whether you hold a key down that it hears.
+fn Panel.keep_held(p: Panel) -> bool {
+    for i in 0..HEARD {
+        let e = p.tk.keep.ears[i]
+        if e.loud > 0 && e.down == 1 && e.live == 0 && p.time - e.at < 12.0 { return true }
+    }
+    false
+}
+
+/// Whether you play while the song stands still.
+fn Panel.keep_free(p: Panel, going: bool) -> bool { !going && (p.time - p.tk.keep.last < 1.6 || p.keep_held()) }
+
+fn Panel.keep_rate(p: Panel) -> f32 { std.f32.max(p.tk.keep.bpm, 30.0) / 15.0 }
+
+// ---- keeping
+
+/// Turns what you just played into a ring here. Gives whether there was something.
+fn Panel.keep_now(mut p: Panel) -> bool {
+    p.desk_done()
+    let who = p.tk.who
+    let part = who.to_u64()
+    let live = false
+    let place = p.tk.order
+    let newest = -1.0f32
+    for i in 0..HEARD {
+        let e = p.tk.keep.ears[i]
+        if e.part != who || e.live == 0 || !p.ear_fresh(e) { continue }
+        live = true
+        if e.run >= newest {
+            newest = e.run
+            if p.tk.keep.all == 1 { place = e.place }
+        }
+    }
+    place = std.num.clamp(place, 0, order_len(p.deep) - 1)
+    let rows = p.place_rows(place)
+    let bits = [KeptNote { at: 0.0, long: 0.0, track: 0, s: Jot { note: 0, vol: 0, fx: 0, num: 0 } }; 192]
+    let n = 0u64
+    let k = p.tk.keep.heard.to_u64()
+    for j in 0..HEARD {
+        let e = p.tk.keep.ears[(k + j) % HEARD]
+        if e.part != who || !p.ear_fresh(e) || (e.live == 1) != live { continue }
+        let long = if e.down == 0 { e.long } else if live { p.tk.keep.run - e.run } else { p.time - e.at }
+        bits[n] = KeptNote { at: e.at, long: long, track: PART_MAIN[part].to_i32(), s: Jot { note: e.note + 2, vol: e.loud, fx: 0, num: 0 } }
+        n += 1
+    }
+    if n == 0 { return false }
+    let size = rows
+    if !live {
+        let rate = p.keep_rate()
+        let first = bits[0].at
+        // nobody plays exactly as fast as the song: what fits its steps best counts
+        let best = 0i32
+        let least = 1000.0f32
+        if n >= 4 {
+            for f in -12i32..13 {
+                let u = rate * std.f32.exp2(f.to_f32() / 40.0) * 0.5
+                let off = 0.0f32
+                for i in 0..n {
+                    let r = (bits[i].at - first) * u
+                    off += (r - std.f32.round(r)).abs()
+                }
+                off = off / n.to_f32() + f.abs().to_f32() * 0.006
+                if off < least {
+                    least = off
+                    best = f
+                }
+            }
+        }
+        rate = rate * std.f32.exp2(best.to_f32() / 40.0)
+        for i in 0..n {
+            bits[i].at = (bits[i].at - first) * rate
+            bits[i].long = bits[i].long * rate
+        }
+        let last = bits[n - 1].at
+        // as many whole bars as it takes, and no more than fit
+        size = std.num.min(if last < 15.2 { 16 } else if last < 31.2 { 32 } else if last < 47.2 && rows == 48 { 48 } else { 64 }, rows)
+        let skip = std.f32.max(std.f32.ceil((last - size.to_f32() + 0.8) / 16.0), 0.0) * 16.0
+        let m = 0u64
+        for i in 0..n {
+            let b = bits[i]
+            b.at -= skip
+            if b.at < -0.5 { continue }
+            bits[m] = b
+            m += 1
+        }
+        n = m
+    }
+    if part == PART_CHORDS { n = p.keep_chords(mut bits, n) }
+    p.keep_forget(who)
+    // the other places that play this block keep it as it was
+    let page = lane_page(p.deep, place, part)
+    if page >= 0 && p.part_plays(page, part) > 1 && p.part_free(part) >= 0 {
+        p.track_step()
+        p.part_set(place, part, -1)
+        p.tk.group -= 1
+    }
+    if !p.desk_open(place, part) { return false }
+    p.tk.keep.takes[part].n = n.to_i32()
+    p.tk.keep.takes[part].place = place
+    p.tk.keep.takes[part].page = p.tk.desk.page
+    p.tk.keep.takes[part].size = size
+    for i in 0..n { p.tk.keep.takes[part].bits[i] = bits[i] }
+    p.keep_settle(part)
+    p.desk_done()
+    p.keep_sign(part)
+    if place != p.tk.order && !p.track_going() { p.track_visit(place) }
+    true
+}
+
+/// Keys that were pressed together become one chord; a single one gets the chord that suits the key of the song.
+fn Panel.keep_chords(p: Panel, mut bits: [KeptNote; 192], n: u64) -> u64 {
+    let key = p.song_key()
+    let m = 0u64
+    let i = 0u64
+    while i < n {
+        let notes = [0i32; 4]
+        let b = bits[i]
+        let k = 0u64
+        let low = 127i32
+        while i < n && (bits[i].at - b.at).abs() < 0.7 {
+            let has = false
+            for j in 0..k { if notes[j] == bits[i].s.note { has = true } }
+            if k < 4 && !has {
+                notes[k] = bits[i].s.note
+                low = std.num.min(low, bits[i].s.note)
+                k += 1
+            }
+            b.long = std.f32.max(b.long, bits[i].long)
+            b.s.vol = std.num.max(b.s.vol, bits[i].s.vol)
+            i += 1
+        }
+        let (root, num) = if k > 1 { find_chord(notes, k) } else { (0i32, 0i32) }
+        b.s.fx = FX_CHORD
+        b.s.note = if root > 0 { root } else { low }
+        b.s.num = if root > 0 { num } else { key_shape(key, low - 2) << 4 }
+        bits[m] = b
+        m += 1
+    }
+    m
+}
+
+/// Writes the take of a part on the desk, as the knobs want it.
+fn Panel.keep_settle(mut p: Panel, part: u64) {
+    let n = p.tk.keep.takes[part].n.to_u64()
+    let size = std.num.max(p.tk.keep.takes[part].size, 1)
+    let tidy = p.tk.keep.tidy
+    let busy = p.tk.keep.busy
+    p.tk.keep.takes[part].tidy = tidy
+    p.tk.keep.takes[part].busy = busy
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 { p.desk_write(t, r, Jot { note: if r == 0 && part != PART_BEAT { 1 } else { 0 }, vol: 0, fx: 0, num: 0 }) } }
+    let rest = [0.0f32; 192]
+    let much = [0.0f32; 192]
+    for i in 0..n {
+        let at = p.tk.keep.takes[part].bits[i].at
+        let whole = if tidy > 0.85 { std.f32.round(at * 0.5) * 2.0 } else { std.f32.round(at) }
+        rest[i] = mix_of(at, whole, unit(tidy * 1.25))
+        much[i] = STEP_WEIGHT[((std.f32.round(rest[i]).to_i32() % 16 + 16) % 16).to_u64()] * 100.0 - i.to_f32() * 0.1 + 20.0
+    }
+    // fewer: what falls on the strong steps stays
+    let some = if busy < 0.48 { std.num.max(std.f32.round(n.to_f32() * mix_of(0.15, 1.0, busy / 0.48)).to_i32(), 1) } else { n.to_i32() }
+    while some < n.to_i32() {
+        let least = 0u64
+        let low = 1.0e9f32
+        let left = 0i32
+        for i in 0..n { if much[i] > -500.0 {
+            left += 1
+            if much[i] < low {
+                low = much[i]
+                least = i
+            }
+        } }
+        if left <= some { break }
+        much[least] = -1000.0
+    }
+    for i in 0..n { if much[i] > -500.0 { p.keep_write(part, p.tk.keep.takes[part].bits[i], rest[i], size) } }
+    // more: it echoes
+    if busy > 0.55 {
+        let more = if busy > 0.78 { 3i32 } else { 1 }
+        for k in 0i32..more { for i in 0..n {
+            let b = p.tk.keep.takes[part].bits[i]
+            if part != PART_BEAT && k == 1 && b.s.note + 12 < 110 { b.s.note += 12 }
+            b.s.vol = std.num.max((b.s.vol.to_f32() * (0.62 - k.to_f32() * 0.1)).to_i32(), 2)
+            b.long = 1.6
+            p.keep_write(part, b, rest[i] + (if more == 1 { 3.0 } else { (k * 2 + 2).to_f32() }), size)
+        } }
+    }
+}
+
+fn mix_of(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Writes a note as often as its bars fit here, where nothing is yet.
+fn Panel.keep_write(mut p: Panel, part: u64, b: KeptNote, at: f32, size: i32) {
+    let wide = size.to_f32()
+    let r = at - std.f32.floor(at / wide) * wide
+    let row = std.f32.floor(r + 0.04).to_i32()
+    let late = std.f32.round((r - row.to_f32()) * 16.0).to_i32()
+    if b.s.fx != 0 && b.s.fx != FX_LATE { late = if late > 7 { 15 } else { 0 } }
+    if late > 14 {
+        row += 1
+        late = 0
+    }
+    row = row % size
+    let s = b.s
+    if late > 1 {
+        s.fx = FX_LATE
+        s.num = late
+    } else if s.fx == FX_LATE {
+        s.fx = 0
+        s.num = 0
+    }
+    let long = std.num.max(std.f32.round(std.f32.max(b.long, 1.4)).to_i32(), 1)
+    while row < p.tk.desk.rows {
+        let t = b.track.to_u64()
+        if part == PART_BEAT && p.desk_cell(t, row).note > 1 { t = p.drum_track(row, drum_row(s.note - 2)) }
+        if p.desk_cell(t, row).note < 2 { p.desk_put(t, row, long, s) }
+        row += size
+    }
+}
+
+/// What tells one block from another.
+fn Panel.keep_sum(p: Panel, page: i32, part: u64) -> i32 {
+    if page < 0 { return 0 }
+    let h = 7i32
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 {
+        let s = spot_at(p.deep, page, r, t)
+        h = h.wrapping_mul(31).wrapping_add(s.note * 65536 + s.vol * 4096 + s.fx * 256 + s.num)
+    } }
+    h
+}
+
+fn Panel.keep_sign(mut p: Panel, part: u64) { p.tk.keep.takes[part].sum = p.keep_sum(p.tk.keep.takes[part].page, part) }
+
+/// Whether what a part plays here is still the take.
+fn Panel.keep_mine(p: Panel, part: u64) -> bool {
+    let page = lane_page(p.deep, p.tk.order, part)
+    page >= 0 && p.tk.keep.takes[part].n > 0 && p.tk.keep.takes[part].page == page && p.tk.keep.takes[part].sum == p.keep_sum(page, part)
+}
+
+/// A knob goes to work: on the take, or else on what is there already.
+fn Panel.keep_grab(mut p: Panel) {
+    let part = p.tk.who.to_u64()
+    let place = p.tk.order
+    if lane_page(p.deep, place, part) < 0 { return }
+    let mine = p.keep_mine(part)
+    if !p.desk_open(place, part) || mine { return }
+    let n = 0u64
+    for r in 0i32..p.tk.desk.rows { for t in PART_FROM[part]..PART_TO[part] {
+        let s = p.desk_cell(t, r)
+        if s.note < 2 || n >= KEPT { continue }
+        let late = if s.fx == FX_LATE { (s.num & 15).to_f32() / 16.0 } else { 0.0 }
+        p.tk.keep.takes[part].bits[n] = KeptNote { at: r.to_f32() + late, long: p.desk_long(t, r).to_f32(), track: t.to_i32(), s: s }
+        n += 1
+    } }
+    p.tk.keep.takes[part].n = n.to_i32()
+    p.tk.keep.takes[part].place = place
+    p.tk.keep.takes[part].page = p.tk.desk.page
+    p.tk.keep.takes[part].size = p.tk.desk.rows
+}
+
+fn Panel.keep_drop(mut p: Panel) {
+    let had = p.tk.keep.hold
+    p.tk.keep.hold = 0
+    if had == 2 || had == 3 {
+        if p.tk.desk.open == 1 {
+            p.desk_done()
+            p.keep_sign(p.tk.desk.part.to_u64())
+        }
+        p.tk.seen = 0
+    }
+    if had > 0 { p.stale = 1 }
+}
+
+// ---- what there is to see
+
+fn keep_radius(part: u64, note: f32) -> f32 {
+    let a = KEEP_RINGS[part][0] + 3.5
+    let b = KEEP_RINGS[part][1] - 3.5
+    a + (b - a) * unit((note - KEEP_SPAN[part][0]) / (KEEP_SPAN[part][1] - KEEP_SPAN[part][0]))
+}
+
+fn Panel.keep_arc_add(mut p: Panel, a: Arc) {
+    if p.tk.keep.count >= ARCS.to_i32() { return }
+    p.tk.keep.arcs[p.tk.keep.count.to_u64()] = a
+    p.tk.keep.count += 1
+}
+
+/// Looks at the song again: the notes of this disc, and the discs on the shelf.
+fn Panel.keep_look(mut p: Panel) {
+    let n = order_len(p.deep)
+    if n == 0 { return }
+    if p.tk.order >= n { p.track_visit(n - 1) }
+    let place = p.tk.order
+    let rows = p.place_rows(place)
+    p.tk.keep.count = 0
+    for c in 0..CAST {
+        let page = lane_page(p.deep, place, c)
+        if page < 0 { continue }
+        for t in PART_FROM[c]..PART_TO[c] {
+            let most = if c == PART_BEAT { 1i32 } else if t == 6 { 16 } else { 7 }
+            for r in 0i32..rows {
+                let s = spot_at(p.deep, page, r, t)
+                if s.note < 2 { continue }
+                let long = 1i32
+                while long < most && r + long < rows && spot_at(p.deep, page, r + long, t).note == 0 { long += 1 }
+                let at = r.to_f32() + (if s.fx == FX_LATE { (s.num & 15).to_f32() / 16.0 } else { 0.0 })
+                let a = Arc { at: at, long: std.f32.max(long.to_f32() - 0.55, 0.2), r: 0.0, part: c.to_i32() }
+                if s.fx == FX_CHORD {
+                    let out = [0i32; 4]
+                    let m = shape_notes(s.note, s.num, mut out)
+                    for i in 0..m {
+                        a.r = keep_radius(c, (out[i] - 2).to_f32())
+                        p.keep_arc_add(a)
+                    }
+                } else {
+                    a.r = keep_radius(c, if c == PART_BEAT { drum_row(s.note - 2).to_f32() } else { (s.note - 2).to_f32() })
+                    p.keep_arc_add(a)
+                }
+            }
+        }
+    }
+    // places with the same blocks are one disc
+    let m = 0i32
+    p.tk.keep.disc = 0
+    for i in 0i32..n {
+        let found = -1i32
+        for j in 0i32..m { if found < 0 && p.keep_same(p.tk.keep.discs[j.to_u64()], i) { found = j } }
+        if found < 0 {
+            found = m
+            p.tk.keep.discs[m.to_u64()] = i
+            for c in 0..CAST { p.tk.keep.marks[m.to_u64()][c] = p.keep_marks(i, c) }
+            m += 1
+        }
+        if i == place { p.tk.keep.disc = found }
+    }
+    p.tk.keep.shelf = m
+    // the knobs stand as they stood for this ring
+    let part = p.tk.who.to_u64()
+    let ring = place * 4 + p.tk.who
+    let mine = p.keep_mine(part)
+    if p.tk.keep.hold == 0 && (ring != p.tk.keep.ring || (p.tk.keep.mine == 1) != mine) {
+        p.tk.keep.tidy = if mine { p.tk.keep.takes[part].tidy } else { 0.7 }
+        p.tk.keep.busy = if mine { p.tk.keep.takes[part].busy } else { 0.5 }
+        p.tk.keep.ring = ring
+        p.tk.keep.mine = if mine { 1 } else { 0 }
+    }
+    p.tk.seen = 0
+}
+
+fn Panel.keep_same(p: Panel, a: i32, b: i32) -> bool {
+    if p.place_rows(a) != p.place_rows(b) { return false }
+    for c in 0..CAST { if lane_page(p.deep, a, c) != lane_page(p.deep, b, c) { return false } }
+    true
+}
+
+/// In which of 32 steps a part has notes.
+fn Panel.keep_marks(p: Panel, place: i32, part: u64) -> u32 {
+    let page = lane_page(p.deep, place, part)
+    if page < 0 { return 0u32 }
+    let rows = p.place_rows(place)
+    let out = 0u32
+    for r in 0i32..rows { for t in PART_FROM[part]..PART_TO[part] { if spot_at(p.deep, page, r, t).note > 1 { out |= 1u32 << (r * 32 / rows).to_u32() } } }
+    out
+}
+
+fn Panel.keep_watch(mut p: Panel, tele: [f32], step: f32) {
+    let going = p.song_going(tele)
+    p.tk.keep.bpm = if tele[5] > 20.0 { tele[5] } else { knob_bpm(p.params[P_BPM]) }
+    if going {
+        p.tk.keep.run += step * std.f32.max(tele[5], 30.0) / 15.0
+        if p.tk.keep.run > 4000.0 {
+            p.tk.keep.run -= 3000.0
+            for i in 0..HEARD { p.tk.keep.ears[i].run -= 3000.0 }
+        }
+        if p.tk.keep.all == 1 && p.tk.place != p.tk.order && p.tk.keep.hold == 0 { p.track_visit(p.tk.place) }
+    }
+    p.tk.keep.pop = std.f32.max(p.tk.keep.pop - step * 1.7, 0.0)
+    p.tk.keep.miss = std.f32.max(p.tk.keep.miss - step * 2.2, 0.0)
+    if p.stale > 0 { p.keep_look() }
+}
+
+// ---- hands
+
+fn keep_card(c: i32) -> Place { at_spot(548.0 + c.to_f32() * 146.0, 102.0, 134.0, 134.0) }
+
+fn Panel.keep_over(p: Panel, x: f32, y: f32) -> i32 {
+    if length(x - KX, y - KY) < 50.0 { return 1 }
+    for i in 0i32..2 { if length(x - 660.0 - i.to_f32() * 200.0, y - KNOB_Y) < 62.0 { return 2 + i } }
+    for c in 0i32..4 { if keep_card(c).has(x, y) { return 4 + c } }
+    0
+}
+
+fn Panel.keep_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    if kind == UP { return p.keep_drop() }
+    if kind == DOWN || kind == DOUBLE {
+        p.keep_drop()
+        let on = p.keep_over(x, y)
+        p.tk.keep.hold = on
+        p.tk.keep.over = on
+        p.tk.keep.x = x
+        p.tk.keep.y = y
+        p.stale = 1
+        if on == 1 {
+            if p.keep_now() {
+                p.tk.keep.pop = 1.0
+                p.tk.keep.miss = 0.0
+                p.tk.keep.kept_at = p.time
+                // and round it goes
+                if !p.track_going() { p.track_start(p.tk.order, 0) }
+            } else {
+                p.tk.keep.miss = 1.0
+                p.tk.keep.kept_at = -p.time
+            }
+            p.keep_look()
+        } else if on == 2 || on == 3 {
+            p.tk.keep.from = if on == 2 { p.tk.keep.tidy } else { p.tk.keep.busy }
+            p.keep_grab()
+        } else if on >= 4 { p.view_who(on - 4) } else {
+            // a ring belongs to one of them
+            let r = length(x - KX, y - KY)
+            for c in 0..CAST { if r >= KEEP_RINGS[c][0] - 2.5 && r < KEEP_RINGS[c][1] + 2.5 && p.tk.who != c.to_i32() { p.view_who(c.to_i32()) } }
+        }
+        return
+    }
+    if kind != MOVE { return }
+    let hold = p.tk.keep.hold
+    if hold == 0 {
+        let on = p.keep_over(x, y)
+        if on != p.tk.keep.over {
+            p.tk.keep.over = on
+            p.stale = 1
+        }
+        return
+    }
+    if hold != 2 && hold != 3 { return }
+    let v = unit(p.tk.keep.from + (p.tk.keep.y - y + x - p.tk.keep.x) / (if fine > 0 { 600.0 } else { 150.0 }))
+    if v == (if hold == 2 { p.tk.keep.tidy } else { p.tk.keep.busy }) { return }
+    if hold == 2 { p.tk.keep.tidy = v } else { p.tk.keep.busy = v }
+    p.stale = 1
+    if p.tk.desk.open == 0 { return }
+    p.keep_settle(p.tk.desk.part.to_u64())
+    p.desk_show()
+}
+
+// ---- the shelf
+
+/// The first disc that shows on the shelf.
+fn Panel.shelf_from(p: Panel) -> i32 { std.num.clamp(p.tk.keep.disc - 4, 0, std.num.max(p.tk.keep.shelf - SHELF_DISCS, 0)) }
+
+/// First the discs, then the fresh one, then all in a row.
+fn Panel.keep_tray(p: Panel, k: i32) -> Place {
+    let n = std.num.min(p.tk.keep.shelf, SHELF_DISCS)
+    if k >= 0 && k <= n { return at_spot(634.0 + k.to_f32() * 43.5, TRAY_Y + 5.0, 43.0, TRAY_H - 11.0) }
+    if k == SHELF_DISCS + 1 { return at_spot(1031.0, TRAY_Y + 5.0, 105.0, TRAY_H - 11.0) }
+    NO_SPOT
+}
+
+fn Panel.keep_press(mut p: Panel, k: i32) {
+    let n = std.num.min(p.tk.keep.shelf, SHELF_DISCS)
+    p.keep_drop()
+    if k == SHELF_DISCS + 1 {
+        p.tk.keep.all = 1 - p.tk.keep.all
+        p.track_put(TK_LOOP, if p.tk.keep.all == 1 { 0.0 } else { choice_value(1, 4) })
+        p.tk.seen = 0
+        p.stale = 1
+        return
+    }
+    if k < 0 || k > n { return }
+    let place = 0i32
+    if k == n {
+        p.track_step()
+        place = p.place_add(false)
+        if place < 0 { return }
+    } else { place = p.tk.keep.discs[(p.shelf_from() + k).to_u64()] }
+    p.tk.keep.all = 0
+    p.track_put(TK_LOOP, choice_value(1, 4))
+    p.track_visit(place)
+    if p.track_going() { p.track_from(place, 0) }
+    p.keep_look()
+}
+
+fn Panel.draw_keep_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let z = suit(c.skin)
+    let n = std.num.min(p.tk.keep.shelf, SHELF_DISCS)
+    let from = p.shelf_from()
+    let tones = q.tones
+    let dark = z.key_ink
+    let s = c.s
+    for i in 0i32..n + 1 {
+        let b = p.keep_tray(i)
+        let x = b.x + b.w * 0.5
+        let y = b.y + b.h * 0.5 + (if p.tk.held == i + 4 { 1.2 } else { 0.0 })
+        let r = if p.tk.hot == i + 4 { 20.6f32 } else { 20.0 }
+        // a smaller one at an end: there are more behind it
+        if i == 0 && from > 0 || i == n - 1 && from + n < p.tk.keep.shelf { r -= 4.5 }
+        if i == n {
+            let a = if order_len(p.deep) < 32 { 1.0f32 } else { 0.35 }
+            let ink = mix(z.board_ink, z.bed, 0.25)
+            paint(mut fb, c, x - 21.0, y - 21.0, x + 21.0, y + 21.0) { px, py =>
+                let t = std.f32.atan2(py - y, px - x) * 2.8647889
+                let on = unit((0.27 - (t - std.f32.floor(t) - 0.5).abs()) * 6.0 * s + 0.5)
+                (ink, cover((length(px - x, py - y) - 18.6).abs() - 0.7, s) * on * a)
+            }
+            line(mut fb, c, x - 5.0, y, x + 5.0, y, 2.0, ink, a)
+            line(mut fb, c, x, y - 5.0, x, y + 5.0, 2.0, ink, a)
+            continue
+        }
+        let at = (from + i).to_u64()
+        let on = from + i == p.tk.keep.disc
+        let face = if on { dark } else { z.key }
+        soft_box(mut fb, c, x - r, y - r + 2.0, r * 2.0, r * 2.0, r, 3.0, BLACK, 0.26)
+        if on { ring(mut fb, c, x, y, r + 0.9, 1.8, if z.board_ink.r > 128.0 { z.board_ink } else { dark }, 1.0) }
+        let marks = p.tk.keep.marks[at]
+        paint(mut fb, c, x - r - 1.0, y - r - 1.0, x + r + 1.0, y + r + 1.0) { px, py =>
+            let d = length(px - x, py - y)
+            let col = face
+            let far = d * 20.0 / r
+            let k = std.f32.floor((far - 4.0) / 3.7)
+            if k >= 0.0 && k < 4.0 {
+                let t = std.f32.atan2(px - x, y - py) / 6.2831853
+                let f = (t - std.f32.floor(t)) * 32.0
+                let step = std.num.min(f.to_u32(), 31u32)
+                if marks[k.to_u64()] >> step & 1u32 == 1u32 {
+                    let mid = (far - 4.0 - k * 3.7 - 1.85).abs()
+                    col = mix(col, tones[k.to_u64()], cover(mid - 1.25, s))
+                }
+            }
+            (col, cover(d - r, s))
+        }
+    }
+    let b = p.tray_spot(SHELF_DISCS + 5)
+    let on = p.tk.keep.all == 1
+    let down = p.tk.held == SHELF_DISCS + 5
+    let tone = if on { accent(c.skin) } else { z.key }
+    key_box(mut fb, c, plain_piece(b), 8.0, tone, if down { 1.0 } else { 0.0 }, if p.tk.hot == SHELF_DISCS + 5 { 1.0 } else { 0.0 })
+    text_mid(mut fb, c, "all in a row", b.x + b.w * 0.5, b.y + b.h * 0.5 + 2.3 + (if down { 1.6 } else { 0.0 }), 7.0, 1.62, if on { ink_on(tone) } else { z.key_ink }, 1.0)
+}
+
+// ---- the sheet
+
+/// A piece of a ring with round ends. It starts and ends at parts of a turn, from the top on.
+fn keep_arc(mut fb: [u32], c: Canvas, r: f32, from: f32, to: f32, wide: f32, col: Rgb) {
+    let n = std.f32.max(std.f32.ceil((to - from) * 12.0), 1.0)
+    let half = std.f32.max(to - from, 0.0005) / n * 0.5
+    let s = c.s
+    let e = wide * 0.5
+    let hs = sin_turn(half)
+    let hc = sin_turn(half + 0.25)
+    let left = (c.x0 - c.ox).to_f32() / s
+    let right = (c.x1 - c.ox).to_f32() / s
+    let top = (c.y0 - c.oy).to_f32() / s
+    let low = (c.y1 - c.oy).to_f32() / s
+    for i in 0i32..n.to_i32() {
+        let m = from + half * (i.to_f32() * 2.0 + 1.0)
+        let mx = sin_turn(m)
+        let my = -sin_turn(m + 0.25)
+        let x = KX + mx * r
+        let y = KY + my * r
+        let far = hs * r + e + 1.5
+        if x + far < left || x - far > right || y + far < top || y - far > low { continue }
+        paint(mut fb, c, x - far, y - far, x + far, y + far) { px, py =>
+            let dx = px - KX
+            let dy = py - KY
+            let along = dx * mx + dy * my
+            let side = (dy * mx - dx * my).abs()
+            let d = if side * hc <= along * hs { (length(dx, dy) - r).abs() } else { length(along - r * hc, side - r * hs) }
+            (col, cover(d - e, s))
+        }
+    }
+}
+
+/// Where the needle stands.
+fn Panel.keep_row(p: Panel, tele: [f32]) -> f32 {
+    let rows = p.keep_rows().to_f32()
+    let r = p.tk.row
+    if !p.song_going(tele) && p.time - p.tk.keep.last < 30.0 {
+        r = ((if p.keep_free(false) { p.time } else { p.tk.keep.last + 1.6 }) - p.tk.keep.began) * p.keep_rate()
+    }
+    r - std.f32.floor(r / rows) * rows
+}
+
+fn Panel.draw_keep(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    if order_len(p.deep) == 0 { return }
+    let left = (c.x0 - c.ox).to_f32() / c.s
+    if left < KX + KR + 24.0 { p.draw_disc(mut fb, c, q, tele) }
+    if (c.x1 - c.ox).to_f32() / c.s < 540.0 { return }
+    let z = suit(c.skin)
+    for i in 0i32..4 {
+        let k = i.to_u64()
+        let b = keep_card(i)
+        let on = p.tk.who == i
+        let tone = if on { q.tones[k] } else { q.card }
+        key_box(mut fb, c, plain_piece(b), 11.0, tone, if p.tk.keep.hold == 4 + i { 1.0 } else { 0.0 }, if p.tk.keep.over == 4 + i { 1.0 } else { 0.0 })
+        p.draw_friend(mut fb, c, k, b.x + 67.0, b.y + 106.0, 124.0, p.part_bounce(k), !p.part_asleep(k))
+        text_mid(mut fb, c, KEEP_NAMES[k], b.x + 67.0, b.y + 124.0, 8.2, 1.9, if on { ink_on(tone) } else { q.soft }, 1.0)
+    }
+    for i in 0i32..2 {
+        let x = 660.0 + i.to_f32() * 200.0
+        let v = if i == 0 { p.tk.keep.tidy } else { p.tk.keep.busy }
+        let tone = q.tones[if i == 0 { 1 } else { 3 }]
+        let r = KNOB_R
+        soft_box(mut fb, c, x - r, KNOB_Y - r + 5.0, r * 2.0, r * 2.0, r, 8.0, q.shadow, 0.3)
+        fill_circle(mut fb, c, x, KNOB_Y, r, if p.tk.keep.over == 2 + i || p.tk.keep.hold == 2 + i { mix(tone, WHITE, 0.1) } else { tone }, 1.0)
+        let a = (v - 0.5) * 0.748
+        let dx = sin_turn(a)
+        let dy = -sin_turn(a + 0.25)
+        line(mut fb, c, x + dx * r * 0.55, KNOB_Y + dy * r * 0.55, x + dx * r * 0.8, KNOB_Y + dy * r * 0.8, 6.0, if z.board_ink.r > 128.0 { ink_on(tone) } else { WHITE }, 1.0)
+        for k in -1i32..2 {
+            let t = k.to_f32() * 0.374
+            fill_circle(mut fb, c, x + sin_turn(t) * (r + 11.0), KNOB_Y - sin_turn(t + 0.25) * (r + 11.0), 1.7, q.soft, 1.0)
+        }
+        text_mid(mut fb, c, if i == 0 { "tidy" } else { "busy" }, x, KNOB_Y + r + 37.0, 10.6, 2.45, q.ink, 1.0)
+        text_mid(mut fb, c, if i == 0 { "human" } else { "few" }, x - r - 4.0, KNOB_Y + r + 19.0, 6.6, 1.5, q.soft, 1.0)
+        text_mid(mut fb, c, if i == 0 { "exact" } else { "many" }, x + r + 4.0, KNOB_Y + r + 19.0, 6.6, 1.5, q.soft, 1.0)
+    }
+    p.draw_kept(mut fb, c, q)
+}
+
+const TAKE_X: f32 = 968.0
+const TAKE_Y: f32 = 290.0
+
+/// What you played, and below it what the song plays.
+fn Panel.draw_kept(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let part = p.tk.who.to_u64()
+    fill_box(mut fb, c, TAKE_X, TAKE_Y, 156.0, 118.0, 13.0, q.card, 1.0)
+    for i in 0i32..5 { fill_box(mut fb, c, TAKE_X + 14.0 + i.to_f32() * 32.0 - 0.5, TAKE_Y + 12.0, 1.0, 94.0, 0.0, q.ink, 0.11) }
+    let rows = p.keep_rows().to_f32()
+    let lo = KEEP_RINGS[part][0] + 3.5
+    let high = KEEP_RINGS[part][1] - lo - 3.5
+    let gray = mix(q.ink, q.card, 0.58)
+    let ready = p.keep_ready()
+    let mine = p.tk.keep.mine == 1
+    if ready {
+        for i in 0..HEARD {
+            let e = p.tk.keep.ears[i]
+            if e.part != p.tk.who || !p.ear_fresh(e) { continue }
+            let r = if e.live == 1 { e.at } else { (e.at - p.tk.keep.began) * p.keep_rate() }
+            r = r - std.f32.floor(r / rows) * rows
+            fill_circle(mut fb, c, TAKE_X + 14.0 + r / rows * 128.0, TAKE_Y + 38.0 - (keep_radius(part, ear_note(e)) - lo) / high * 22.0, 2.1, gray, 1.0)
+        }
+    } else if mine {
+        let n = p.tk.keep.takes[part].n
+        let size = p.tk.keep.takes[part].size.to_f32()
+        for i in 0..n.to_u64() {
+            let b = p.tk.keep.takes[part].bits[i]
+            let r = b.at - std.f32.floor(b.at / size) * size
+            let note = if part == PART_BEAT { drum_row(b.s.note - 2).to_f32() } else { (b.s.note - 2).to_f32() }
+            fill_circle(mut fb, c, TAKE_X + 14.0 + r / rows * 128.0, TAKE_Y + 38.0 - (keep_radius(part, note) - lo) / high * 22.0, 2.1, gray, 1.0)
+        }
+    }
+    for i in 0..p.tk.keep.count.to_u64() {
+        let a = p.tk.keep.arcs[i]
+        if a.part == p.tk.who { fill_circle(mut fb, c, TAKE_X + 14.0 + a.at / rows * 128.0, TAKE_Y + 98.0 - (a.r - lo) / high * 40.0, 2.5, q.tones[part], 1.0) }
+    }
+    text_mid(mut fb, c, if ready { "what it heard" } else if mine { "played, and kept" } else { "just play, it listens" }, TAKE_X + 78.0, KNOB_Y + KNOB_R + 37.0, 7.0, 1.6, q.soft, 1.0)
+}
+
+/// How high a note lies on its ring.
+fn ear_note(e: Ear) -> f32 { if e.part == 0 { drum_row(e.note).to_f32() } else { e.note.to_f32() } }
+
+fn Panel.draw_disc(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    let s = c.s
+    let who = p.tk.who
+    let going = p.song_going(tele)
+    let rows = p.keep_rows().to_f32()
+    let row = p.keep_row(tele)
+    let face = q.card
+    let rings = [face, face, face, face]
+    for k in 0..CAST { rings[k] = mix(face, q.ink, if k.to_i32() == who { 0.075 } else { 0.03 }) }
+    soft_box(mut fb, c, KX - KR, KY - KR + 2.0, KR * 2.0, KR * 2.0, KR, 6.0, q.shadow, 0.28)
+    paint(mut fb, c, KX - KR - 1.0, KY - KR - 1.0, KX + KR + 1.0, KY + KR + 1.0) { x, y =>
+        let d = length(x - KX, y - KY)
+        let col = face
+        for k in 0..4 {
+            let a = KEEP_RINGS[k][0]
+            let b = KEEP_RINGS[k][1]
+            if d > a - 1.0 && d < b + 1.0 { col = mix(col, rings[k], cover((d - (a + b) * 0.5).abs() - (b - a) * 0.5, s)) }
+        }
+        (col, cover(d - KR, s))
+    }
+    for i in 0i32..16 {
+        let t = i.to_f32() / 16.0
+        let dx = sin_turn(t)
+        let dy = -sin_turn(t + 0.25)
+        let a = if i % 4 == 0 { 178.5f32 } else { 180.5 }
+        line(mut fb, c, KX + dx * a, KY + dy * a, KX + dx * 183.0, KY + dy * 183.0, 1.4, mix(face, q.ink, if i % 4 == 0 { 0.42 } else { 0.18 }), 1.0)
+    }
+    let pop = p.tk.keep.pop
+    for i in 0..p.tk.keep.count.to_u64() {
+        let a = p.tk.keep.arcs[i]
+        let k = a.part.to_u64()
+        let gone = row - a.at
+        if gone < -0.05 { gone += rows }
+        let lit = if going { unit(1.0 - gone / std.f32.clamp(a.long, 2.0, 7.0)) } else { 0.0 }
+        let mine = a.part == who
+        let wide = (if k == 0 { 4.8f32 } else { 3.8 }) + lit * 3.2
+        let r = a.r
+        if mine && pop > 0.0 {
+            wide += pop * 2.6
+            r += sin_turn(pop * 0.5) * 5.0
+        }
+        let strong = std.f32.max(if mine { 1.0 } else { 0.7 }, lit)
+        if p.part_asleep(k) { strong = strong * 0.35 }
+        keep_arc(mut fb, c, r, a.at / rows, (a.at + a.long) / rows, wide, mix(rings[k], q.tones[k], strong))
+    }
+    // what it heard and has not kept
+    for i in 0..HEARD {
+        let e = p.tk.keep.ears[i]
+        if e.loud == 0 || !p.ear_fresh(e) { continue }
+        let k = e.part.to_u64()
+        let rate = if e.live == 1 { 1.0f32 } else { p.keep_rate() }
+        let age = if e.live == 1 { p.tk.keep.run - e.run } else { (p.time - e.at) * rate }
+        let long = std.f32.clamp(if e.down == 0 { e.long * rate } else { age }, 0.3, 32.0)
+        let at = if e.live == 1 { e.at } else { (e.at - p.tk.keep.began) * rate }
+        let much = unit((rows - (p.tk.keep.run - e.run)) / 8.0)
+        let r = keep_radius(k, ear_note(e))
+        keep_arc(mut fb, c, r, at / rows, (at + long) / rows, 7.5, mix(rings[k], q.tones[k], 0.34 * much))
+        keep_arc(mut fb, c, r, at / rows, (at + long) / rows, 2.0, mix(rings[k], q.ink, 0.72 * much))
+    }
+    // the needle
+    let t = row / rows
+    let dx = sin_turn(t)
+    let dy = -sin_turn(t + 0.25)
+    line(mut fb, c, KX + dx * 55.0, KY + dy * 55.0, KX + dx * 183.0, KY + dy * 183.0, 2.0, q.ink, 1.0)
+    fill_circle(mut fb, c, KX + dx * 183.0, KY + dy * 183.0, 4.8, q.ink, 1.0)
+    // the button
+    let ready = p.keep_ready()
+    let down = p.tk.keep.hold == 1
+    let hot = accent(c.skin)
+    let x = KX + sin_turn(p.tk.keep.miss * 2.9) * p.tk.keep.miss * 5.0
+    if ready { fill_circle(mut fb, c, KX, KY, 48.5 + std.f32.max(sin_turn(p.time * 0.61), 0.0) * 3.0, hot, 0.2) }
+    soft_box(mut fb, c, x - 43.0, KY - 43.0 + (if down { 1.0 } else { 4.0 }), 86.0, 86.0, 43.0, if down { 3.0 } else { 7.0 }, q.shadow, 0.32)
+    let tone = if ready || pop > 0.0 { hot } else { mix(hot, face, if p.tk.keep.over == 1 { 0.2 } else { 0.32 }) }
+    fill_circle(mut fb, c, x, KY, if down { 42.5 } else { 44.0 }, tone, 1.0)
+    let ink = ink_on(hot)
+    let said = p.keep_said()
+    if said == 2 {
+        text_mid(mut fb, c, "play", x, KY - 4.0, 9.2, 2.15, ink, 1.0)
+        text_mid(mut fb, c, "first", x, KY + 11.5, 9.2, 2.15, ink, 1.0)
+    } else { text_mid(mut fb, c, if said == 1 { "kept" } else { "keep" }, x, KY + 4.0, 11.0, 2.55, ink, 1.0) }
+    if pop > 0.0 { ring(mut fb, c, KX, KY, 50.0 + (1.0 - pop) * 132.0, 3.0 * pop, hot, pop * 0.7) }
+}
+
+/// Whether something that it heard is about to be forgotten.
+fn Panel.keep_fades(p: Panel) -> bool {
+    for i in 0..HEARD {
+        let e = p.tk.keep.ears[i]
+        if e.loud > 0 && e.live == 1 && p.place_rows(e.place).to_f32() - (p.tk.keep.run - e.run) < 9.0 { return true }
+    }
+    false
+}
+
+/// What the button says: 0 keep, 1 that it kept it, 2 to play something first.
+fn Panel.keep_said(p: Panel) -> i32 {
+    let at = p.tk.keep.kept_at
+    if at > 0.0 && p.time - at < 1.3 { 1 } else if at < 0.0 && p.time + at < 1.8 && p.time + at >= 0.0 && !p.keep_ready() { 2 } else { 0 }
+}
+
+/// Paints the part of the disc that the needle went over, and who moves.
+fn Panel.keep_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let count = first
+    let going = p.song_going(tele)
+    let ready = p.keep_ready()
+    let rows = p.keep_rows().to_f32()
+    let row = p.keep_row(tele)
+    let was = p.tk.keep.drawn_row
+    let said = p.keep_said()
+    let wild = p.tk.keep.pop > 0.0 || p.tk.keep.miss > 0.0
+    let moved = going || row != was
+    let heard = p.tk.keep.heard
+    let gap = row - was
+    if gap < 0.0 { gap += rows }
+    let whole = wild || p.tk.keep.drawn_wild || going != p.tk.keep.drawn_on || (moved && gap > 4.0 * rows / 64.0)
+    let beat = (p.time * 12.0).to_i32()
+    let button = (ready && beat != p.tk.keep.drawn_beat) || ready != p.tk.keep.drawn_ready || said != p.tk.keep.drawn_said
+    let card = heard != p.tk.keep.drawn_heard || ready != p.tk.keep.drawn_ready
+    if button { p.tk.keep.drawn_beat = beat }
+    p.tk.keep.drawn_row = row
+    p.tk.keep.drawn_on = going
+    p.tk.keep.drawn_ready = ready
+    p.tk.keep.drawn_heard = heard
+    p.tk.keep.drawn_wild = wild
+    p.tk.keep.drawn_said = said
+    if whole { count = p.song_patch(mut fb, c, at_spot(KX - KR - 15.0, VIEW_Y, KR * 2.0 + 30.0, VIEW_H), tele, mut rects, count) } else {
+        if moved {
+            // the needle each time, what fades behind it only now and then
+            p.tk.keep.turn = (p.tk.keep.turn + 1) % 4
+            let wide = p.tk.keep.turn == 0
+            let a = (was - (if wide { 7.5 } else { 0.35 })) / rows
+            let b = (was + gap + (if wide && p.keep_fades() { 8.5 } else { 0.35 })) / rows
+            // in some small squares along it, they paint less than one that holds it all
+            for k in 0..3 {
+                let lo = [10000.0f32; 2]
+                let hi = [0.0f32; 2]
+                for i in 0i32..9 {
+                    let t = a + (b - a) * i.to_f32() / 8.0
+                    let dx = sin_turn(t)
+                    let dy = -sin_turn(t + 0.25)
+                    for r in [52.0 + k.to_f32() * 46.0, 98.0 + k.to_f32() * 46.0] {
+                        lo[0] = std.f32.min(lo[0], KX + dx * r)
+                        hi[0] = std.f32.max(hi[0], KX + dx * r)
+                        lo[1] = std.f32.min(lo[1], KY + dy * r)
+                        hi[1] = std.f32.max(hi[1], KY + dy * r)
+                    }
+                }
+                let out = if k == 2 { 5.0f32 } else { 3.0 }
+                count = p.song_patch(mut fb, c, at_spot(lo[0] - out, lo[1] - out, hi[0] - lo[0] + out * 2.0, hi[1] - lo[1] + out * 2.0), tele, mut rects, count)
+            }
+        }
+        if button { count = p.song_patch(mut fb, c, at_spot(KX - 54.0, KY - 54.0, 108.0, 110.0), tele, mut rects, count) }
+    }
+    if card { count = p.song_patch(mut fb, c, at_spot(TAKE_X - 2.0, TAKE_Y - 2.0, 160.0, KNOB_Y + KNOB_R + 44.0 - TAKE_Y), tele, mut rects, count) }
+    for i in 0..CAST {
+        let up = p.part_bounce(i)
+        if (up - p.tk.keep.drawn_up[i]).abs() < 0.03 && (up != 0.0 || p.tk.keep.drawn_up[i] == 0.0) { continue }
+        p.tk.keep.drawn_up[i] = up
+        let b = keep_card(i.to_i32())
+        count = p.song_patch(mut fb, c, at_spot(b.x + 8.0, b.y + 2.0, b.w - 16.0, 109.0), tele, mut rects, count)
+    }
+    count
+}

@@ -73,6 +73,12 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         74 => shelf_files(mut p)
         75 => shelf_wild(mut p, seed)
         76 => shelf_every(mut p)
+        56 => keep_free_take(mut p)
+        57 => keep_live_take(mut p)
+        58 => view_wild(mut p, seed, V_KEEP)
+        59 => stage_pulls(mut p)
+        60 => stage_shapes(mut p)
+        61 => view_wild(mut p, seed, V_STAGE)
         _ => { assert false }
     }
 }
