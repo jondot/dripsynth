@@ -405,18 +405,23 @@ fn Crew.seat_loud(c: Crew, k: u64) -> f32 {
 }
 
 fn Crew.obey(mut c: Crew, k: u64, q: Cue) {
+    // not in the match: there a build for tests would copy the whole engine
+    if q.what == Q_ECHO || q.what == Q_SPACE {
+        let own = if q.what == Q_ECHO { c.seats[k].echo } else { c.seats[k].space }
+        let knob = if q.what == Q_ECHO { P_ECHO } else { P_SPACE }
+        c.hands[k].set(knob.to_i32(), if q.vel > 0.0 { q.vel } else { own })
+        return
+    }
     match q.what {
         Q_BEND => { c.hands[k].bend = std.f32.clamp(q.vel, -48.0, 48.0) }
         Q_GAIN => { c.seats[k].gain = q.vel * q.vel }
         Q_SWEEP => { c.seats[k].sweep = q.vel }
         Q_SIDE => { c.seats[k].side = q.vel }
-        Q_ECHO => c.hands[k].set(P_ECHO.to_i32(), if q.vel > 0.0 { q.vel } else { c.seats[k].echo })
         Q_MINE => {
             c.seats[k].mine = 1
             c.seats[k].still = 0.0
             c.mirror(k)
         }
-        Q_SPACE => c.hands[k].set(P_SPACE.to_i32(), if q.vel > 0.0 { q.vel } else { c.seats[k].space })
         _ => {
             c.seats[k].still = 0.0
             if q.vel > 0.0 { return c.hands[k].note_on(q.what, q.vel) }

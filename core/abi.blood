@@ -380,3 +380,32 @@ pub fn c_panel_input(mut p: Panel, index: i32, name: [u8]) { p.input_name(index,
 
 @export("drip_panel_heard")
 pub fn c_panel_heard(mut p: Panel, last: u32) { p.heard(last) }
+
+// ---- a song for others
+
+/// Puts a song where undo brings it back, such as the one that was here before a friend's. Returns 1 when it could be read.
+@export("drip_panel_wait")
+pub fn c_panel_wait(mut p: Panel, bytes: [u8]) -> i32 { if p.song_wait(bytes) { 1i32 } else { 0 } }
+
+/// Tells the panel how sharing goes: see `share_told`.
+@export("drip_panel_told")
+pub fn c_panel_told(mut p: Panel, what: i32, value: f32) { p.share_told(what, value) }
+
+/// Makes the sound of a song without playing it. The caller owns the memory, zeroed. `values` is the
+/// whole panel and then all that lies deeper, and `only` is one part from 0 to 3, or -1 for all.
+@export("drip_bounce_size")
+pub fn c_bounce_size() -> u32 { std.mem.size_of<Bounce>().to_u32() }
+
+@export("drip_bounce_begin")
+pub fn c_bounce_begin(mut b: Bounce, sample_rate: f32, values: [f32], only: i32) -> i32 { if b.begin(sample_rate, values, only) { 1i32 } else { 0 } }
+
+/// Writes as much as fits of the next sound, 16 bit stereo, and returns how many bytes. 0 is the end.
+@export("drip_bounce_step")
+pub fn c_bounce_step(mut b: Bounce, mut out: [u8]) -> u32 { b.step(mut out) }
+
+@export("drip_bounce_progress")
+pub fn c_bounce_progress(b: Bounce) -> f32 { b.progress() }
+
+/// The 44 bytes that come first in the WAV file.
+@export("drip_wave_head")
+pub fn c_wave_head(bytes: u32, sample_rate: u32, mut out: [u8]) { wave_head(bytes, sample_rate, mut out) }

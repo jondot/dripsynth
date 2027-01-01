@@ -1,15 +1,338 @@
-/// What opens from "share": the song as a file, as sound, as a link.
-/// What can be pressed has a number from `SG_SONGS` on.
+/// What lies behind "share": the song as a file, as a link and as a sound, and the door for the songs
+/// of others. The host saves, opens and copies; this says what, and shows how far it is.
 namespace drip
 
+const SH_GROUND: i32 = 20
+const SH_NAME: i32 = 21
+const SH_SEND: i32 = 22
+const SH_LINK: i32 = 23
+const SH_SOUND: i32 = 24
+const SH_OPEN: i32 = 25
+const SH_PARTS: i32 = 26
+const SH_PLAY: i32 = 27
+
+const SHARE_X: f32 = 786.0
+const SHARE_W: f32 = 316.0
+/// The card of a song that came in.
+const CAME_X: f32 = 430.0
+const CAME_W: f32 = 340.0
+
+/// What the host can do, as bits.
+const CAN_LINK: i32 = 1
+const CAN_SOUND: i32 = 2
+
+const SAYS_SENT: i32 = 1
+const SAYS_COPIED: i32 = 2
+const SAYS_SOUND: i32 = 3
+const SAYS_STRANGE: i32 = 4
+const SAYS_NO_COPY: i32 = 5
+const SAYS_NO_SOUND: i32 = 6
+
+/// The box that waits for letters: the name of the song.
+const TYPE_SONG: i32 = 4
+
 @repr(C)
-struct Share { over: i32 }
+struct Share {
+    /// 1 when a song just came in and shows itself.
+    came: i32,
+    /// Whether there was a song before it.
+    had: i32,
+    can: i32,
+    /// What it says for a moment.
+    says: i32,
+    until: f32,
+    /// How far the sound is, from 0 to 1, and what is made: 1 the song, 2 its four parts.
+    done: f32,
+    busy: i32,
+    drawn: i32,
+    down: i32,
+    /// Where a song is unpacked while it is read.
+    cells: [i32; 8192],
+}
 
-/// What of it lies under the pointer, or 0.
-fn Panel.share_over(p: Panel, x: f32, y: f32) -> i32 { 0 }
+fn Panel.share_spot(p: Panel, i: i32) -> Place {
+    if p.tk.share.came == 1 {
+        if i == SH_GROUND { return at_spot(CAME_X, 112.0, CAME_W, 318.0) }
+        if i == SH_PLAY { return at_spot(CAME_X + 90.0, 340.0, CAME_W - 180.0, 44.0) }
+        return NO_SPOT
+    }
+    let y = 174.0f32
+    if i == SH_NAME { return at_spot(SHARE_X + 12.0, 136.0, SHARE_W - 24.0, 32.0) }
+    let k = 0i32
+    for r in SH_SEND..SH_OPEN + 1 {
+        if r == SH_LINK && p.tk.share.can & CAN_LINK == 0 || r == SH_SOUND && p.tk.share.can & CAN_SOUND == 0 { continue }
+        let s = at_spot(SHARE_X + 8.0, y + 2.0 + k.to_f32() * 50.0, SHARE_W - 16.0, 48.0)
+        k += 1
+        if r == SH_SOUND && p.tk.share.busy == 0 {
+            if i == SH_PARTS { return at_spot(s.x + s.w - 74.0, s.y + 8.0, 66.0, 32.0) }
+            if i == SH_SOUND { return at_spot(s.x, s.y, s.w - 80.0, s.h) }
+        }
+        if r == i { return s }
+    }
+    if i == SH_GROUND { return at_spot(SHARE_X, 84.0, SHARE_W, y + k.to_f32() * 50.0 + 6.0 - 84.0) }
+    NO_SPOT
+}
 
-fn Panel.share_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {}
+fn Panel.share_over(p: Panel, x: f32, y: f32) -> i32 {
+    for i in SH_NAME..SH_PLAY + 1 { if p.share_spot(i).has(x, y) { return i } }
+    if p.share_spot(SH_GROUND).has(x, y) { SH_GROUND } else { 0 }
+}
 
-fn Panel.share_press(mut p: Panel, i: i32) {}
+fn Panel.share_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {
+    if kind != UP || p.tk.share.down == 0 { return }
+    p.tk.share.down = 0
+    p.stale = 1
+}
 
-fn Panel.draw_share(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+fn Panel.share_say(mut p: Panel, says: i32) {
+    p.tk.share.says = says
+    p.tk.share.until = p.time + 2.6
+    p.stale = 1
+}
+
+fn Panel.share_press(mut p: Panel, i: i32) {
+    p.stale = 1
+    if p.book.typing == TYPE_SONG { p.stop_typing() }
+    p.tk.share.down = i
+    match i {
+        SH_NAME => {
+            p.track_step()
+            p.book.typing = TYPE_SONG
+        }
+        SH_SEND => {
+            p.send(EV_SAVE, F_SONG, 0.0)
+            p.share_say(SAYS_SENT)
+        }
+        SH_LINK => p.send(EV_LINK, 0, 0.0)
+        SH_SOUND => {
+            // a second tap stops it
+            if p.tk.share.busy > 0 {
+                p.tk.share.busy = 0
+                p.send(EV_BOUNCE, 0, 0.0)
+            } else { p.share_bounce(1) }
+        }
+        SH_PARTS => p.share_bounce(2)
+        SH_OPEN => p.send(EV_OPEN, 0, 0.0)
+        SH_PLAY => {
+            p.tk.pop = 0
+            p.tk.share.came = 0
+            p.track_start(0, 0)
+        }
+        _ => {}
+    }
+}
+
+fn Panel.share_bounce(mut p: Panel, what: i32) {
+    p.tk.share.busy = what
+    p.tk.share.done = 0.0
+    p.tk.share.says = 0
+    p.send(EV_BOUNCE, what, 0.0)
+}
+
+/// The host tells how it goes. 0 is what it can do: 1 for links and 2 for sound, added up. 1 is how far
+/// the sound is, from 0 to 1, then 2 when it is saved, or -1 when it didn't work. 2 is whether the link was copied.
+pub fn Panel.share_told(mut p: Panel, what: i32, value: f32) {
+    if !std.f32.is_finite(value) { return }
+    if what == 0 {
+        p.tk.share.can = std.f32.clamp(value, 0.0, 3.0).to_i32()
+        p.stale = 1
+    }
+    if what == 2 { p.share_say(if value > 0.5 { SAYS_COPIED } else { SAYS_NO_COPY }) }
+    if what != 1 || p.tk.share.busy == 0 { return }
+    p.tk.share.done = std.f32.clamp(value, 0.0, 1.0)
+    if value >= 0.0 && value < 1.5 { return }
+    p.tk.share.busy = 0
+    p.share_say(if value < 0.0 { SAYS_NO_SOUND } else { SAYS_SOUND })
+}
+
+/// A song came in as a file or a link.
+fn Panel.take_song(mut p: Panel, b: [u8]) -> i32 {
+    let had = 0i32
+    for i in TK_CELL..TK_LANES { if p.deep[i] > 0.0 { had = 1 } }
+    if !p.song_take(b) {
+        p.say(N_STRANGE, 0)
+        if p.open == TRACKER {
+            p.tk.pop = 2
+            p.tk.share.came = 0
+            p.share_say(SAYS_STRANGE)
+        }
+        return 0
+    }
+    p.tk.pop = 2
+    p.tk.share.came = 1
+    p.tk.share.had = had
+    p.tk.share.says = 0
+    1
+}
+
+/// A letter for the name. Each shows in the song at once.
+fn Panel.type_song(mut p: Panel, code: i32) {
+    if code == 13 || code == 27 { return p.stop_typing() }
+    let l = p.track_named()
+    if code == 8 {
+        if l.n == 0 { return }
+        l.n -= 1
+    } else {
+        let b = letter(code)
+        if b == 0u8 || l.n >= 12 || (l.n == 0 && b == 32u8) { return }
+        l.b[l.n] = b
+        l.n += 1
+    }
+    for i in 0..4 { p.track_set(TK_NAME + i, title_part(l, i)) }
+    p.stale = 1
+}
+
+fn Panel.share_naming(p: Panel) -> bool { p.book.typing == TYPE_SONG && p.open == TRACKER && p.tk.pop == 2 && p.tk.share.came == 0 }
+
+/// Paints what moves in it by itself.
+fn Panel.share_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], count: i32) -> i32 {
+    if p.tk.share.says > 0 && p.time > p.tk.share.until {
+        p.tk.share.says = 0
+        p.stale = 1
+    }
+    if p.tk.share.came == 1 { return p.song_patch(mut fb, c, at_spot(CAME_X + 20.0, 120.0, CAME_W - 40.0, 72.0), tele, mut rects, count) }
+    let now = if p.tk.share.busy > 0 { 2 + (p.tk.share.done * 280.0).to_i32() } else if p.share_naming() { (p.time * 2.0).to_i32() % 2 } else { 0 }
+    if now == p.tk.share.drawn { return count }
+    p.tk.share.drawn = now
+    p.song_patch(mut fb, c, p.share_spot(if p.tk.share.busy > 0 { SH_SOUND } else { SH_NAME }), tele, mut rects, count)
+}
+
+// ---- pictures
+
+/// The song as a little picture: who plays where.
+pub fn Panel.draw_song_face(p: Panel, mut fb: [u32], c: Canvas, q: Tints, s: Place) {
+    let n = std.num.max(order_len(p.deep), 1)
+    let gap = if n > 20 { 1.5f32 } else { 2.5 }
+    let w = (s.w + gap) / std.num.max(n, 8).to_f32()
+    let h = (s.h + 2.0) / 4.0
+    let left = s.x + (s.w + gap - w * n.to_f32()) * 0.5
+    for i in 0i32..n { for part in 0..CAST {
+        let page = lane_page(p.deep, i, part)
+        let on = page >= 0 && !p.part_blank(page, part)
+        fill_box(mut fb, c, left + i.to_f32() * w, s.y + part.to_f32() * h, w - gap, h - 2.0, 3.0, if on { q.tones[part] } else { q.cells[0] }, if on && p.part_asleep(part) { 0.35 } else { 1.0 })
+    } }
+}
+
+fn share_pencil(mut fb: [u32], c: Canvas, x: f32, y: f32, ink: Rgb) {
+    line(mut fb, c, x - 4.2, y + 4.2, x + 3.2, y - 3.2, 3.6, ink, 1.0)
+    line(mut fb, c, x - 6.2, y + 6.2, x - 4.6, y + 4.6, 1.5, ink, 1.0)
+    line(mut fb, c, x + 1.0, y + 6.4, x + 6.4, y + 6.4, 1.5, ink, 1.0)
+}
+
+/// The sign of a choice, on its own colour.
+fn share_sign(mut fb: [u32], c: Canvas, q: Tints, i: i32, x: f32, y: f32) {
+    let k = (i - SH_SEND).to_u64() % 4
+    let tone = q.tones[[1u64, 2, 0, 3][k]]
+    fill_box(mut fb, c, x - 15.0, y - 15.0, 30.0, 30.0, 9.0, tone, 1.0)
+    let ink = ink_on(tone)
+    if i == SH_SEND {
+        line(mut fb, c, x, y + 6.5, x, y - 6.0, 2.4, ink, 1.0)
+        line(mut fb, c, x - 5.0, y - 1.2, x, y - 6.4, 2.4, ink, 1.0)
+        line(mut fb, c, x + 5.0, y - 1.2, x, y - 6.4, 2.4, ink, 1.0)
+    }
+    if i == SH_LINK {
+        for side in 0..2 {
+            let d = if side == 0 { -1.0f32 } else { 1.0 }
+            line(mut fb, c, x + d * 2.2, y - 3.8, x + d * 5.2, y - 3.8, 2.2, ink, 1.0)
+            line(mut fb, c, x + d * 2.2, y + 3.8, x + d * 5.2, y + 3.8, 2.2, ink, 1.0)
+            line(mut fb, c, x + d * 5.2, y - 3.8, x + d * 8.4, y, 2.2, ink, 1.0)
+            line(mut fb, c, x + d * 5.2, y + 3.8, x + d * 8.4, y, 2.2, ink, 1.0)
+        }
+        line(mut fb, c, x - 3.4, y, x + 3.4, y, 2.2, ink, 1.0)
+    }
+    if i == SH_SOUND { for b in 0..5 {
+        let h = [2.4f32, 5.4, 7.6, 4.2, 2.0][b]
+        let at = x - 8.0 + b.to_f32() * 4.0
+        line(mut fb, c, at, y - h, at, y + h, 2.2, ink, 1.0)
+    } }
+    if i == SH_OPEN {
+        line(mut fb, c, x, y - 7.0, x, y + 1.6, 2.4, ink, 1.0)
+        line(mut fb, c, x - 4.2, y - 2.2, x, y + 2.2, 2.4, ink, 1.0)
+        line(mut fb, c, x + 4.2, y - 2.2, x, y + 2.2, 2.4, ink, 1.0)
+        line(mut fb, c, x - 7.0, y + 7.0, x + 7.0, y + 7.0, 2.4, ink, 1.0)
+    }
+}
+
+fn Panel.draw_share(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    let g = p.share_spot(SH_GROUND)
+    soft_box(mut fb, c, g.x, g.y + 6.0, g.w, g.h, 14.0, 12.0, q.shadow, 0.22)
+    fill_box(mut fb, c, g.x, g.y, g.w, g.h, 14.0, q.card, 1.0)
+    if p.tk.share.came == 1 { return p.draw_came(mut fb, c, q, g) }
+    p.draw_song_face(mut fb, c, q, at_spot(g.x + 16.0, g.y + 14.0, g.w - 32.0, 34.0))
+
+    let over = p.tk.over
+    let n = p.share_spot(SH_NAME)
+    let naming = p.share_naming()
+    if naming || over == SH_NAME { fill_box(mut fb, c, n.x, n.y, n.w, n.h, 9.0, q.cells[if naming { 0u64 } else { 1u64 }], 1.0) }
+    let name = if naming { p.track_named() } else { p.song_called() }
+    let wide = name.width(11.0)
+    name.draw(mut fb, c, n.x + 8.0, n.y + 20.4, 11.0, 2.5, q.ink, 1.0)
+    if naming {
+        if (p.time * 2.0).to_i32() % 2 == 0 { fill_box(mut fb, c, n.x + 11.0 + wide, n.y + 7.0, 2.0, 18.0, 1.0, q.ink, 1.0) }
+    } else { share_pencil(mut fb, c, n.x + n.w - 18.0, n.y + 16.0, if over == SH_NAME { q.ink } else { q.soft }) }
+
+    let says = p.tk.share.says
+    for i in SH_SEND..SH_OPEN + 1 {
+        let s = p.share_spot(i)
+        if s.w < 1.0 { continue }
+        let busy = i == SH_SOUND && p.tk.share.busy > 0
+        if over == i || busy { fill_box(mut fb, c, s.x, s.y + 1.0, s.w, s.h - 2.0, 11.0, q.cells[if p.tk.share.down == i { 0u64 } else { 1u64 }], 1.0) }
+        let y = s.y + s.h * 0.5
+        share_sign(mut fb, c, q, i, s.x + 24.0, y)
+        let x = s.x + 50.0
+        let title = match i {
+            SH_SEND => "send the song"
+            SH_LINK => "copy a link"
+            SH_SOUND => if busy { "making it" } else { "save as sound" }
+            _ => "open a song"
+        }
+        text(mut fb, c, title, x, y - 3.2, 8.8, 2.1, q.ink, 1.0)
+        if busy {
+            let w = s.w - 64.0
+            fill_box(mut fb, c, x, y + 8.0, w, 6.0, 3.0, q.cells[0], 1.0)
+            fill_box(mut fb, c, x, y + 8.0, std.f32.max(w * p.tk.share.done, 6.0), 6.0, 3.0, q.tones[0], 1.0)
+            text_end(mut fb, c, "stop", s.x + s.w - 14.0, y - 3.2, 7.0, 1.6, q.soft, 1.0)
+            continue
+        }
+        let below = match i {
+            SH_SEND => if says == SAYS_SENT { "here it goes" } else { "a file for a friend's drip" }
+            SH_LINK => if says == SAYS_COPIED { "copied! now paste it somewhere" } else if says == SAYS_NO_COPY { "that didn't work here" } else { "opens in any browser" }
+            SH_SOUND => if says == SAYS_SOUND { "done!" } else if says == SAYS_NO_SOUND { "that didn't work" } else { "to play anywhere" }
+            _ => if says == SAYS_STRANGE { "can't read that file" } else { "one that a friend made" }
+        }
+        let loud = i == SH_SEND && says == SAYS_SENT || i == SH_LINK && (says == SAYS_COPIED || says == SAYS_NO_COPY) || i == SH_SOUND && (says == SAYS_SOUND || says == SAYS_NO_SOUND) || i == SH_OPEN && says == SAYS_STRANGE
+        text(mut fb, c, below, x, y + 13.2, 6.2, 1.45, if loud { q.ink } else { q.soft }, 1.0)
+    }
+    let s = p.share_spot(SH_PARTS)
+    if s.w > 1.0 {
+        fill_box(mut fb, c, s.x, s.y, s.w, s.h, 10.0, q.cells[if over == SH_PARTS { 0u64 } else { 1u64 }], 1.0)
+        for k in 0..CAST { fill_circle(mut fb, c, s.x + 15.0 + k.to_f32() * 12.0, s.y + 10.5, 3.6, q.tones[k], 1.0) }
+        text_mid(mut fb, c, "4 parts", s.x + s.w * 0.5, s.y + 25.4, 6.0, 1.4, q.ink, 0.9)
+    }
+}
+
+/// A song that came in: its name, its picture, and one big key.
+fn Panel.draw_came(p: Panel, mut fb: [u32], c: Canvas, q: Tints, g: Place) {
+    let mid = g.x + g.w * 0.5
+    for k in 0..CAST {
+        // they hop one after the other
+        let t = p.time * 1.1 - k.to_f32() * 0.14
+        let u = t - std.f32.floor(t)
+        let up = if u < 0.28 { -std.f32.sin(u / 0.28 * 3.1416) * 0.5 } else { 0.0 }
+        p.draw_friend(mut fb, c, k, mid - 93.0 + k.to_f32() * 62.0, g.y + 74.0, 50.0, up, true)
+    }
+    text_mid(mut fb, c, "a song for you", mid, g.y + 102.0, 7.0, 1.6, q.soft, 1.0)
+    let name = p.song_called()
+    name.draw(mut fb, c, mid - name.width(13.6) * 0.5, g.y + 130.0, 13.6, 3.2, q.ink, 1.0)
+    p.draw_song_face(mut fb, c, q, at_spot(g.x + 30.0, g.y + 152.0, g.w - 60.0, 50.0))
+    let s = p.share_spot(SH_PLAY)
+    fill_box(mut fb, c, s.x, s.y, s.w, s.h, 14.0, if p.tk.over == SH_PLAY { mix(q.ink, q.bg, 0.16) } else { q.ink }, 1.0)
+    let x = s.x + 50.0
+    let y = s.y + s.h * 0.5
+    for i in 0..9 {
+        let d = i.to_f32()
+        line(mut fb, c, x + d * 1.3, y - 7.0 + d * 0.82, x + d * 1.3, y + 7.0 - d * 0.82, 2.2, q.bg, 1.0)
+    }
+    text(mut fb, c, "play", x + 22.0, y + 5.0, 10.6, 2.5, q.bg, 1.0)
+    if p.tk.share.had == 1 { text_mid(mut fb, c, "undo brings back the one you had", mid, g.y + g.h - 20.0, 6.4, 1.5, q.soft, 1.0) }
+}

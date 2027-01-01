@@ -1,0 +1,255 @@
+/// Tests for songs that go to friends and come from them.
+namespace drip;
+
+extern service Booth {
+    fn calloc(n: std.ffi.CSize, size: std.ffi.CSize) -> Option<std.ffi.MutPtr<Bounce>> = "calloc";
+    fn free(p: std.ffi.MutPtr<Bounce>) = "free";
+    @c_symbol("drip_test_booth") fn door() -> std.ffi.CFn<u64>;
+    @indirect fn enter(f: u64, p: std.ffi.MutPtr<Bounce>, which: i32);
+}
+
+fn with_bounce(which: i32) needs { std.Unsafe, Booth } {
+    let Option.Some(p) = Booth.calloc(std.ffi.CSize.from_u64(1u64), std.ffi.CSize.from_u64(std.mem.size_of<Bounce>())) else { assert false; return }
+    Booth.enter(Booth.door().raw(), p, which)
+    Booth.free(p)
+}
+
+/// A short song: one place with a kick at the start.
+@c_fn("drip_test_booth")
+fn test_booth(mut b: Bounce, which: i32) {
+    let values: [f32; 13922] = [0.0; 13922]
+    let row: [f32; 74] = [0.0; 74]
+    preset(0, mut row)
+    for i in 0..74 { values[i] = row[i] }
+    for i in 0..DEEP { values[74 + i] = deep_rest(i) }
+    values[74 + spot_id(0, 0, 0)] = spot_value(Jot { note: 36, vol: 0, fx: 0, num: 0 })
+    values[P_BPM] = 0.5
+    assert !b.begin(48000.0, values[0..100], -1)
+    let out: [u8; 4096] = [0u8; 4096]
+    assert b.step(mut out) == 0u32
+    assert b.begin(48000.0, values, -1)
+    let long = b.long
+    assert long > 48000
+    let total = 0u64
+    let last = 0.0f32
+    loop {
+        let n = b.step(mut out).to_u64()
+        if n == 0 { break }
+        assert n % 4 == 0 && n <= 4096
+        total += n / 4
+        let now = b.progress()
+        assert now >= last && now <= 1.0
+        last = now
+        assert total < long + 48000 * 10
+    }
+    assert total >= long && last == 1.0
+    assert b.step(mut out) == 0u32
+}
+
+test "a song becomes sound, to its end and no further" { provide { std.Unsafe } { provide { Booth } { with_bounce(0) } } }
+
+test "the head of a sound file" {
+    let out = [0u8; 44]
+    wave_head(1000u32, 48000u32, mut out)
+    assert read4(out, 4) == 1036u32 && read4(out, 24) == 48000u32 && read4(out, 28) == 192000u32 && read4(out, 40) == 1000u32
+    assert wave_word(0.0) == 0u32 && wave_word(1.0) == 32767u32 && wave_word(-1.0) == 32769u32 && wave_word(9.0) == 32767u32
+}
+
+test "a song goes out and comes back the same" { provide { std.Unsafe } { provide { Room } { with_panel(67, 0u64) } } }
+test "a broken song changes nothing" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(68, seed) } } }
+test "a song brings its own sounds" { provide { std.Unsafe } { provide { Room } { with_panel(69, 0u64) } } }
+test "wild hands do the share card no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(70, seed) } } }
+test "the share card sends, names and tells" { provide { std.Unsafe } { provide { Room } { with_panel(71, 0u64) } } }
+
+/// A number that changes when anything in the song does.
+fn song_sum(p: Panel) -> u64 {
+    let h = 14695981039346656037u64
+    for i in TK_PUMP..DEEP {
+        if i == TK_AT || i == TK_STEP || i == TK_HAND || i == TK_REC || i == TK_PAT { continue }
+        h = (h ^ p.deep[i].to_bits().to_u64()).wrapping_mul(1099511628211u64)
+    }
+    (h ^ p.params[P_BPM].to_bits().to_u64()).wrapping_mul(1099511628211u64)
+}
+
+fn share_trip(mut p: Panel) {
+    let out: [u8; 8192] = [0u8; 8192]
+    open_track(mut p)
+    for n in 0i32..TRACK_SONGS {
+        p.track_load(n)
+        count_events(mut p, 0)
+        let was = song_sum(p)
+        let bpm = p.params[P_BPM]
+        let case_was = p.params
+        let size = p.song_give(mut out)
+        assert size > 200 && size < 6144
+        let name = p.song_called()
+        // something else is here when it arrives
+        p.track_load((n + 1) % TRACK_SONGS)
+        let other = song_sum(p)
+        count_events(mut p, 0)
+        assert other != was
+        assert p.take_file(out[0..size]) == 1
+        assert song_sum(p) == was && p.params[P_BPM] == bpm
+        for i in 0..74 { assert of_song(i) || p.params[i] == case_was[i] }
+        let now = p.song_called()
+        assert now.n == name.n
+        for i in 0..name.n { assert now.b[i] == name.b[i] }
+        assert p.open == TRACKER && p.tk.pop == 2 && p.tk.share.came == 1
+        // and it comes back with one step
+        p.track_undo()
+        assert song_sum(p) == other
+        p.track_redo()
+        assert song_sum(p) == was
+        count_events(mut p, 0)
+        // cut off anywhere it is refused
+        for cut in 0..size { if cut < 40 || cut % 7 == 0 || cut + 40 > size { assert !p.song_take(out[0..cut]) } }
+        assert song_sum(p) == was
+    }
+    // from the case, too
+    p.track_mode(false)
+    count_events(mut p, 0)
+    assert p.take_file(out[0..p.song_give(mut out)]) == 1
+    assert p.deep[TK_MODE] >= 0.5 && p.open == TRACKER
+}
+
+fn share_broken(mut p: Panel, seed: u64) {
+    let out: [u8; 8192] = [0u8; 8192]
+    open_track(mut p)
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    p.track_load((next(mut s) % 6).to_i32())
+    let size = p.song_give(mut out)
+    for i in 0..300 {
+        let b = out
+        for k in 0..1 + next(mut s) % 4 { b[if i % 2 == 0 { next(mut s) % size } else { next(mut s) % 400 }] = (next(mut s) % 256).to_u8() }
+        let was = song_sum(p)
+        let fine = p.take_file(b[0..size]) == 1
+        if !fine { assert song_sum(p) == was }
+        for i in 0..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+        for i in 0..74 { assert p.params[i] >= 0.0 && p.params[i] <= 1.0 }
+        for t in 0..TRACKS { assert choice(p.deep[TK_SOUND + t], 1025) <= SOUND_SLOTS }
+        count_events(mut p, 0)
+    }
+    // nothing but noise behind a good start
+    for i in 0..200 {
+        let b: [u8; 600] = [0u8; 600]
+        for k in 0..600 { b[k] = (next(mut s) % 256).to_u8() }
+        for k in 0..6 { b[k] = out[k] }
+        p.take_file(b)
+        p.song_wait(b)
+        count_events(mut p, 0)
+    }
+}
+
+fn share_own(mut p: Panel) {
+    let out: [u8; 8192] = [0u8; 8192]
+    open_track(mut p)
+    p.track_load(0)
+    let (row, deep) = p.sound_now()
+    row[P_CUTOFF] = 0.123
+    let slot = p.add_sound(named("my bell"), 2, row, deep)
+    assert slot >= OWN_FIRST
+    p.track_put(TK_SOUND + 4, choice_value(slot + 1, 1025))
+    let size = p.song_give(mut out)
+    assert size < 8192
+    // a friend has another sound in that place
+    let k = (slot - OWN_FIRST).to_u64()
+    p.book.names[k] = named("hers")
+    p.book.rows[k][P_CUTOFF] = 0.9
+    assert p.song_take(out[0..size])
+    let now = choice(p.deep[TK_SOUND + 4], 1025) - 1
+    assert now != slot && p.has_sound(now)
+    assert (p.book.rows[(now - OWN_FIRST).to_u64()][P_CUTOFF] - 0.123).abs() < 0.01
+    // a second time it isn't kept twice
+    assert p.song_take(out[0..size])
+    assert choice(p.deep[TK_SOUND + 4], 1025) - 1 == now
+    // with no room, a sound of the factory plays
+    for i in 0..256 { if p.book.kinds[i] == 0 { p.book.kinds[i] = 1 } }
+    p.book.rows[(now - OWN_FIRST).to_u64()][P_CUTOFF] = 0.5
+    assert p.song_take(out[0..size])
+    assert choice(p.deep[TK_SOUND + 4], 1025) - 1 < PRESET_COUNT
+    // the one that waits comes back with undo
+    p.track_load(1)
+    let one = song_sum(p)
+    assert p.song_wait(out[0..size]) && song_sum(p) == one
+    p.track_undo()
+    assert song_sum(p) != one
+}
+
+fn share_wild(mut p: Panel, seed: u64) {
+    open_track(mut p)
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    let out: [u8; 8192] = [0u8; 8192]
+    let size = p.song_give(mut out)
+    for i in 0..400 {
+        if p.open != TRACKER {
+            p.track_mode(true)
+            p.open_tracker()
+        }
+        if p.tk.pop == 0 { tap_song(mut p, SG_SHARE) }
+        if i % 90 == 50 { p.take_song(out[0..size]) }
+        p.share_told((next(mut s) % 4).to_i32(), (next(mut s) % 5).to_f32() - 1.5)
+        p.pointer((next(mut s) % 5).to_i32(), 400.0 + (next(mut s) % 720).to_f32(), 40.0 + (next(mut s) % 420).to_f32(), (next(mut s) % 9).to_f32() - 4.0, 0)
+        p.sounds_type((next(mut s) % 128).to_i32())
+        wait_frames(mut p, 1)
+        count_events(mut p, 0)
+        assert p.tk.share.done >= 0.0 && p.tk.share.done <= 1.0 && p.tk.share.busy >= 0 && p.tk.share.busy <= 2
+    }
+    p.pointer(2, 600.0, 300.0, 0.0, 0)
+    for i in TK_MODE..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+    assert notes_left(mut p) == 0
+}
+
+fn tap_share(mut p: Panel, i: i32) {
+    p.time += 0.5
+    let (x, y) = spot_middle(p.share_spot(i))
+    click(mut p, x, y)
+}
+
+fn share_card(mut p: Panel) {
+    open_track(mut p)
+    p.share_told(0, 3.0)
+    tap_song(mut p, SG_SHARE)
+    assert p.tk.pop == 2
+    count_events(mut p, 0)
+    tap_share(mut p, SH_SEND)
+    assert count_events(mut p, EV_SAVE) == 1
+    tap_share(mut p, SH_LINK)
+    assert count_events(mut p, EV_LINK) == 1
+    p.share_told(2, 1.0)
+    assert p.tk.share.says == SAYS_COPIED
+    tap_share(mut p, SH_OPEN)
+    assert count_events(mut p, EV_OPEN) == 1
+    tap_share(mut p, SH_PARTS)
+    assert p.tk.share.busy == 2 && count_events(mut p, EV_BOUNCE) == 1
+    p.share_told(1, 0.5)
+    assert p.tk.share.busy == 2 && p.tk.share.done == 0.5
+    tap_share(mut p, SH_SOUND)
+    assert p.tk.share.busy == 0 && count_events(mut p, EV_BOUNCE) == 1
+    tap_share(mut p, SH_SOUND)
+    p.share_told(1, 2.0)
+    assert p.tk.share.busy == 0 && p.tk.share.says == SAYS_SOUND
+    // a new name, one step back for all of it
+    let old = p.song_called()
+    tap_share(mut p, SH_NAME)
+    assert p.sounds_type(0) == 1
+    for i in 0..14 { p.sounds_type(8) }
+    type_all(mut p, "for you")
+    p.sounds_type(13)
+    assert p.sounds_type(0) == 0
+    let l = p.song_called()
+    assert l.n == 7 && l.b[0] == 102u8
+    let f = label()
+    p.file_name(F_SONG, mut f)
+    assert f.n == 16
+    p.track_undo()
+    assert p.song_called().n == old.n && p.song_called().b[0] == old.b[0]
+    // what isn't there can't be pressed
+    p.share_told(0, 0.0)
+    assert p.share_spot(SH_LINK).w < 1.0 && p.share_spot(SH_SOUND).w < 1.0 && p.share_spot(SH_PARTS).w < 1.0
+    // a tap beside it shuts it
+    click(mut p, 300.0, 440.0)
+    assert p.tk.pop == 0
+    // a broken one says so
+    assert p.take_file([100u8, 114u8, 105u8, 112u8, 1u8, 5u8, 9u8]) == 0
+    assert p.tk.pop == 2 && p.tk.share.says == SAYS_STRANGE
+}
