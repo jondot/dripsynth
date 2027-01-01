@@ -388,6 +388,7 @@ fn Panel.ink_file(p: Panel, kind: i32, mut out: [u8]) -> u64 {
     for n in 0..PRESET_COUNT { if p.likes(n) { ink2(mut out, mut at, n.to_u32()) } }
     for i in 0..p.band.count.to_u64() { ink_riff(mut out, mut at, p.band.own[i]) }
     p.ink_all_kept(mut out, mut at)
+    p.ink_mine(mut out, mut at)
     at
 }
 
@@ -516,6 +517,7 @@ fn Panel.take_sounds(mut p: Panel, bytes: [u8]) -> i32 {
     }
     let (riffs, riff) = p.read_riffs(bytes)
     if riffs > 0 { p.riffs_came(riffs, riff) }
+    if bytes[5].to_i32() == F_BOOK && p.read_mine(bytes, false) > 0 { p.changed() }
     let kept = p.read_all_kept(bytes)
     if kept > 0 {
         p.changed()
@@ -547,6 +549,8 @@ pub fn Panel.restore_book(mut p: Panel, bytes: [u8]) -> i32 {
     p.read_riffs(bytes)
     p.tk.shelf.own_count = 0
     p.read_all_kept(bytes)
+    p.mine_clear()
+    p.read_mine(bytes, true)
     let (count, last) = p.read_sounds(bytes, true)
     p.changed()
     p.book.told = 0
@@ -635,6 +639,7 @@ pub fn Panel.merge_book(mut p: Panel, base: [u8], theirs: [u8]) -> i32 {
     }
     p.merge_riffs(base, theirs)
     p.merge_kept(base, theirs)
+    p.merge_mine(base, theirs)
     p.changed()
     p.book.told = told
     p.book.name_of = 0
@@ -690,7 +695,7 @@ pub fn answer_from(book: [u8], was: i32, mut row: [f32]) -> i32 {
 fn Panel.sounds_type(mut p: Panel, code: i32) -> i32 {
     if p.link.asking > 0 { return p.take_key(code) }
     let box = p.book.typing
-    if box == TYPE_SONG && !p.share_naming() {
+    if box == TYPE_SONG && !p.share_naming() && !p.mine_naming() {
         p.stop_typing()
         return 0
     }

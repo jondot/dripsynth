@@ -534,7 +534,7 @@ fn Panel.song_press(mut p: Panel, i: i32) {
     p.stale = 1
     if i >= SG_TAB && i < SG_TAB + VIEWS { return p.song_view(i - SG_TAB) }
     match i {
-        SG_NAME => { p.tk.pop = 1 }
+        SG_NAME => p.mine_show()
         SG_UNDO => p.track_undo()
         SG_REDO => p.track_redo()
         SG_SHELF => p.shelf_open()
@@ -763,6 +763,7 @@ fn Panel.track_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh:
         return add_rect(mut rects, first, if fresh { c.clip(SHEET_X - 4.0, SHEET_Y - 4.0, SHEET_W + 8.0, SHEET_H + 8.0) } else { inside })
     }
     let r = inside.clip(SHEET_X + 4.0, VIEW_Y, SHEET_W - 8.0, VIEW_H - 2.0)
+    if p.tk.pop == 1 { p.mine_frame() }
     let first = if p.tk.pop == 2 { p.share_frame(mut fb, r, tele, mut rects, first) } else { first }
     match p.tk.view {
         V_BLOCKS => p.blocks_frame(mut fb, r, tele, mut rects, first)
@@ -780,7 +781,9 @@ fn pop_song(i: i32) -> Place { at_spot(68.0, 92.0 + i.to_f32() * 34.0, 300.0, 31
 
 fn Panel.pop_over(p: Panel, x: f32, y: f32) -> i32 {
     match p.tk.pop {
-        1 => { for i in 0i32..TRACK_SONGS + 1 { if pop_song(i).has(x, y) { return SG_SONGS + i } } }
+        1 => { for i in 0i32..TRACK_SONGS + 1 { if pop_song(i).has(x, y) { return SG_SONGS + i } }
+            return p.mine_over(x, y)
+        }
         2 => { return p.share_over(x, y) }
         3 => { return p.shelf_over(x, y) }
         _ => {}
@@ -796,10 +799,15 @@ fn Panel.pop_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {
 fn Panel.pop_press(mut p: Panel, i: i32) {
     if p.tk.pop == 2 { return p.share_press(i) }
     if p.tk.pop == 3 { return p.shelf_press(i) }
-    if p.tk.pop == 1 && i >= SG_SONGS {
+    if p.tk.pop == 1 && i >= SG_NAMING { return p.mine_press(i) }
+    if p.tk.pop == 1 && i >= SG_SONGS && i <= SG_SONGS + TRACK_SONGS {
+        if p.book.typing == TYPE_SONG { p.stop_typing() }
+        p.mine_leave()
         let n = i - SG_SONGS
         p.track_spare()
         p.track_load(if n == TRACK_SONGS { -1 } else { n })
+        p.tk.mine.at = 0
+        p.tk.mine.same = 0
         p.tk.pop = 0
         p.view_shut()
         p.view_open()
@@ -811,10 +819,11 @@ fn Panel.draw_pop(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
     if p.tk.pop == 2 { return p.draw_share(mut fb, c, q, tele) }
     if p.tk.pop == 3 { return p.draw_shelf(mut fb, c, q, tele) }
     if p.tk.pop != 1 { return }
-    let h = (TRACK_SONGS + 1).to_f32() * 34.0 + 13.0
-    soft_box(mut fb, c, 60.0, 90.0, 316.0, h, 14.0, 12.0, q.shadow, 0.22)
-    fill_box(mut fb, c, 60.0, 84.0, 316.0, h, 14.0, q.card, 1.0)
-    let now = p.track_song()
+    let wide = (TRACK_SONGS + 1).to_f32() * 34.0 + if p.mine_pages() > 1 { 43.0 } else { 15.0 }
+    soft_box(mut fb, c, 60.0, 90.0, 640.0, wide,  14.0, 12.0, q.shadow, 0.22)
+    fill_box(mut fb, c, 60.0, 84.0, 640.0, wide, 14.0, q.card, 1.0)
+    p.draw_mine(mut fb, c, q)
+    let now = if p.tk.mine.at > 0 { -1 } else { p.track_song() }
     for n in 0i32..TRACK_SONGS + 1 {
         let s = pop_song(n)
         let on = n == now

@@ -1,0 +1,396 @@
+/// The songs of your own. They are in the book with your sounds, each packed like the file a friend
+/// gets, and nothing that comes in ever takes the place of one.
+namespace drip;
+
+const MINE_SONGS: i32 = 48
+const MINE_ROOM: u64 = 524288
+const MINE_ROWS: i32 = 6
+
+const SG_NAMING: i32 = 30
+const SG_KEEP: i32 = 31
+const SG_BACK: i32 = 32
+const SG_ON: i32 = 33
+const SG_OWN: i32 = 40
+const SG_DROP: i32 = 50
+
+@repr(C)
+struct Mine {
+    count: i32,
+    /// The one that is open, from 1, or 0. `spare` is the same for the song that undo brings back.
+    at: i32,
+    spare: i32,
+    /// Whether it is kept as it is now.
+    same: i32,
+    page: i32,
+    /// The one that asks whether it may go, from 1, and until when.
+    sure: i32,
+    sure_until: f32,
+    full: i32,
+    /// The book just came back from the host, and the open song may be another one.
+    unsure: i32,
+    from: [u32; 49],
+    bytes: [u8; 524288],
+}
+
+fn Panel.mine_bytes(p: Panel, i: i32) -> (u64, u64) { (p.tk.mine.from[i.to_u64()].to_u64(), p.tk.mine.from[i.to_u64() + 1].to_u64()) }
+
+fn Panel.mine_clear(mut p: Panel) {
+    p.tk.mine.count = 0
+    p.tk.mine.at = 0
+    p.tk.mine.spare = 0
+    p.tk.mine.same = 0
+    p.tk.mine.page = 0
+    p.tk.mine.from[0] = 0u32
+}
+
+/// The name in a packed song.
+fn song_named(b: [u8]) -> Label {
+    let l = label()
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { break }
+        at = to
+        if tag != SF_NAME { continue }
+        for i in from..std.num.min(to, from + 12) {
+            let c = letter(b[i].to_i32())
+            l.letter(if c == 0u8 { 32u8 } else { c })
+        }
+        break
+    }
+    while l.n > 0 && l.b[l.n - 1] == 32u8 { l.n -= 1 }
+    if l.n == 0 { words("my song") } else { l }
+}
+
+fn Panel.mine_name(p: Panel, i: i32) -> Label {
+    let (from, to) = p.mine_bytes(i)
+    song_named(p.tk.mine.bytes[from..to])
+}
+
+/// Which of yours these bytes are, or -1.
+fn Panel.mine_find(p: Panel, b: [u8]) -> i32 {
+    for i in 0..p.tk.mine.count {
+        let (from, to) = p.mine_bytes(i)
+        if same_bytes(p.tk.mine.bytes[from..to], b) { return i }
+    }
+    -1
+}
+
+/// Puts a packed song last. Returns where it is, or -1 when there is no room. One that is there already stays.
+fn Panel.mine_add(mut p: Panel, b: [u8]) -> i32 {
+    let there = p.mine_find(b)
+    if there >= 0 { return there }
+    let n = p.tk.mine.count
+    let at = p.tk.mine.from[n.to_u64()].to_u64()
+    if n >= MINE_SONGS || b.len() > SONG_LIMIT || at + b.len() > MINE_ROOM { return -1 }
+    for i in 0..b.len() { p.tk.mine.bytes[at + i] = b[i] }
+    p.tk.mine.count = n + 1
+    p.tk.mine.from[n.to_u64() + 1] = (at + b.len()).to_u32()
+    n
+}
+
+fn after_drop(at: i32, i: i32) -> i32 { if at == i + 1 { 0 } else if at > i + 1 { at - 1 } else { at } }
+
+fn Panel.mine_drop(mut p: Panel, i: i32) {
+    let (from, to) = p.mine_bytes(i)
+    let end = p.tk.mine.from[p.tk.mine.count.to_u64()].to_u64()
+    for k in to..end { p.tk.mine.bytes[from + k - to] = p.tk.mine.bytes[k] }
+    for k in i..p.tk.mine.count { p.tk.mine.from[k.to_u64()] = if k == i { from.to_u32() } else { p.tk.mine.from[k.to_u64() + 1] - (to - from).to_u32() } }
+    p.tk.mine.count -= 1
+    p.tk.mine.at = after_drop(p.tk.mine.at, i)
+    p.tk.mine.spare = after_drop(p.tk.mine.spare, i)
+}
+
+/// Another version of one of yours, in its place. Returns false when there is no room, and then the old one stays.
+fn Panel.mine_write(mut p: Panel, i: i32, b: [u8]) -> bool {
+    let (from, to) = p.mine_bytes(i)
+    let end = p.tk.mine.from[p.tk.mine.count.to_u64()].to_u64()
+    let long = b.len()
+    if long > SONG_LIMIT || end - (to - from) + long > MINE_ROOM { return false }
+    let size = to - from
+    if long > size { for k in 0..end - to { p.tk.mine.bytes[end - 1 - k + long - size] = p.tk.mine.bytes[end - 1 - k] } }
+    if long < size { for k in to..end { p.tk.mine.bytes[k + long - size] = p.tk.mine.bytes[k] } }
+    for k in 0..long { p.tk.mine.bytes[from + k] = b[k] }
+    for k in i + 1..p.tk.mine.count + 1 { p.tk.mine.from[k.to_u64()] = (p.tk.mine.from[k.to_u64()].to_u64() + long - size).to_u32() }
+    true
+}
+
+fn Panel.mine_taken(p: Panel, l: Label, skip: i32) -> bool {
+    for n in 0..TRACK_SONGS.to_u64() {
+        let w = words(TUNES[n].name)
+        w.n = std.num.min(w.n, 12)
+        if same_name(w, l) { return true }
+    }
+    for i in 0..p.tk.mine.count { if i != skip && same_name(p.mine_name(i), l) { return true } }
+    false
+}
+
+/// Gives the song that is open a name that none of the others has: moon, moon 2, moon 3.
+fn Panel.mine_call(mut p: Panel, skip: i32) {
+    let first = p.song_called()
+    first.n = std.num.min(first.n, 12)
+    let l = first
+    let n = 2i32
+    while p.mine_taken(l, skip) && n < 100 {
+        l = first
+        l.n = std.num.min(l.n, if n < 10 { 10 } else { 9 })
+        while l.n > 0 && l.b[l.n - 1] == 32u8 { l.n -= 1 }
+        l.letter(32u8)
+        l.number(n)
+        n += 1
+    }
+    if !same_name(l, p.track_named()) { p.track_title(l) }
+}
+
+/// Keeps the song that is open: in its place if it is one of yours, and else as a new one.
+fn Panel.mine_keep(mut p: Panel) -> bool {
+    let at = p.tk.mine.at - 1
+    p.mine_call(at)
+    let b: [u8; 60000] = [0u8; 60000]
+    let size = p.song_give(mut b)
+    p.tk.mine.full = 0
+    let ok = size <= SONG_LIMIT
+    if ok && at >= 0 {
+        let (from, to) = p.mine_bytes(at)
+        if same_bytes(p.tk.mine.bytes[from..to], b[0..size]) {
+            p.tk.mine.same = 1
+            return true
+        }
+        ok = p.mine_write(at, b[0..size])
+    } else if ok {
+        at = p.mine_add(b[0..size])
+        ok = at >= 0
+    }
+    if ok {
+        p.tk.mine.at = at + 1
+        p.tk.mine.same = 1
+        p.changed()
+    } else { p.tk.mine.full = 1 }
+    p.stale = 1
+    ok
+}
+
+/// Before another song opens, what you did to one of yours is kept.
+fn Panel.mine_leave(mut p: Panel) { if p.tk.mine.at > 0 { let _ = p.mine_keep() } }
+
+/// Looks whether the open song is one of yours and as it was kept.
+fn Panel.mine_look(mut p: Panel) {
+    let b: [u8; 60000] = [0u8; 60000]
+    let size = p.song_give(mut b)
+    if size > SONG_LIMIT { return }
+    let i = p.mine_find(b[0..size])
+    if i >= 0 && p.tk.mine.at == 0 { p.tk.mine.at = i + 1 }
+    p.tk.mine.same = if i >= 0 && p.tk.mine.at == i + 1 { 1 } else { 0 }
+}
+
+fn Panel.mine_open(mut p: Panel, i: i32) -> bool {
+    if i >= p.tk.mine.count { return false }
+    let (from, to) = p.mine_bytes(i)
+    let b: [u8; 60000] = [0u8; 60000]
+    let size = to - from
+    for k in 0..size { b[k] = p.tk.mine.bytes[from + k] }
+    if !p.song_take(b[0..size]) { return false }
+    p.tk.mine.at = i + 1
+    p.tk.mine.same = 1
+    p.changed()
+    true
+}
+
+// ---- in the book
+
+fn Panel.ink_mine(p: Panel, mut out: [u8], mut at: u64) {
+    for i in 0..p.tk.mine.count {
+        let (from, to) = p.mine_bytes(i)
+        ink_field(mut out, mut at, if p.tk.mine.at == i + 1 { A_OPEN } else { A_SONG }, to - from)
+        if at + to - from <= out.len() { for k in from..to { out[at + k - from] = p.tk.mine.bytes[k] } }
+        at += to - from
+    }
+}
+
+/// Reads all songs of a file that is whole, next to those you have. With `home` the one that was open
+/// is open again, if it is still that one. Returns how many came.
+fn Panel.read_mine(mut p: Panel, b: [u8], home: bool) -> i32 {
+    let came = 0i32
+    if home { p.tk.mine.unsure = 1 }
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { break }
+        at = to
+        if (tag != A_SONG && tag != A_OPEN) || !p.read_song(b[from..to], false) { continue }
+        let count = p.tk.mine.count
+        let i = p.mine_add(b[from..to])
+        if i >= count { came += 1 }
+        if home && tag == A_OPEN && i >= 0 { p.tk.mine.at = i + 1 }
+    }
+    came
+}
+
+/// The host puts back the song after the book or before it, so this is asked when it matters.
+fn Panel.mine_check(mut p: Panel) {
+    if p.tk.mine.unsure == 0 { return }
+    p.tk.mine.unsure = 0
+    if p.tk.mine.at > 0 && !same_name(p.mine_name(p.tk.mine.at - 1), p.song_called()) { p.tk.mine.at = 0 }
+}
+
+fn mine_in(b: [u8], song: [u8]) -> bool {
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { return false }
+        at = to
+        if (tag == A_SONG || tag == A_OPEN) && same_bytes(b[from..to], song) { return true }
+    }
+    false
+}
+
+/// Another drip wrote the book: what it added comes in, and what it took out goes. The one you have open stays.
+fn Panel.merge_mine(mut p: Panel, base: [u8], theirs: [u8]) {
+    let i = 0i32
+    while i < p.tk.mine.count {
+        let (from, to) = p.mine_bytes(i)
+        let gone = p.tk.mine.at != i + 1 && mine_in(base, p.tk.mine.bytes[from..to]) && !mine_in(theirs, p.tk.mine.bytes[from..to])
+        if gone { p.mine_drop(i) } else { i += 1 }
+    }
+    let at = 6u64
+    while at < theirs.len() {
+        let (tag, from, to) = read_field(theirs, at)
+        if tag < 0 { break }
+        at = to
+        if (tag == A_SONG || tag == A_OPEN) && !mine_in(base, theirs[from..to]) && p.read_song(theirs[from..to], false) { p.mine_add(theirs[from..to]) }
+    }
+}
+
+// ---- the list
+
+const MINE_X: f32 = 392.0
+
+fn mine_row(i: i32) -> Place { at_spot(MINE_X, 130.0 + i.to_f32() * 34.0, 300.0, 31.0) }
+
+fn mine_bin(i: i32) -> Place { at_spot(MINE_X + 262.0, 130.0 + i.to_f32() * 34.0, 38.0, 31.0) }
+
+fn Panel.mine_pages(p: Panel) -> i32 { std.num.max((p.tk.mine.count + MINE_ROWS - 1) / MINE_ROWS, 1) }
+
+fn Panel.mine_over(p: Panel, x: f32, y: f32) -> i32 {
+    if at_spot(MINE_X, 92.0, 196.0, 32.0).has(x, y) { return SG_NAMING }
+    if at_spot(MINE_X + 202.0, 92.0, 98.0, 32.0).has(x, y) { return SG_KEEP }
+    if p.mine_pages() > 1 {
+        if at_spot(MINE_X + 88.0, 334.0, 40.0, 30.0).has(x, y) { return SG_BACK }
+        if at_spot(MINE_X + 172.0, 334.0, 40.0, 30.0).has(x, y) { return SG_ON }
+    }
+    for i in 0i32..MINE_ROWS {
+        if p.tk.mine.page * MINE_ROWS + i >= p.tk.mine.count { break }
+        if mine_bin(i).has(x, y) { return SG_DROP + i }
+        if mine_row(i).has(x, y) { return SG_OWN + i }
+    }
+    0
+}
+
+/// The list of songs comes up.
+fn Panel.mine_show(mut p: Panel) {
+    p.tk.pop = 1
+    p.tk.mine.sure = 0
+    p.tk.mine.full = 0
+    p.mine_check()
+    p.mine_look()
+    if p.tk.mine.at > 0 { p.tk.mine.page = (p.tk.mine.at - 1) / MINE_ROWS }
+    p.tk.mine.page = std.num.clamp(p.tk.mine.page, 0, p.mine_pages() - 1)
+}
+
+fn Panel.mine_press(mut p: Panel, i: i32) {
+    p.stale = 1
+    let typing = p.book.typing == TYPE_SONG
+    if typing { p.stop_typing() }
+    let sure = p.tk.mine.sure
+    p.tk.mine.sure = 0
+    if i == SG_NAMING && !typing {
+        p.track_step()
+        p.book.typing = TYPE_SONG
+    }
+    if i == SG_KEEP { if p.mine_keep() { p.tk.mine.page = (p.tk.mine.at - 1) / MINE_ROWS } }
+    if i == SG_BACK || i == SG_ON { p.tk.mine.page = (p.tk.mine.page + (if i == SG_ON { 1 } else { -1 }) + p.mine_pages()) % p.mine_pages() }
+    if i >= SG_OWN && i < SG_OWN + MINE_ROWS {
+        let n = p.tk.mine.page * MINE_ROWS + i - SG_OWN
+        if n != p.tk.mine.at - 1 && !p.mine_open(n) { return }
+        p.tk.pop = 0
+        p.track_start(0, 0)
+    }
+    if i >= SG_DROP && i < SG_DROP + MINE_ROWS {
+        let n = p.tk.mine.page * MINE_ROWS + i - SG_DROP
+        if n >= p.tk.mine.count { return }
+        if sure != n + 1 {
+            p.tk.mine.sure = n + 1
+            p.tk.mine.sure_until = p.time + 3.0
+            return
+        }
+        p.mine_drop(n)
+        p.tk.mine.same = 0
+        p.tk.mine.page = std.num.min(p.tk.mine.page, p.mine_pages() - 1)
+        p.changed()
+    }
+}
+
+fn Panel.mine_naming(p: Panel) -> bool { p.book.typing == TYPE_SONG && p.open == TRACKER && p.tk.pop == 1 }
+
+fn Panel.mine_frame(mut p: Panel) {
+    if p.tk.mine.sure > 0 && p.time > p.tk.mine.sure_until {
+        p.tk.mine.sure = 0
+        p.stale = 1
+    }
+}
+
+fn Panel.draw_mine(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let over = p.tk.over
+    line(mut fb, c, 380.0, 98.0, 380.0, 322.0, 1.2, q.cells[1], 1.0)
+    let naming = p.mine_naming()
+    if naming || over == SG_NAMING { fill_box(mut fb, c, MINE_X, 92.0, 196.0, 32.0, 9.0, q.cells[if naming { 0u64 } else { 1u64 }], 1.0) }
+    let name = if naming { p.track_named() } else { p.song_called() }
+    name.draw(mut fb, c, MINE_X + 10.0, 112.6, 11.0, 2.5, q.ink, 1.0)
+    if naming { fill_box(mut fb, c, MINE_X + 13.0 + name.width(11.0), 99.0, 2.0, 18.0, 1.0, q.ink, 1.0) } else { share_pencil(mut fb, c, MINE_X + 178.0, 108.0, if over == SG_NAMING { q.ink } else { q.soft }) }
+    // the key: full while there is something to keep
+    let kept = p.tk.mine.same == 1 && p.tk.mine.at > 0
+    let k = at_spot(MINE_X + 202.0, 92.0, 98.0, 32.0)
+    fill_box(mut fb, c, k.x, k.y, k.w, k.h, 10.0, if kept { q.cells[1] } else if over == SG_KEEP { mix(q.ink, q.bg, 0.16) } else { q.ink }, 1.0)
+    let ink = if kept { q.ink } else { q.bg }
+    text_mid(mut fb, c, if p.tk.mine.full == 1 { "no room" } else if kept { "kept" } else { "keep it" }, k.x + k.w * 0.5, k.y + 20.2, 9.6, 2.3, ink, 1.0)
+    if p.tk.mine.count == 0 {
+        text_mid(mut fb, c, "your own songs will be here", MINE_X + 150.0, 224.0, 8.0, 1.8, q.soft, 1.0)
+        return
+    }
+    for i in 0i32..MINE_ROWS {
+        let n = p.tk.mine.page * MINE_ROWS + i
+        if n >= p.tk.mine.count { break }
+        let s = mine_row(i)
+        let on = n == p.tk.mine.at - 1
+        let bin = over == SG_DROP + i
+        if on || bin || over == SG_OWN + i { fill_box(mut fb, c, s.x, s.y, s.w, s.h, 9.0, if on { q.ink } else { q.cells[0] }, 1.0) }
+        let ink = if on { q.bg } else { q.ink }
+        fill_circle(mut fb, c, s.x + 14.0, s.y + 15.5, 4.4, q.tones[n.to_u64() % 4], 1.0)
+        let l = p.mine_name(n)
+        l.draw(mut fb, c, s.x + 28.0, s.y + 19.4, 9.6, 2.2, ink, 1.0)
+        if p.tk.mine.sure == n + 1 {
+            text_end(mut fb, c, "away with it?", s.x + s.w - 12.0, s.y + 19.0, 7.6, 1.8, ink, 1.0)
+            continue
+        }
+        let x = s.x + s.w - 19.0
+        let y = s.y + 15.5
+        let a = if bin { 1.0f32 } else { 0.45 }
+        line(mut fb, c, x - 3.6, y - 3.6, x + 3.6, y + 3.6, 1.6, ink, a)
+        line(mut fb, c, x - 3.6, y + 3.6, x + 3.6, y - 3.6, 1.6, ink, a)
+    }
+    let pages = p.mine_pages()
+    if pages > 1 {
+        for side in 0..2 {
+            let d = if side == 0 { -1.0f32 } else { 1.0 }
+            let x = MINE_X + 150.0 + d * 42.0
+            let lit = over == (if side == 0 { SG_BACK } else { SG_ON })
+            line(mut fb, c, x - d * 3.0, 343.0, x + d * 3.0, 349.0, 2.2, if lit { q.ink } else { q.soft }, 1.0)
+            line(mut fb, c, x - d * 3.0, 355.0, x + d * 3.0, 349.0, 2.2, if lit { q.ink } else { q.soft }, 1.0)
+        }
+        let l = label()
+        l.number(p.tk.mine.page + 1)
+        l.add(" / ")
+        l.number(pages)
+        l.draw(mut fb, c, MINE_X + 150.0 - l.width(8.0) * 0.5, 352.0, 8.0, 1.8, q.soft, 1.0)
+    }
+}

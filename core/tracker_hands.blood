@@ -53,6 +53,7 @@ pub struct TkPage {
     stage: Stage,
     mix: Strips,
     share: Share,
+    mine: Mine,
     shelf: Shelf,
     /// What was here before a whole song came: 1 when it can come back, and 2 when the song can.
     spare_on: i32,
@@ -155,6 +156,7 @@ fn Panel.track_spare(mut p: Panel) {
     p.tk.spare_row = p.params
     for i in 0..D_PATTERN { p.tk.spare_deep[i] = p.deep[i] }
     p.tk.spare_on = 1
+    p.tk.mine.spare = p.tk.mine.at
 }
 
 /// The song that was here before comes back, and the one that is here waits.
@@ -183,6 +185,10 @@ fn Panel.track_swap(mut p: Panel) {
     }
     p.focus = -1
     p.tk.spare_on = 3 - on
+    let at = p.tk.mine.at
+    p.tk.mine.at = p.tk.mine.spare
+    p.tk.mine.spare = at
+    p.tk.mine.same = 0
     p.tk.undo_at = 0
     p.tk.undo_count = 0
     p.track_home()

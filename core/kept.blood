@@ -6,6 +6,9 @@ const KEPT_MAX: i32 = 64
 const KEPT_NAME: u64 = 20
 /// The next kind of field in a file, after the patterns.
 const A_KEPT: i32 = 4
+/// A song of your own, and the one of them that is open.
+const A_SONG: i32 = 5
+const A_OPEN: i32 = 6
 
 // where a block on the shelf is from, as a number: a groove, a melody, one of yours, a groove of yours, or a song
 const FROM_TUNE: i32 = 100

@@ -179,6 +179,7 @@ fn Panel.type_song(mut p: Panel, code: i32) {
         l.n += 1
     }
     for i in 0..4 { p.track_set(TK_NAME + i, title_part(l, i)) }
+    p.tk.mine.same = 0
     p.stale = 1
 }
 

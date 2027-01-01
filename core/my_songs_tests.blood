@@ -1,0 +1,133 @@
+/// Tests for the songs of your own.
+namespace drip;
+
+test "your songs are kept, and a friend's never takes their place" { provide { std.Unsafe } { provide { Room } { with_panel(77, 0u64) } } }
+test "your songs come back with the book, and two drips share them" { provide { std.Unsafe } { provide { Room } { with_panel(78, 0u64) } } }
+test "the list of songs holds up under any tap" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(79, seed) } } }
+
+fn note_in(mut p: Panel, row: i32) { p.track_put(spot_id(0, row, 4), spot_value(Jot { note: 50, vol: 0, fx: 0, num: 0 })) }
+
+fn mine_called(p: Panel, i: i32, s: view str) -> bool { same_name(p.mine_name(i), words(s)) }
+
+fn mine_keeps(mut p: Panel) {
+    let out: [u8; 60000] = [0u8; 60000]
+    open_track(mut p)
+    p.track_load(-1)
+    note_in(mut p, 3)
+    p.track_title(words("moon"))
+    assert p.mine_keep() && p.tk.mine.count == 1 && mine_called(p, 0, "moon")
+    let first = song_sum(p)
+    // again with nothing new, and then with a change: still one
+    assert p.mine_keep() && p.tk.mine.count == 1
+    note_in(mut p, 9)
+    assert p.mine_keep() && p.tk.mine.count == 1
+    let second = song_sum(p)
+    assert second != first
+    // a friend's song of the same name, which comes while yours has a change that isn't kept
+    let size = p.song_give(mut out)
+    note_in(mut p, 12)
+    let third = song_sum(p)
+    assert p.take_file(out[0..size]) == 1
+    count_events(mut p, 0)
+    assert song_sum(p) == second && p.tk.mine.count == 1 && p.tk.mine.at == 0
+    note_in(mut p, 20)
+    assert p.mine_keep() && p.tk.mine.count == 2 && mine_called(p, 1, "moon 2") && mine_called(p, 0, "moon")
+    // yours has what you did last
+    assert p.mine_open(0) && song_sum(p) == third && p.tk.mine.at == 1
+    count_events(mut p, 0)
+    // undo goes back to the friend's, and what is kept then is the friend's
+    p.track_undo()
+    assert p.tk.mine.at == 2
+    p.track_redo()
+    assert p.tk.mine.at == 1 && song_sum(p) == third
+    // a new name is the same song, and one of drip's own names is never taken
+    p.track_title(words("paper moonli"))
+    assert p.mine_keep() && p.tk.mine.count == 2 && mine_called(p, 0, "paper moon 2")
+    assert p.mine_open(1)
+    assert p.mine_open(0) && song_sum(p) != third
+    // the first goes, the second stays whole
+    p.mine_drop(0)
+    assert p.tk.mine.count == 1 && p.tk.mine.at == 0 && mine_called(p, 0, "moon 2") && p.mine_open(0)
+    count_events(mut p, 0)
+    // it can't be filled past its end
+    for i in 0i32..MINE_SONGS + 3 {
+        p.track_load(-1)
+        p.tk.mine.at = 0
+        note_in(mut p, i % 64)
+        let fits = p.tk.mine.count < MINE_SONGS
+        assert p.mine_keep() == fits
+        count_events(mut p, 0)
+    }
+    assert p.tk.mine.count == MINE_SONGS
+    for i in 0..p.tk.mine.count { assert p.mine_open(i) }
+}
+
+fn mine_books(mut p: Panel) {
+    let base: [u8; 90000] = [0u8; 90000]
+    let theirs: [u8; 90000] = [0u8; 90000]
+    open_track(mut p)
+    for n in 0i32..3 {
+        p.track_load(n)
+        p.tk.mine.at = 0
+        assert p.mine_keep()
+    }
+    let sum = song_sum(p)
+    let a = p.sounds_file(F_BOOK, mut base).to_u64()
+    assert a < 90000
+    // a start from nothing
+    p.mine_clear()
+    assert p.restore_book(base[0..a]) >= 0 && p.tk.mine.count == 3 && p.tk.mine.at == 3
+    p.mine_check()
+    assert p.tk.mine.at == 3
+    assert p.mine_open(0) && p.mine_open(2) && song_sum(p) == sum
+    // opening a friend's whole book adds and takes nothing
+    assert p.take_file(base[0..a]) >= 0 && p.tk.mine.count == 3
+    // another drip took one out and made one
+    p.mine_drop(1)
+    p.track_load(4)
+    p.tk.mine.at = 0
+    assert p.mine_keep()
+    let b = p.sounds_file(F_BOOK, mut theirs).to_u64()
+    assert p.restore_book(base[0..a]) >= 0
+    p.track_load(5)
+    p.tk.mine.at = 0
+    assert p.mine_keep() && p.tk.mine.count == 4
+    assert p.merge_book(base[0..a], theirs[0..b]) == 0 && p.tk.mine.count == 4
+    // one that is open stays even if it went there
+    assert p.mine_open(0)
+    p.mine_drop(1)
+    let open = p.mine_name(0)
+    let c = p.sounds_file(F_BOOK, mut base).to_u64()
+    p.tk.mine.count = 1
+    let none: [u8; 6] = [0u8; 6]
+    for i in 0..6 { none[i] = base[i] }
+    assert p.merge_book(base[0..c], none) == 0 && p.tk.mine.count == 1 && same_name(p.mine_name(0), open)
+    let _ = count_events(mut p, 0)
+}
+
+fn mine_taps(mut p: Panel, seed: u64) {
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    open_track(mut p)
+    for n in 0i32..9 {
+        p.track_load(n % 6)
+        p.tk.mine.at = 0
+        assert p.mine_keep()
+    }
+    for i in 0..400 {
+        if p.tk.pop != 1 { p.mine_show() }
+        let what = (next(mut s) % 62).to_i32()
+        if p.tk.mine.count < 4 { p.mine_keep() }
+        p.pop_press(if what < SG_SONGS { SG_KEEP } else { what })
+        if p.book.typing > 0 { p.sounds_type(97 + (next(mut s) % 26).to_i32()) }
+        p.time += 0.2
+        p.mine_frame()
+        let end = 0u64
+        for n in 0..p.tk.mine.count {
+            let (from, to) = p.mine_bytes(n)
+            assert from == end && to > from && p.read_song(p.tk.mine.bytes[from..to], false)
+            end = to
+        }
+        assert p.tk.mine.at <= p.tk.mine.count && p.tk.mine.page < p.mine_pages()
+        let _ = count_events(mut p, 0)
+    }
+}
