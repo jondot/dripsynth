@@ -336,6 +336,8 @@ pub struct Seat {
     /// The echo and space its sound asks for.
     echo: f32,
     space: f32,
+    /// 1 while it plays the sound that is on the case.
+    mine: i32,
 }
 
 /// The instrument you play, and those that play along. In groove mode the first two play the bass and the
@@ -354,7 +356,7 @@ pub fn Crew.init(mut c: Crew, sr: f32) {
     c.lead.init(sr)
     for i in 0..TK_HANDS {
         c.hands[i].init(sr)
-        c.seats[i] = Seat { still: 1.0e9, loud: 0.0, trim: 1.0, gain: 1.0, side: 0.5, sides: [1.0; 2], sweep: 1.0, low: [0.0; 2], band: [0.0; 2], echo: 0.0, space: 0.0 }
+        c.seats[i] = Seat { still: 1.0e9, loud: 0.0, trim: 1.0, gain: 1.0, side: 0.5, sides: [1.0; 2], sweep: 1.0, low: [0.0; 2], band: [0.0; 2], echo: 0.0, space: 0.0, mine: 0 }
         c.hands[i].dress_band(FIRST_VOICES[if i == 0 { 1 } else { 2 }])
     }
 }
@@ -374,6 +376,24 @@ fn Engine.dress_band(mut e: Engine, slot: i32) {
     for i in 0..D_PATTERN { e.go_deep(i.to_i32(), deep[i]) }
 }
 
+/// Gives a track the sound that is on the case. A track that has its own echo or space keeps it.
+fn Crew.mirror(mut c: Crew, k: u64) {
+    for i in 0..P_COUNT {
+        let v = match i {
+            P_PLAY | P_ARP | P_CHORD | P_KIT => 0.0
+            P_ECHO => if c.lead.deep[TK_ECHO + DRUM_TRACKS + k] > 0.0 { c.lead.deep[TK_ECHO + DRUM_TRACKS + k] } else { c.lead.target[i] }
+            P_SPACE => if c.lead.deep[TK_SPACE + DRUM_TRACKS + k] > 0.0 { c.lead.deep[TK_SPACE + DRUM_TRACKS + k] } else { c.lead.target[i] }
+            _ => c.lead.target[i]
+        }
+        if c.hands[k].target[i] != v { c.hands[k].set(i.to_i32(), v) }
+    }
+    for i in 0..D_PATTERN { if deep_of_sound(i) && c.hands[k].deep[i] != c.lead.deep[i] { c.hands[k].go_deep(i.to_i32(), c.lead.deep[i]) } }
+    c.seats[k].echo = c.lead.target[P_ECHO]
+    c.seats[k].space = c.lead.target[P_SPACE]
+    let slot = choice(c.lead.target[P_PRESET], SOUND_SLOTS)
+    c.seats[k].trim = if slot < PRESET_COUNT { band_trim(Q_CHORDS, slot) } else { 1.0 }
+}
+
 /// How loud an instrument that plays along should be.
 fn Crew.seat_loud(c: Crew, k: u64) -> f32 {
     let v = if tracking(c.lead.deep) { c.lead.deep[TK_LEVEL + DRUM_TRACKS + k] / 0.7 } else if k < 2 { c.lead.deep[G_LOUD + 1 + k] / 0.7 } else { 0.0 }
@@ -387,12 +407,18 @@ fn Crew.obey(mut c: Crew, k: u64, q: Cue) {
         Q_SWEEP => { c.seats[k].sweep = q.vel }
         Q_SIDE => { c.seats[k].side = q.vel }
         Q_ECHO => c.hands[k].set(P_ECHO.to_i32(), if q.vel > 0.0 { q.vel } else { c.seats[k].echo })
+        Q_MINE => {
+            c.seats[k].mine = 1
+            c.seats[k].still = 0.0
+            c.mirror(k)
+        }
         Q_SPACE => c.hands[k].set(P_SPACE.to_i32(), if q.vel > 0.0 { q.vel } else { c.seats[k].space })
         _ => {
             c.seats[k].still = 0.0
             if q.vel > 0.0 { return c.hands[k].note_on(q.what, q.vel) }
             if q.vel == 0.0 { return c.hands[k].note_off(q.what) }
             let who = if tracking(c.lead.deep) { if sound_family(q.what) == 0 { Q_BASS } else { Q_CHORDS } } else { k.to_i32() }
+            c.seats[k].mine = 0
             c.seats[k].trim = band_trim(who, q.what)
             c.hands[k].dress_band(q.what)
             c.seats[k].echo = c.hands[k].target[P_ECHO]
@@ -489,6 +515,7 @@ pub fn Crew.render_all(mut c: Crew, mut left: [f32], mut right: [f32], side: [f3
         c.lead.band.frame = 0u32
         return
     }
+    if tracking(c.lead.deep) { for k in 0..TK_HANDS { if c.seats[k].mine == 1 { c.mirror(k) } } }
     let cue = [0u64; 5]
     let kicks = 0u64
     let pump = (if tracking(c.lead.deep) { c.lead.deep[TK_PUMP] } else { c.lead.deep[G_PUMP] }) * 0.75

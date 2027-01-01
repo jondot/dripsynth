@@ -1,0 +1,162 @@
+/// Tests for the tracker: its songs, its sheet and what you write on it.
+namespace drip
+
+test "every song of the tracker is whole" {
+    for n in 0..TRACK_SONGS.to_u64() {
+        let s = TUNES[n]
+        assert s.bpm >= 60 && s.bpm <= 180 && s.order.len() > 3 && s.order.len() <= 32
+        assert s.pages.len() % 2 == 0 && s.pages.len() / 2 <= TRACK_PATTERNS * TRACKS
+        for o in 0..n { assert TUNES[o].name != s.name }
+    }
+}
+
+test "a cell keeps all that it has" {
+    for note in 0i32..128 { for vol in 0i32..16 { for fx in 0i32..16 {
+        let num = (note * 7 + vol * 31 + fx * 11) % 256
+        let s = spot_from(spot_value(Jot { note: note, vol: vol, fx: fx, num: num }))
+        assert s.note == note && s.vol == vol && s.fx == fx && s.num == num
+    } } }
+}
+
+test "a chord that is played becomes one note with its chord" {
+    for shape in 0i32..16 { for turn in 0i32..4 {
+        let out = [0i32; 4]
+        let n = shape_notes(50, shape << 4 | turn, mut out)
+        if n < 3 { continue }
+        let (root, num) = find_chord(out, n)
+        assert root > 0
+        let back = [0i32; 4]
+        assert shape_notes(root, num, mut back) == n
+        for i in 0..n {
+            let found = false
+            for k in 0..n { if back[k] == out[i] { found = true } }
+            assert found
+        }
+    } }
+}
+
+test "the sheet writes, turns, copies and takes back" { provide { std.Unsafe } { provide { Room } { with_panel(44, 0u64) } } }
+test "every song of the tracker loads, and the last one comes back" { provide { std.Unsafe } { provide { Room } { with_panel(45, 0u64) } } }
+test "wild hands do the tracker no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(46, seed) } } }
+
+fn open_track(mut p: Panel) {
+    click(mut p, 906.0, 81.0)
+    assert p.deep[TK_MODE] >= 0.5
+    click(mut p, 1118.0, 510.0)
+    assert p.open == TRACKER
+}
+
+fn tap_track(mut p: Panel, i: i32) {
+    let (x, y) = spot_middle(track_place(i))
+    click(mut p, x, y)
+}
+
+/// The engine tells that a note was played while the song stands still.
+fn hear_note(mut p: Panel, mut tele: [f32; 480], note: i32, level: i32) {
+    p.time += 0.5
+    p.track_watch(tele, 0.01)
+    let n = tele[T_BAND + 12].to_i32()
+    tele[T_BAND + 13 + (n % 8).to_u64()] = (note + 2 | level << 7).to_f32()
+    tele[T_BAND + 12] = (n + 1).to_f32()
+    p.track_watch(tele, 0.01)
+}
+
+fn track_writes(mut p: Panel) {
+    open_track(mut p)
+    tap_track(mut p, TI_SONG)
+    tap_track(mut p, TI_SONGS + TRACK_SONGS)
+    assert p.deep[TK_REC] >= 0.5 && order_len(p.deep) == 1
+    for i in TK_CELL..DEEP { assert p.deep[i] == 0.0 }
+    // a press on the grid, then three notes: each goes on a row
+    click(mut p, TG_X + 4.0 * TG_W + 12.0, TG_Y + 5.0)
+    assert p.tk.track == 4 && p.tk.row == 0 && p.tk.col == 0
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    let notes: [i32; 3] = [60, 64, 67]
+    for i in 0..3 { hear_note(mut p, mut tele, notes[i], 13) }
+    assert p.tk.row == 3
+    for i in 0..3 { assert spot_at(p.deep, 0, i.to_i32(), 4).note == notes[i] + 2 }
+    // one step back for each of them, and forth again
+    tap_track(mut p, TI_UNDO)
+    assert spot_at(p.deep, 0, 2, 4).note == 0 && spot_at(p.deep, 0, 1, 4).note == 66
+    tap_track(mut p, TI_REDO)
+    assert spot_at(p.deep, 0, 2, 4).note == 69
+    // the keys of the computer: up, an effect and its number, and away with it
+    p.track_look(1)
+    p.tk.col = 2
+    assert p.track_type(97) == 1
+    assert p.track_type(51) == 1 && p.track_type(99) == 1
+    let s = spot_at(p.deep, 0, 1, 4)
+    assert s.fx == FX_ARP && s.num == 60 && s.note == 66
+    // mark two rows, copy them and put them further down
+    p.track_look(0)
+    p.tk.mark_row = 1
+    p.tk.mark_track = 4
+    p.tk.marked = 1
+    tap_track(mut p, TI_COPY)
+    p.tk.marked = 0
+    p.track_look(8)
+    tap_track(mut p, TI_PASTE)
+    assert spot_at(p.deep, 0, 8, 4).note == 62 && spot_at(p.deep, 0, 9, 4).fx == FX_ARP
+    tap_track(mut p, TI_UNDO)
+    assert spot_at(p.deep, 0, 8, 4).note == 0 && spot_at(p.deep, 0, 9, 4).fx == 0
+    // a twin of the pattern has the same in it, and the song gets longer
+    tap_track(mut p, TI_CLONE)
+    assert order_len(p.deep) == 2 && p.tk.page == 1 && spot_at(p.deep, 1, 0, 4).note == 62
+    tap_track(mut p, TI_OUT)
+    assert order_len(p.deep) == 1
+    // other ways to play turn the tracker off, and it keeps what is in it
+    tap_track(mut p, TI_CLOSE)
+    assert p.open == 0
+    click(mut p, 837.0, 81.0)
+    assert p.deep[TK_MODE] < 0.5 && grooving(p.deep)
+    click(mut p, 906.0, 81.0)
+    assert p.deep[TK_MODE] >= 0.5 && !grooving(p.deep) && spot_at(p.deep, 0, 0, 4).note == 62
+}
+
+fn track_songs_load(mut p: Panel) {
+    open_track(mut p)
+    for n in 0i32..TRACK_SONGS {
+        tap_track(mut p, TI_SONG)
+        tap_track(mut p, TI_SONGS + n)
+        assert p.track_song() == n && p.track_going()
+        assert ((60.0 + p.params[P_BPM] * 120.0) - TUNES[n.to_u64()].bpm.to_f32()).abs() < 0.01
+        assert order_len(p.deep) == TUNES[n.to_u64()].order.len().to_i32()
+        for i in 0i32..order_len(p.deep) {
+            let full = 0i32
+            for r in 0i32..track_rows(p.deep, p.page_at(i)) { for t in 0..TRACKS { if spot_at(p.deep, p.page_at(i), r, t).note > 1 { full += 1 } } }
+            assert full > 0
+        }
+    }
+    tap_track(mut p, TI_UNDO)
+    assert p.track_song() == TRACK_SONGS - 2
+    tap_track(mut p, TI_REDO)
+    assert p.track_song() == TRACK_SONGS - 1
+}
+
+fn track_wild(mut p: Panel, seed: u64) {
+    open_track(mut p)
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    let tele = [0.0f32; 480]
+    for i in 0..500 {
+        let x = 30.0 + (next(mut s) % 1140).to_f32()
+        let y = 40.0 + (next(mut s) % 520).to_f32()
+        p.pointer((next(mut s) % 5).to_i32(), x, y, (next(mut s) % 9).to_f32() - 4.0, 0)
+        if i % 3 == 0 { p.track_type((next(mut s) % 128).to_i32()) }
+        if i % 5 == 0 { p.key((next(mut s) % 128).to_i32(), (next(mut s) % 2).to_i32()) }
+        tele[T_BAND] = 2.0
+        tele[4] = (next(mut s) % 2).to_f32()
+        for k in 1..12 { tele[T_BAND + k] = (next(mut s) % 90).to_f32() - 9.0 }
+        tele[T_BAND + 12] = (next(mut s) % 20).to_f32()
+        for k in 13..21 { tele[T_BAND + k] = (next(mut s) % 4194304).to_f32() }
+        p.track_watch(tele, 0.02)
+        wait_frames(mut p, 1)
+        count_events(mut p, 0)
+        if p.open != TRACKER && i % 20 == 0 {
+            p.track_mode(true)
+            p.open = TRACKER
+        }
+        assert p.tk.page >= 0 && p.tk.page < 16 && p.tk.row >= 0 && p.tk.row < 64 && p.tk.track >= 0 && p.tk.track < 8 && p.tk.top >= 0
+    }
+    for i in TK_MODE..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+}

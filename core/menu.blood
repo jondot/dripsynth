@@ -221,6 +221,7 @@ fn Panel.draw_coats(p: Panel, mut fb: [u32], c: Canvas) {
         to.solo = soloing(p)
         to.chords = here == FACE_CHORDS
         to.groove = c.groove && here != FACE_DRUMS
+        to.track = c.track && here != FACE_DRUMS
         if here == FACE_DRUMS {
             draw_drum_body(mut fb, to)
             for n in 0..PI_TITLE {

@@ -992,6 +992,7 @@ fn Panel.go(mut p: Panel, k: u64, back: bool) {
 }
 
 fn Panel.undo(mut p: Panel) {
+    if p.open == TRACKER { return p.track_undo() }
     p.flush()
     if p.past.at == 0 { return }
     p.past.at -= 1
@@ -999,6 +1000,7 @@ fn Panel.undo(mut p: Panel) {
 }
 
 fn Panel.redo(mut p: Panel) {
+    if p.open == TRACKER { return p.track_redo() }
     p.flush()
     if p.past.at >= p.past.count { return }
     p.past.at += 1

@@ -12,6 +12,8 @@ const Q_SWEEP: i32 = 5002
 const Q_SIDE: i32 = 5003
 const Q_ECHO: i32 = 5004
 const Q_SPACE: i32 = 5005
+/// The sound of the case itself, whatever its knobs say.
+const Q_MINE: i32 = 5006
 
 /// A note on its way, in steps of the clock. `vel` is 0 to let go of the whole track.
 @repr(C)
@@ -128,11 +130,11 @@ fn Engine.track_dress(mut e: Engine) {
     if !tracking(e.deep) { return }
     for i in 0..TK_HANDS {
         let want = choice(e.deep[TK_SOUND + DRUM_TRACKS + i], 1025)
-        if want == 0 || want == e.track.told[i] { continue }
-        e.track.told[i] = want
+        if want + 1 == e.track.told[i] { continue }
+        e.track.told[i] = want + 1
         let t = DRUM_TRACKS + i
         e.track_quiet(t)
-        e.tell_track(t, want - 1, -1.0)
+        if want == 0 { e.tell_track(t, Q_MINE, 0.0) } else { e.tell_track(t, want - 1, -1.0) }
         let echo = e.deep[TK_ECHO + t]
         let space = e.deep[TK_SPACE + t]
         e.tell_track(t, Q_ECHO, echo)
@@ -407,7 +409,7 @@ fn Engine.track_heard(mut e: Engine, note: i32, vel: f32) {
 /// What the page shows of the tracker, in the place of the band: 2, the place in the song, the
 /// pattern, the row, a light for each track, and what you played.
 fn Engine.track_tell(e: Engine, mut out: [f32]) {
-    out[T_BAND] = if e.track.awake == 1 { 2.0 } else { 0.0 }
+    out[T_BAND] = 2.0
     out[T_BAND + 1] = e.track.order.to_f32()
     out[T_BAND + 2] = e.track.pattern.to_f32()
     out[T_BAND + 3] = e.track.row.to_f32()

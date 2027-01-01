@@ -23,12 +23,13 @@ fn draw_switch(mut fb: [u32], c: Canvas) {
     let z = suit(c.skin)
     let dark = skin(c.skin).dark
     let s = case_spot(GP_SOLO)
-    sunk(mut fb, c, s.x - 2.0, s.y - 2.0, 172.0, 30.0, 15.0, z.bed, dark)
+    sunk(mut fb, c, s.x - 2.0, s.y - 2.0, 211.0, 30.0, 15.0, z.bed, dark)
 }
 
 fn draw_beds(mut fb: [u32], c: Canvas) {
     let z = suit(c.skin)
     let dark = skin(c.skin).dark
+    if c.track { return sunk(mut fb, c, BED_X, TRAY_Y, BED_W, TRAY_H, 11.0, z.bed, dark) }
     for part in 0i32..3 { sunk(mut fb, c, tray_x(part), TRAY_Y, TRAY_W, TRAY_H, 11.0, z.bed, dark) }
 }
 
@@ -88,7 +89,7 @@ fn draw_riff(mut fb: [u32], c: Canvas, t: Riff, x: f32, y: f32, w: f32, h: f32, 
 fn Panel.spot_sign(p: Panel, i: i32, tele: [f32]) -> u32 {
     let k = i.to_u64()
     let o = (p.band.press[k] * 15.0).to_u32() * 16u32 + (p.band.hover[k] * 7.0).to_u32()
-    if i < GP_KEY { return o * 2u32 + (if grooving(p.deep) { 1u32 } else { 0u32 }) + 1u32 }
+    if i < GP_KEY || i == GP_TRACK { return o * 2u32 + (if p.face_of_case() == i { 1u32 } else { 0u32 }) + 1u32 }
     if i >= GP_GROW { return o * 2u32 + (if p.band.sheet == i - GP_GROW + 1 { 1u32 } else { 0u32 }) + 1u32 }
     let (state, step) = p.riff_state(i - GP_KEY, tele)
     let far = if state == 0 { 0u32 } else { (step + 1).to_u32() }
@@ -129,13 +130,13 @@ fn Panel.draw_spot(p: Panel, mut fb: [u32], c: Canvas, i: i32, tele: [f32]) {
     let press = p.band.press[i.to_u64()]
     let hover = p.band.hover[i.to_u64()]
     let hot = accent(c.skin)
-    if i < GP_KEY {
-        let on = grooving(p.deep) == (i == GP_GROOVE)
+    if i < GP_KEY || i == GP_TRACK {
+        let on = p.face_of_case() == i
         if on { lit_box(mut fb, c, s.x, s.y, s.w, s.h - 0.6, 13.0, shade(z.key, 0.06, dark), shade(z.key, -0.04, dark), 0.26) }
-        let l = words(if i == GP_GROOVE { "groove" } else { "solo" })
+        let l = words(if i == GP_GROOVE { "groove" } else if i == GP_TRACK { "track" } else { "solo" })
         let col = if on { z.key_ink } else { mix(z.soft, z.ink, hover) }
-        if on { fill_circle(mut fb, c, s.x + (s.w - l.width(8.0)) * 0.5 - 5.0, s.y + s.h * 0.5, 2.5, if c.skin == GILT { COPPER } else { hot }, 1.0) }
-        l.draw(mut fb, c, s.x + (s.w - l.width(8.0)) * 0.5 + (if on { 2.5 } else { 0.0 }), s.y + s.h * 0.5 + 3.7, 8.0, 1.8, col, 1.0)
+        if on { fill_circle(mut fb, c, s.x + (s.w - l.width(7.2)) * 0.5 - 4.2, s.y + s.h * 0.5, 2.5, if c.skin == GILT { COPPER } else { hot }, 1.0) }
+        l.draw(mut fb, c, s.x + (s.w - l.width(7.2)) * 0.5 + (if on { 2.5 } else { 0.0 }), s.y + s.h * 0.5 + 3.4, 7.2, 1.7, col, 1.0)
         return
     }
     let y = press * 1.6
@@ -178,13 +179,26 @@ fn Panel.groove_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh
         p.move_crew(tele, step)
         p.follow_take(tele)
     }
-    for i in 0i32..(if on { GP_COUNT } else { GP_KEY }) {
+    if tracking(p.deep) {
+        let row = tele[T_BAND + 3].to_i32()
+        if row != p.tk.crew_row {
+            p.tk.crew_row = row
+            p.tk.crew_at = p.time
+        }
+        let told = [0.0f32; 480]
+        p.track_crew(tele, mut told)
+        p.move_crew(told, step)
+        p.track_watch(tele, step)
+        count = p.bed_frame(mut fb, back, c, fresh, tele, mut rects, count)
+    }
+    for i in 0i32..GP_COUNT {
+        if !on && i >= GP_KEY && i != GP_TRACK { continue }
         let k = i.to_u64()
         let over = p.band.hot == i && (p.band.held < 0 || p.band.held == i)
         let down = p.band.held == i || (i >= GP_KEY && i < GP_GROW && p.keys[KEY_ROW.byte((i - GP_KEY).to_u64()).to_u64()] == -2)
         p.band.press[k] += ((if down { 1.0 } else { 0.0 }) - p.band.press[k]) * unit(step * (if down { 60.0 } else { 22.0 }))
         p.band.hover[k] += ((if over { 1.0 } else { 0.0 }) - p.band.hover[k]) * unit(step * 28.0)
-        if i < GP_KEY && p.open > 0 { continue }
+        if (i < GP_KEY || i == GP_TRACK) && p.open > 0 { continue }
         let sign = p.spot_sign(i, tele)
         if sign == p.band.seen[k] && !fresh { continue }
         p.band.seen[k] = sign

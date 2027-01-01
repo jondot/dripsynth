@@ -95,6 +95,11 @@ pub fn c_panel_touch(mut p: Panel, id: i32, kind: i32, x: f32, y: f32) -> i32 { 
 @export("drip_panel_key")
 pub fn c_panel_key(mut p: Panel, code: i32, down: i32) -> i32 { p.key(code, down) }
 
+/// A key while the tracker is open, also one that repeats or has no letter: 1 to 4 are the arrows, 8 rubs
+/// out, 9 is tab, 13 enter and 27 escape. Returns 1 when it was of use, and then keep it from `drip_panel_key`.
+@export("drip_panel_track")
+pub fn c_panel_track(mut p: Panel, code: i32) -> i32 { if p.open == TRACKER { p.track_type(code) } else { 0 } }
+
 @export("drip_panel_blur")
 pub fn c_panel_blur(mut p: Panel) { p.blur() }
 

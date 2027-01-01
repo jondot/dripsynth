@@ -11,9 +11,9 @@ pub struct BandPage {
     /// The piece of the case that the pointer is over, and the one it holds.
     hot: i32,
     held: i32,
-    press: [f32; 17],
-    hover: [f32; 17],
-    seen: [u32; 17],
+    press: [f32; 18],
+    hover: [f32; 18],
+    seen: [u32; 18],
     /// The keys that play again after a stop.
     resume: [i32; 3],
     /// The part whose panel is open, counting from 1, and the key it fills, from 0.
@@ -79,7 +79,9 @@ const GP_SOLO: i32 = 0
 const GP_GROOVE: i32 = 1
 const GP_KEY: i32 = 2
 const GP_GROW: i32 = 14
-const GP_COUNT: i32 = 17
+/// The third place of the switch.
+const GP_TRACK: i32 = 17
+const GP_COUNT: i32 = 18
 
 const TRAY_X: f32 = 372.0
 const TRAY_Y: f32 = 488.0
@@ -90,7 +92,8 @@ const TRAY_STEP: f32 = 258.0
 fn tray_x(part: i32) -> f32 { TRAY_X + part.to_f32() * TRAY_STEP }
 
 fn case_spot(i: i32) -> Place {
-    if i < GP_KEY { return at_spot(734.0 + i.to_f32() * 84.0, 68.0, 84.0, 26.0) }
+    if i == GP_TRACK { return at_spot(872.0, 68.0, 69.0, 26.0) }
+    if i < GP_KEY { return at_spot(734.0 + i.to_f32() * 69.0, 68.0, 69.0, 26.0) }
     if i < GP_GROW {
         let k = i - GP_KEY
         return at_spot(tray_x(k / 4) + 5.0 + (k % 4).to_f32() * 53.0, TRAY_Y + 5.0, 50.0, TRAY_H - 11.0)
@@ -99,7 +102,7 @@ fn case_spot(i: i32) -> Place {
 }
 
 fn case_spot_at(x: f32, y: f32, on: bool) -> i32 {
-    for i in 0i32..(if on { GP_COUNT } else { GP_KEY }) { if case_spot(i).has(x, y) { return i } }
+    for i in 0i32..GP_COUNT { if (on || i < GP_KEY || i == GP_TRACK) && case_spot(i).has(x, y) { return i } }
     -1
 }
 
@@ -263,6 +266,7 @@ fn Panel.groove_play(mut p: Panel) {
 /// From the synthesizer to the groove box, or back.
 fn Panel.groove_mode(mut p: Panel, on: bool) {
     if grooving(p.deep) == on { return }
+    if on { p.track_mode(false) }
     if p.groove_rec() > 0 { p.end_take() }
     p.run_clock(false)
     for i in 0i32..3 {
@@ -397,11 +401,19 @@ fn Panel.groove_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) -> 
             return true
         }
     }
+    if tracking(p.deep) && b < 0 && p.bed_pointer(kind, x, y) {
+        p.hot = -1
+        p.band.hot = -1
+        return true
+    }
     let at = case_spot_at(x, y, on)
     if b < 0 { p.band.hot = at }
     if (kind == DOWN || kind == DOUBLE) && at >= 0 {
         p.band.held = at
-        if at < GP_KEY { p.groove_mode(at == GP_GROOVE) } else if at >= GP_GROW {
+        if at < GP_KEY || at == GP_TRACK {
+            p.groove_mode(at == GP_GROOVE)
+            p.track_mode(at == GP_TRACK)
+        } else if at >= GP_GROW {
             if p.band.sheet == at - GP_GROW + 1 { p.shut_riffs() } else if p.groove_rec() == 0 { p.open_riffs(at - GP_GROW) }
         } else { p.press_riff(at - GP_KEY) }
         if at < GP_KEY { p.band.held = at }

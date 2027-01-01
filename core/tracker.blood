@@ -177,7 +177,7 @@ pub fn track_name(id: u64, mut l: Label) {
 const NOTE_LETTERS: str = "C-C#D-D#E-F-F#G-G#A-A#B-"
 
 pub fn hex(n: i32) -> u8 {
-    let signs = "0123456789ABCDEF"
+    let signs = "0123456789abcdef"
     signs.byte((n & 15).to_u64())
 }
 
@@ -230,4 +230,4 @@ pub fn effect_words(fx: i32, num: i32, mut l: Label) {
 const EFFECT_FIRST: [i32; 16] = [0, 0x30, 0x37, 0x10, 0x10, 0x40, 0x84, 0x02, 0x03, 0x80, 0x80, 0x08, 0x08, 0, 0x80, 0x80]
 
 /// What the tracks play at first: a kit, and then a bass, a piano, a stab, strings and an arpeggio.
-const TRACK_FIRST: [i32; 8] = [3, 0, 0, 1, 1, 1, 1, 1]
+const TRACK_FIRST: [i32; 8] = [3, 0, 0, 607, 0, 656, 659, 359]

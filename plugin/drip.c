@@ -1381,6 +1381,7 @@ int editor_key(Editor *e, int c, int shift, int shortcut, int down) {
     } else {
         // While it waits, a sign it can't write must not play a note.
         used = down && c > 0 && c < 127 && (drip_panel_type(&e->panel, c) || (c > 32 && drip_panel_typing(&e->panel)));
+        if (!used && down && c > 0 && c < 32) used = drip_panel_track(&e->panel, c);
         if (!used && c > 32 && c < 127) used = drip_panel_key(&e->panel, c, down);
     }
     editor_drain(e);
@@ -1389,7 +1390,7 @@ int editor_key(Editor *e, int c, int shift, int shortcut, int down) {
 
 static Result view_key(Editor *e, Steinberg_char16 key, Steinberg_int16 code, Steinberg_int16 mods, int down) {
     // Keys without a letter have a number of their own.
-    int c = code == 1 ? 8 : code == 4 || code == 19 ? 13 : code == 6 ? 27 : code == 7 ? ' ' : key;
+    int c = code == 1 ? 8 : code == 2 ? 9 : code == 11 ? 1 : code == 12 ? 3 : code == 13 ? 2 : code == 14 ? 4 : code == 4 || code == 19 ? 13 : code == 6 ? 27 : code == 7 ? ' ' : key;
     if (mods & ~5) return NO; // anything but shift, and ctrl or cmd, is for the host
     return editor_key(e, c, mods & 1, mods & 4, down) ? OK : NO;
 }
@@ -1656,6 +1657,9 @@ bool drip_press(Steinberg_Vst_IComponent *component, int place, int letter, bool
     } else if (down && waits == 1) {
         // A letter drip can't write must not play a note, nor an arrow change the sound.
         drip_panel_type(&e->panel, letter);
+    } else if (down && (letter == 8 || letter == 9 || letter == 13 || letter == 27 || (again && place > 0 && place < 5)) &&
+               drip_panel_track(&e->panel, again && place > 0 && place < 5 ? place : letter)) {
+        used = true;
     } else if (!place) {
         used = false;
     } else if (!again) {

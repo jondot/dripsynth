@@ -1,0 +1,974 @@
+/// The tracker under your hands: the song on the case, the sheet with its pattern, and the keys.
+namespace drip
+
+/// The sheet of the tracker, where `Panel.open` counts the sheets.
+const TRACKER: i32 = 6
+const SWAPS: i32 = 2048
+
+/// One value that changed, so that it can go back. What changed together has the same group.
+@repr(C)
+@derive(Copy)
+struct Swap { id: i32, from: f32, to: f32, group: i32 }
+
+@repr(C)
+pub struct TkPage {
+    // the song on the case
+    hot: i32,
+    held: i32,
+    seen: u32,
+    // where you are
+    order: i32,
+    page: i32,
+    row: i32,
+    track: i32,
+    /// 0 is the note, 1 its volume, 2 the effect and 3 its number.
+    col: i32,
+    top: i32,
+    /// 1 while the sheet goes along with the song.
+    follow: i32,
+    /// How many rows the cursor moves after a note.
+    skip: i32,
+    /// 1 when the next digit is the second one of its number.
+    half: i32,
+    // what is marked: 1 while something is, and the corner it starts from
+    marked: i32,
+    mark_row: i32,
+    mark_track: i32,
+    // the sheet
+    over: i32,
+    hand: i32,
+    from_x: f32,
+    from_y: f32,
+    from_value: f32,
+    /// 1 the songs, 2 the effects.
+    pop: i32,
+    stale: i32,
+    seen_row: i32,
+    /// The track, from 1, that the library picks a sound for.
+    picking: i32,
+    /// How many notes the panel has heard of.
+    heard: i32,
+    /// What each track played last, for a double tap.
+    last: [i32; 8],
+    // notes that come at the same moment become one chord
+    chord: [i32; 4],
+    chord_n: u64,
+    chord_at: f32,
+    chord_id: u64,
+    clip: [i32; 512],
+    clip_w: i32,
+    clip_h: i32,
+    bounce: [f32; 8],
+    bounce_v: [f32; 8],
+    was: [f32; 8],
+    crew_row: i32,
+    crew_at: f32,
+    deaf_until: f32,
+    /// What was here before a whole song came: 1 when it can come back, and 2 when the song can.
+    spare_on: i32,
+    spare_bpm: f32,
+    spare: [f32; 8320],
+    undo: [Swap; 2048],
+    undo_at: i32,
+    undo_count: i32,
+    group: i32,
+}
+
+/// Whether the band is on the case, for the groove box or for the tracker.
+fn Panel.banding(p: Panel) -> bool { grooving(p.deep) || tracking(p.deep) }
+
+fn Panel.face_of_case(p: Panel) -> i32 { if tracking(p.deep) { GP_TRACK } else if grooving(p.deep) { GP_GROOVE } else { GP_SOLO } }
+
+// ---- values
+
+/// Changes a value of the tracker. What you can take back goes through `track_set`.
+fn Panel.track_put(mut p: Panel, id: u64, value: f32) {
+    let v = std.f32.clamp(value, 0.0, 1.0)
+    let n = track_choices(id)
+    if n > 1 { v = choice_value(choice(v, n), n) }
+    if p.deep[id] == v { return }
+    p.deep[id] = v
+    p.stale = 1
+    p.tk.seen = 0
+    p.send(EV_DEEP, id.to_i32(), v)
+}
+
+fn Panel.track_set(mut p: Panel, id: u64, value: f32) {
+    let from = p.deep[id]
+    p.track_put(id, value)
+    if p.deep[id] == from { return }
+    // the song that waited is gone once this one changes
+    if p.tk.spare_on == 2 { p.tk.spare_on = 0 }
+    let k = p.tk.undo_at
+    // a value that is still being dragged is one change
+    if k > 0 {
+        let last = p.tk.undo[((k - 1) % SWAPS).to_u64()]
+        if last.group == p.tk.group && last.id == id.to_i32() {
+            p.tk.undo[((k - 1) % SWAPS).to_u64()].to = p.deep[id]
+            return
+        }
+    }
+    p.tk.undo[(k % SWAPS).to_u64()] = Swap { id: id.to_i32(), from: from, to: p.deep[id], group: p.tk.group }
+    p.tk.undo_at += 1
+    p.tk.undo_count = p.tk.undo_at
+}
+
+/// What changes from here on goes back on its own.
+fn Panel.track_step(mut p: Panel) { p.tk.group += 1 }
+
+fn Panel.track_undo(mut p: Panel) {
+    let least = std.num.max(p.tk.undo_count - SWAPS, 0)
+    if p.tk.undo_at <= least {
+        if p.tk.spare_on == 1 { p.track_swap() }
+        return
+    }
+    let group = p.tk.undo[((p.tk.undo_at - 1) % SWAPS).to_u64()].group
+    while p.tk.undo_at > least {
+        let s = p.tk.undo[((p.tk.undo_at - 1) % SWAPS).to_u64()]
+        if s.group != group { break }
+        p.track_put(s.id.to_u64(), s.from)
+        p.tk.undo_at -= 1
+    }
+    p.track_step()
+}
+
+fn Panel.track_redo(mut p: Panel) {
+    if p.tk.undo_at >= p.tk.undo_count {
+        if p.tk.spare_on == 2 { p.track_swap() }
+        return
+    }
+    let group = p.tk.undo[(p.tk.undo_at % SWAPS).to_u64()].group
+    while p.tk.undo_at < p.tk.undo_count {
+        let s = p.tk.undo[(p.tk.undo_at % SWAPS).to_u64()]
+        if s.group != group { break }
+        p.track_put(s.id.to_u64(), s.to)
+        p.tk.undo_at += 1
+    }
+    p.track_step()
+}
+
+/// Keeps all of the song, for when another one takes its place.
+fn Panel.track_spare(mut p: Panel) {
+    for i in 0..8320 { p.tk.spare[i] = p.deep[TK_MODE + i] }
+    p.tk.spare_bpm = p.params[P_BPM]
+    p.tk.spare_on = 1
+}
+
+/// The song that was here before comes back, and the one that is here waits.
+fn Panel.track_swap(mut p: Panel) {
+    let bpm = p.params[P_BPM]
+    let on = p.tk.spare_on
+    for i in 1..8320 {
+        let now = p.deep[TK_MODE + i]
+        if TK_MODE + i == TK_AT { continue }
+        p.track_put(TK_MODE + i, p.tk.spare[i])
+        p.tk.spare[i] = now
+    }
+    p.set(P_BPM, p.tk.spare_bpm)
+    p.tk.spare_bpm = bpm
+    p.tk.spare_on = 3 - on
+    p.tk.undo_at = 0
+    p.tk.undo_count = 0
+    p.track_home()
+}
+
+fn Panel.track_title(mut p: Panel, l: Label) {
+    for i in 0..4 {
+        let x = 0i32
+        for j in 0..3 {
+            let k = i * 3 + j
+            if k >= l.n { continue }
+            for s in 0..LETTERS.len() { if LETTERS.byte(s) == l.b[k] { x = x | (s.to_i32() + 1) << (6 * j.to_i32()) } }
+        }
+        p.track_put(TK_NAME + i, choice_value(x, 262144))
+    }
+}
+
+fn Panel.track_named(p: Panel) -> Label {
+    let l = label()
+    for i in 0..4 {
+        let x = choice(p.deep[TK_NAME + i], 262144)
+        for j in 0i32..3 {
+            let s = x >> (6 * j) & 63
+            if s == 0 || s > LETTERS.len().to_i32() { return l }
+            l.b[l.n] = LETTERS.byte((s - 1).to_u64())
+            l.n += 1
+        }
+    }
+    l
+}
+
+// ---- the song
+
+/// The pattern at a place of the song, or -1.
+fn Panel.page_at(p: Panel, order: i32) -> i32 { if order < 0 || order >= order_len(p.deep) { -1 } else { choice(p.deep[TK_ORDER + order.to_u64()], 17) - 1 } }
+
+fn Panel.track_going(p: Panel) -> bool { p.params[P_PLAY] >= 0.5 }
+
+fn Panel.track_home(mut p: Panel) { p.track_visit(0, 0) }
+
+/// Goes to a place of the song and a row of it.
+fn Panel.track_visit(mut p: Panel, order: i32, row: i32) {
+    p.tk.order = std.num.clamp(order, 0, std.num.max(order_len(p.deep) - 1, 0))
+    p.tk.page = std.num.max(p.page_at(p.tk.order), 0)
+    p.tk.marked = 0
+    p.track_put(TK_PAT, choice_value(p.tk.page, 16))
+    p.track_look(row)
+}
+
+/// Puts the cursor on a row, in sight.
+fn Panel.track_look(mut p: Panel, row: i32) {
+    let rows = written_rows(p.deep, p.tk.page)
+    p.tk.row = std.num.clamp(row, 0, rows - 1)
+    p.tk.half = 0
+    if p.tk.row < p.tk.top + 2 { p.tk.top = p.tk.row - 2 }
+    if p.tk.row > p.tk.top + TG_ROWS - 3 { p.tk.top = p.tk.row - TG_ROWS + 3 }
+    p.tk.top = std.num.clamp(p.tk.top, 0, std.num.max(rows - TG_ROWS, 0))
+    p.stale = 1
+}
+
+/// Lets the song go on from a place, also while it plays.
+fn Panel.track_from(mut p: Panel, order: i32, row: i32) {
+    let now = choice(p.deep[TK_AT], 4096)
+    p.track_put(TK_AT, choice_value((order * 64 + row) | (if now & 2048 > 0 { 0 } else { 2048 }), 4096))
+}
+
+fn Panel.track_start(mut p: Panel, order: i32, row: i32) {
+    p.track_from(order, row)
+    p.tk.follow = 1
+    p.awake_at = p.time
+    p.run_clock(true)
+}
+
+fn Panel.track_play(mut p: Panel) {
+    if p.track_going() { return p.run_clock(false) }
+    p.track_start(p.tk.order, 0)
+}
+
+fn Panel.track_mode(mut p: Panel, on: bool) {
+    if (p.deep[TK_MODE] >= 0.5) == on { return }
+    if on {
+        p.groove_mode(false)
+        let face = p.face()
+        if face == FACE_DRUMS || face == FACE_CHORDS { p.turn_to(FACE_SYNTH) }
+    }
+    p.run_clock(false)
+    p.release_key()
+    p.tk.picking = 0
+    p.play_put(TK_MODE, if on { 1.0 } else { 0.0 })
+    p.regroup()
+    if !on { return }
+    // a tracker with nothing in it starts out with a song
+    for i in TK_CELL..DEEP { if p.deep[i] > 0.0 { return p.track_home() } }
+    p.track_load(0)
+}
+
+/// The song of the tracker goes back, or else what the knobs did.
+fn Panel.track_shows(p: Panel) -> bool { p.open == TRACKER }
+
+fn Panel.open_tracker(mut p: Panel) {
+    if p.open > 0 { p.shut_library() }
+    p.shut_riffs()
+    p.open = TRACKER
+    p.over = 0
+    p.hand = 0
+    p.tk.over = 0
+    p.tk.hand = 0
+    p.tk.pop = 0
+    p.tk.skip = std.num.max(p.tk.skip, 1)
+    p.stale = 1
+    p.focus = -1
+    p.track_look(p.tk.row)
+}
+
+// the order
+
+fn Panel.order_change(mut p: Panel, by: i32) {
+    let now = p.page_at(p.tk.order)
+    p.track_step()
+    p.track_set(TK_ORDER + p.tk.order.to_u64(), choice_value(std.num.clamp(now + by, 0, 15) + 1, 17))
+    p.track_visit(p.tk.order, p.tk.row)
+}
+
+/// Puts a pattern behind the place you are at, and goes there.
+fn Panel.order_insert(mut p: Panel, page: i32) {
+    let n = order_len(p.deep)
+    if n >= 32 { return }
+    let at = p.tk.order + 1
+    let i = n
+    while i > at {
+        p.track_set(TK_ORDER + i.to_u64(), p.deep[TK_ORDER + i.to_u64() - 1])
+        i -= 1
+    }
+    p.track_set(TK_ORDER + at.to_u64(), choice_value(page + 1, 17))
+    p.track_visit(at, 0)
+}
+
+fn Panel.order_remove(mut p: Panel) {
+    let n = order_len(p.deep)
+    if n < 2 { return }
+    p.track_step()
+    for i in p.tk.order.to_u64()..n.to_u64() { p.track_set(TK_ORDER + i, if i + 1 < 32 { p.deep[TK_ORDER + i + 1] } else { 0.0 }) }
+    p.track_visit(p.tk.order, 0)
+}
+
+/// A pattern that nothing is in and that the song doesn't use, or -1.
+fn Panel.free_page(p: Panel) -> i32 {
+    for page in 0i32..16 {
+        let used = false
+        for i in 0..32 { if choice(p.deep[TK_ORDER + i], 17) == page + 1 { used = true } }
+        for i in spot_id(page, 0, 0)..spot_id(page, 0, 0) + TRACK_ROWS * TRACKS { if p.deep[i] > 0.0 { used = true } }
+        if !used { return page }
+    }
+    -1
+}
+
+fn Panel.order_fresh(mut p: Panel, copied: bool) {
+    let to = p.free_page()
+    if to < 0 || order_len(p.deep) >= 32 { return }
+    let from = p.tk.page
+    p.track_step()
+    if copied {
+        for i in 0..TRACK_ROWS * TRACKS { p.track_set(spot_id(to, 0, 0) + i, p.deep[spot_id(from, 0, 0) + i]) }
+        p.track_set(TK_LENGTH + to.to_u64(), p.deep[TK_LENGTH + from.to_u64()])
+    }
+    p.order_insert(to)
+    if !copied { p.track_put(TK_REC, 1.0) }
+}
+
+// ---- cells
+
+fn Panel.track_here(p: Panel) -> u64 { spot_id(p.tk.page, p.tk.row, p.tk.track.to_u64()) }
+
+fn Panel.track_cell(p: Panel) -> Jot { spot_from(p.deep[p.track_here()]) }
+
+/// What is marked: its first row and track, and how many of both. All of the pattern when nothing is.
+fn Panel.track_marks(p: Panel) -> (i32, i32, i32, i32) {
+    if p.tk.marked == 0 { return (0, 0, written_rows(p.deep, p.tk.page), 8) }
+    let r = std.num.min(p.tk.row, p.tk.mark_row)
+    let t = std.num.min(p.tk.track, p.tk.mark_track)
+    (r, t, (p.tk.row - p.tk.mark_row).abs() + 1, (p.tk.track - p.tk.mark_track).abs() + 1)
+}
+
+fn Panel.track_copy(mut p: Panel) {
+    let (r, t, h, w) = p.track_marks()
+    for i in 0..(h * w).to_u64() {
+        let k = i.to_i32()
+        p.tk.clip[i] = (p.deep[spot_id(p.tk.page, r + k / w, (t + k % w).to_u64())] * CELL_SIZE).to_i32()
+    }
+    p.tk.clip_w = w
+    p.tk.clip_h = h
+    p.stale = 1
+}
+
+fn Panel.track_paste(mut p: Panel) {
+    if p.tk.clip_w == 0 { return }
+    let (row, track) = if p.tk.clip_w == 8 { (if p.tk.clip_h == 64 { 0i32 } else { p.tk.row }, 0i32) } else if p.tk.marked == 1 {
+        let (r, t, _, _) = p.track_marks()
+        (r, t)
+    } else { (p.tk.row, p.tk.track) }
+    p.track_step()
+    for i in 0i32..p.tk.clip_h * p.tk.clip_w {
+        let r = row + i / p.tk.clip_w
+        let t = track + i % p.tk.clip_w
+        if r < written_rows(p.deep, p.tk.page) && t < 8 { p.track_set(spot_id(p.tk.page, r, t.to_u64()), p.tk.clip[i.to_u64()].to_f32() / CELL_SIZE) }
+    }
+}
+
+fn Panel.track_clear(mut p: Panel) {
+    let (r, t, h, w) = p.track_marks()
+    p.track_step()
+    for i in 0i32..h * w { p.track_set(spot_id(p.tk.page, r + i / w, (t + i % w).to_u64()), 0.0) }
+}
+
+/// The cursor goes on after something was written.
+fn Panel.track_next(mut p: Panel) {
+    if p.track_going() { return }
+    let rows = written_rows(p.deep, p.tk.page)
+    p.track_look((p.tk.row + p.tk.skip) % rows)
+}
+
+/// Writes a note and how hard it was at a place.
+fn Panel.track_note(mut p: Panel, id: u64, note: i32, level: i32) {
+    let s = spot_from(p.deep[id])
+    s.note = note
+    // 13 is how hard a key of the computer plays, and that is how hard a note without a number is
+    s.vol = if level == 13 { 0 } else { level }
+    p.track_set(id, spot_value(s))
+}
+
+/// A note came from a keyboard, real or not. The engine tells when it sounded.
+fn Panel.track_hear(mut p: Panel, x: i32) {
+    let level = x >> 7 & 15
+    let note = x & 127
+    if level == 0 || note == 0 { return }
+    let t = choice(p.deep[TK_HAND], 8)
+    p.tk.last[t.to_u64()] = note
+    if p.deep[TK_REC] < 0.5 { return }
+    let live = x >> 21 & 1 == 1
+    let id = if live { spot_id(x >> 17 & 15, x >> 11 & 63, t.to_u64()) } else { spot_id(p.tk.page, p.tk.row, t.to_u64()) }
+    if t >= 3 && p.time - p.tk.chord_at < 0.09 && p.tk.chord_n > 0 && p.tk.chord_n < 4 {
+        // it belongs to the one before
+        p.tk.chord[p.tk.chord_n] = note
+        p.tk.chord_n += 1
+        let (root, num) = find_chord(p.tk.chord, p.tk.chord_n)
+        if root > 0 {
+            let s = spot_from(p.deep[p.tk.chord_id])
+            s.note = root
+            s.fx = FX_CHORD
+            s.num = num
+            p.track_set(p.tk.chord_id, spot_value(s))
+        }
+        return
+    }
+    p.track_step()
+    p.track_note(id, note, level)
+    p.tk.chord = [note, 0, 0, 0]
+    p.tk.chord_n = 1
+    p.tk.chord_at = p.time
+    p.tk.chord_id = id
+    if !live { p.track_next() }
+}
+
+/// The root and the number of the chord that is made of some notes, or 0.
+fn find_chord(notes: [i32; 4], n: u64) -> (i32, i32) {
+    let low = 127i32
+    for i in 0..n { low = std.num.min(low, notes[i]) }
+    for turn in 0i32..4 {
+        for shape in 0i32..16 {
+            for root in std.num.max(low - 24, 2)..low + 1 {
+                let out = [0i32; 4]
+                if shape_notes(root, shape << 4 | turn, mut out) != n { continue }
+                let same = 0u64
+                for i in 0..n { for k in 0..n { if out[i] == notes[k] {
+                    same += 1
+                    break
+                } } }
+                if same == n { return (root, shape << 4 | turn) }
+            }
+        }
+    }
+    (0, 0)
+}
+
+fn Panel.track_to(mut p: Panel, track: i32) {
+    p.tk.track = (track + 8) % 8
+    p.track_put(TK_HAND, choice_value(p.tk.track, 8))
+    p.tk.half = 0
+    p.stale = 1
+}
+
+/// Turns a number of the cell under the cursor: 0 the note, 1 the volume, 2 the effect, 3 and 4 its two signs.
+fn Panel.track_turn(mut p: Panel, what: i32, to: i32) {
+    let s = p.track_cell()
+    let top = if p.tk.track < 3 { 12 } else { 127 }
+    match what {
+        0 => s.note = std.num.clamp(to, 0, top)
+        1 => s.vol = std.num.clamp(to, 0, 15)
+        2 => {
+            s.fx = (to + 16) % 16
+            s.num = EFFECT_FIRST[s.fx.to_u64()]
+        }
+        3 => s.num = std.num.clamp(to, 0, 15) << 4 | (s.num & 15)
+        _ => s.num = (s.num & 240) | std.num.clamp(to, 0, 15)
+    }
+    p.track_set(p.track_here(), spot_value(s))
+}
+
+fn Panel.track_value(p: Panel, what: i32) -> i32 {
+    let s = p.track_cell()
+    match what {
+        0 => s.note
+        1 => s.vol
+        2 => s.fx
+        3 => s.num >> 4 & 15
+        _ => s.num & 15
+    }
+}
+
+/// A key of the computer, before it plays a note. Returns 1 when the sheet used it.
+fn Panel.track_type(mut p: Panel, code: i32) -> i32 {
+    if p.tk.pop > 0 && (code == 27 || code == 13) {
+        p.tk.pop = 0
+        p.stale = 1
+        return 1
+    }
+    match code {
+        1 | 2 => {
+            let at = p.tk.track * 4 + p.tk.col + (if code == 1 { -1 } else { 1 })
+            at = (at + 32) % 32
+            p.tk.marked = 0
+            p.track_to(at / 4)
+            p.tk.col = at % 4
+            return 1
+        }
+        3 | 4 => {
+            p.tk.marked = 0
+            if p.track_going() { p.tk.follow = 0 }
+            let rows = written_rows(p.deep, p.tk.page)
+            p.track_look((p.tk.row + (if code == 3 { rows - 1 } else { 1 })) % rows)
+            return 1
+        }
+        9 => {
+            p.tk.marked = 0
+            p.track_to(p.tk.track + 1)
+            return 1
+        }
+        13 => {
+            if p.track_going() { p.run_clock(false) } else { p.track_start(p.tk.order, p.tk.row) }
+            return 1
+        }
+        27 => {
+            p.shut_library()
+            return 1
+        }
+        8 => {
+            if p.tk.marked == 1 {
+                p.track_clear()
+                return 1
+            }
+            p.track_step()
+            let s = p.track_cell()
+            if p.tk.col == 0 { s = spot_from(0.0) } else if p.tk.col == 1 { s.vol = 0 } else {
+                s.fx = 0
+                s.num = 0
+            }
+            p.track_set(p.track_here(), spot_value(s))
+            p.track_next()
+            return 1
+        }
+        61 => {
+            // a note ends here
+            p.track_step()
+            if p.tk.track >= 3 { p.track_set(p.track_here(), spot_value(Jot { note: 1, vol: 0, fx: 0, num: 0 })) }
+            p.track_next()
+            return 1
+        }
+        _ => {}
+    }
+    if p.tk.col == 0 || code <= 32 { return 0 }
+    if p.tk.col == 2 {
+        for i in 1..16 {
+            if EFFECT_SIGNS.byte(i).to_i32() != code { continue }
+            p.track_step()
+            p.track_turn(2, i.to_i32())
+            p.tk.col = 3
+            p.tk.half = 0
+            return 1
+        }
+        return 1
+    }
+    let n = if code >= 48 && code <= 57 { code - 48 } else if code >= 97 && code <= 102 { code - 87 } else { return 1 }
+    p.track_step()
+    if p.tk.col == 1 {
+        p.track_turn(1, n)
+        p.track_next()
+    } else if p.tk.half == 0 {
+        p.track_turn(3, n)
+        p.tk.half = 1
+    } else {
+        p.track_turn(4, n)
+        p.tk.half = 0
+        p.track_next()
+    }
+    1
+}
+
+// ---- sounds
+
+/// Brings the sound of a track to the knobs of the case, where you can change it while it plays.
+fn Panel.track_mine(mut p: Panel, t: u64) {
+    let slot = choice(p.deep[TK_SOUND + t], 1025) - 1
+    if slot < 0 { return }
+    let now = p.playing()
+    for i in DRUM_TRACKS..TRACKS { if p.deep[TK_SOUND + i] == 0.0 { p.track_put(TK_SOUND + i, choice_value(now + 1, 1025)) } }
+    p.load(slot)
+    p.track_put(TK_SOUND + t, 0.0)
+}
+
+/// The library gives a track the sound you tapped.
+fn Panel.track_pick(mut p: Panel, n: i32) {
+    let t = (p.tk.picking - 1).to_u64()
+    if p.deep[TK_SOUND + t] == 0.0 { p.load(n) } else { p.track_put(TK_SOUND + t, choice_value(n + 1, 1025)) }
+}
+
+fn Panel.track_slot(p: Panel, t: u64) -> i32 {
+    let slot = choice(p.deep[TK_SOUND + t], 1025) - 1
+    if slot < 0 { p.playing() } else { slot }
+}
+
+fn Panel.pick_sound(mut p: Panel, t: i32) {
+    p.track_to(t)
+    if t < 3 {
+        let kit = choice(p.deep[TK_SOUND], 1025)
+        return p.track_put(TK_SOUND, choice_value(kit % KIT_COUNT + 1, 1025))
+    }
+    if p.open > 0 { p.shut_library() }
+    if p.tab == T_SONGS { p.tab = 0 }
+    p.open_library()
+    p.tk.picking = t + 1
+}
+
+// ---- the sheet: where everything is
+
+const TI_CLOSE: i32 = 1
+const TI_SONG: i32 = 2
+const TI_LOOP: i32 = 3
+const TI_WRITE: i32 = 4
+const TI_PLAY: i32 = 5
+const TI_UNDO: i32 = 6
+const TI_REDO: i32 = 7
+const TI_COPY: i32 = 8
+const TI_PASTE: i32 = 9
+const TI_CLEAR: i32 = 10
+const TI_SKIP: i32 = 11
+const TI_BPM: i32 = 12
+const TI_SWING: i32 = 13
+const TI_PUMP: i32 = 14
+const TI_LESS: i32 = 15
+const TI_MORE: i32 = 16
+const TI_ADD: i32 = 17
+const TI_OUT: i32 = 18
+const TI_NEW: i32 = 19
+const TI_CLONE: i32 = 20
+const TI_SIZE: i32 = 21
+/// The note, its volume, the effect and the two signs of its number.
+const TI_CELL: i32 = 24
+const TI_BUTTONS: i32 = 29
+const TI_ORDER: i32 = 40
+const TI_SOUND: i32 = 80
+const TI_MUTE: i32 = 90
+const TI_LEVEL: i32 = 100
+const TI_SIDE: i32 = 110
+const TI_MINE: i32 = 120
+const TI_HEAD: i32 = 130
+const TI_GRID: i32 = 200
+const TI_SONGS: i32 = 300
+const TI_EFFECTS: i32 = 320
+const TI_POP: i32 = 340
+
+const TG_X: f32 = 104.0
+const TG_W: f32 = 129.0
+const TG_Y: f32 = 191.0
+const TG_H: f32 = 13.0
+const TG_ROWS: i32 = 18
+
+fn track_place(i: i32) -> Place {
+    match i {
+        TI_CLOSE => at_spot(1104.0, 50.0, 44.0, 38.0)
+        TI_SONG => at_spot(64.0, 57.0, 160.0, 26.0)
+        TI_PLAY => at_spot(232.0, 57.0, 34.0, 26.0)
+        TI_WRITE => at_spot(270.0, 57.0, 62.0, 26.0)
+        TI_LOOP => at_spot(336.0, 57.0, 76.0, 26.0)
+        TI_UNDO => at_spot(424.0, 57.0, 28.0, 26.0)
+        TI_REDO => at_spot(455.0, 57.0, 28.0, 26.0)
+        TI_COPY => at_spot(495.0, 57.0, 50.0, 26.0)
+        TI_PASTE => at_spot(548.0, 57.0, 54.0, 26.0)
+        TI_CLEAR => at_spot(605.0, 57.0, 52.0, 26.0)
+        TI_SKIP => at_spot(669.0, 57.0, 62.0, 26.0)
+        TI_BPM => at_spot(735.0, 57.0, 76.0, 26.0)
+        TI_SWING => at_spot(815.0, 57.0, 84.0, 26.0)
+        TI_PUMP => at_spot(903.0, 57.0, 84.0, 26.0)
+        TI_LESS => at_spot(900.0, 99.0, 22.0, 22.0)
+        TI_MORE => at_spot(924.0, 99.0, 22.0, 22.0)
+        TI_ADD => at_spot(954.0, 99.0, 36.0, 22.0)
+        TI_OUT => at_spot(993.0, 99.0, 36.0, 22.0)
+        TI_NEW => at_spot(1032.0, 99.0, 38.0, 22.0)
+        TI_CLONE => at_spot(1073.0, 99.0, 50.0, 22.0)
+        TI_SIZE => at_spot(58.0, 160.0, 38.0, 22.0)
+        24 => at_spot(172.0, 433.0, 78.0, 30.0)
+        25 => at_spot(256.0, 433.0, 128.0, 30.0)
+        26 => at_spot(390.0, 433.0, 128.0, 30.0)
+        27 => at_spot(524.0, 433.0, 40.0, 30.0)
+        28 => at_spot(568.0, 433.0, 40.0, 30.0)
+        _ => {
+            if i >= TI_ORDER && i < TI_ORDER + 32 { return at_spot(64.0 + (i - TI_ORDER).to_f32() * 26.0, 99.0, 24.0, 22.0) }
+            if i >= TI_SOUND && i < TI_HEAD + 8 {
+                let x = TG_X + (i % 10).to_f32() * TG_W
+                return match i / 10 {
+                    8 => at_spot(x + 38.0, 129.0, 86.0, 19.0)
+                    9 => at_spot(x + 103.0, 168.0, 21.0, 15.0)
+                    10 => at_spot(x + 38.0, 150.0, 86.0, 15.0)
+                    11 => at_spot(x + 38.0, 168.0, 38.0, 15.0)
+                    12 => at_spot(x + 79.0, 168.0, 21.0, 15.0)
+                    _ => at_spot(x, 127.0, TG_W - 3.0, 59.0)
+                }
+            }
+            if i == TI_GRID { return at_spot(54.0, TG_Y, 1090.0, TG_ROWS.to_f32() * TG_H) }
+            if i >= TI_SONGS && i <= TI_SONGS + TRACK_SONGS { return at_spot(72.0, 94.0 + (i - TI_SONGS).to_f32() * 34.0, 350.0, 31.0) }
+            if i >= TI_EFFECTS && i < TI_EFFECTS + 16 {
+                let k = i - TI_EFFECTS
+                return at_spot(392.0 + (k % 4).to_f32() * 125.0, 286.0 + (k / 4).to_f32() * 34.0, 121.0, 31.0)
+            }
+            NO_SPOT
+        }
+    }
+}
+
+fn Panel.track_under(p: Panel, x: f32, y: f32) -> i32 {
+    if p.tk.pop == 1 { for i in TI_SONGS..TI_SONGS + TRACK_SONGS + 1 { if track_place(i).has(x, y) { return i } } }
+    if p.tk.pop == 2 { for i in TI_EFFECTS..TI_EFFECTS + 16 { if track_place(i).has(x, y) { return i } } }
+    if p.tk.pop > 0 { return TI_POP }
+    for i in TI_CLOSE..TI_BUTTONS { if track_place(i).has(x, y) { return i } }
+    for i in TI_ORDER..TI_ORDER + order_len(p.deep) { if track_place(i).has(x, y) { return i } }
+    for kind in 8i32..14 { for t in 0i32..8 {
+        if kind == 12 && t < 3 { continue }
+        if track_place(kind * 10 + t).has(x, y) { return kind * 10 + t }
+    } }
+    if track_place(TI_GRID).has(x, y) { return TI_GRID }
+    0
+}
+
+/// The cell under a point of the grid.
+fn Panel.track_aim(mut p: Panel, x: f32, y: f32) {
+    let rows = written_rows(p.deep, p.tk.page)
+    let t = std.num.clamp(((x - TG_X) / TG_W).to_i32(), 0, 7)
+    let inside = x - TG_X - t.to_f32() * TG_W
+    p.track_to(t)
+    p.tk.col = if inside < 42.0 { 0 } else if inside < 62.0 { 1 } else if inside < 80.0 { 2 } else { 3 }
+    p.tk.row = std.num.clamp(p.tk.top + ((y - TG_Y) / TG_H).to_i32(), 0, rows - 1)
+}
+
+/// What a thing that you can turn stands at, and how much one point of the way changes it.
+fn Panel.track_dial(p: Panel, i: i32) -> f32 {
+    if i >= TI_LEVEL && i < TI_LEVEL + 8 { return p.deep[TK_LEVEL + (i - TI_LEVEL).to_u64()] }
+    if i >= TI_SIDE && i < TI_SIDE + 8 { return p.deep[TK_PAN + (i - TI_SIDE).to_u64()] }
+    if i >= TI_CELL && i < TI_BUTTONS { return p.track_value(i - TI_CELL).to_f32() }
+    match i {
+        TI_BPM => p.params[P_BPM] * 120.0
+        TI_SWING => p.deep[TK_SWING]
+        TI_PUMP => p.deep[TK_PUMP]
+        _ => -1.0
+    }
+}
+
+fn Panel.track_drag(mut p: Panel, i: i32, x: f32, y: f32, fine: bool) {
+    let k = if fine { 0.25f32 } else { 1.0f32 }
+    let up = (p.tk.from_y - y) * k
+    let along = (x - p.tk.from_x) * k
+    let from = p.tk.from_value
+    if i >= TI_LEVEL && i < TI_LEVEL + 8 { return p.track_set(TK_LEVEL + (i - TI_LEVEL).to_u64(), from + along / 86.0) }
+    if i >= TI_SIDE && i < TI_SIDE + 8 {
+        let v = from + along / 60.0
+        return p.track_set(TK_PAN + (i - TI_SIDE).to_u64(), if (v - 0.5).abs() < 0.03 { 0.5 } else { v })
+    }
+    if i == TI_CELL + 1 { return p.track_turn(1, std.f32.round(from + along / 8.0).to_i32()) }
+    if i >= TI_CELL && i < TI_BUTTONS && i != TI_CELL + 2 { return p.track_turn(i - TI_CELL, std.f32.round(from + up / 7.0).to_i32()) }
+    if i == TI_BPM { p.set(P_BPM, std.f32.clamp(std.f32.round(from + (up + along) / 4.0), 0.0, 120.0) / 120.0) }
+    if i == TI_SWING { p.track_set(TK_SWING, from + (up + along) / 160.0) }
+    if i == TI_PUMP { p.track_set(TK_PUMP, from + (up + along) / 160.0) }
+    p.stale = 1
+}
+
+fn Panel.track_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    p.hot = -1
+    let over = p.track_under(x, y)
+    if over != p.tk.over {
+        p.tk.over = over
+        p.stale = 1
+    }
+    if kind == WHEEL {
+        if delta == 0.0 || p.tk.hand > 0 { return }
+        let way = if delta < 0.0 { 1i32 } else { -1i32 }
+        if over == TI_GRID {
+            p.tk.follow = 0
+            let rows = written_rows(p.deep, p.tk.page)
+            p.tk.top = std.num.clamp(p.tk.top + way * 2, 0, std.num.max(rows - TG_ROWS, 0))
+            p.stale = 1
+        } else if p.track_dial(over) >= 0.0 {
+            p.tk.from_x = x
+            p.tk.from_y = y
+            p.tk.from_value = p.track_dial(over)
+            p.track_step()
+            p.track_drag(over, x - way.to_f32() * 8.0, if over < TI_LEVEL && over != TI_CELL + 1 { y + way.to_f32() * 7.0 } else { y }, false)
+        }
+        return
+    }
+    if kind == UP {
+        p.tk.hand = 0
+        p.hand = 0
+        return p.release_key()
+    }
+    if kind == MOVE {
+        if p.tk.hand == TI_GRID {
+            let row = p.tk.row
+            let track = p.tk.track
+            let col = p.tk.col
+            p.track_aim(x, y)
+            if row != p.tk.row || track != p.tk.track { p.tk.marked = 1 } else { p.tk.col = col }
+        } else if p.tk.hand > 0 && p.tk.from_value >= 0.0 { p.track_drag(p.tk.hand, x, y, fine == 1) }
+        return
+    }
+    p.stale = 1
+    p.hand = 1
+    p.tk.hand = over
+    p.tk.from_x = x
+    p.tk.from_y = y
+    p.track_step()
+    if over == TI_CELL && p.track_cell().note == 0 { p.track_tap() }
+    p.tk.from_value = p.track_dial(over)
+    p.track_press(over, kind == DOUBLE, x, y)
+}
+
+fn Panel.track_press(mut p: Panel, i: i32, twice: bool, x: f32, y: f32) {
+    let was = p.tk.pop
+    p.tk.pop = 0
+    if i >= TI_SONGS && i <= TI_SONGS + TRACK_SONGS {
+        let blank = i == TI_SONGS + TRACK_SONGS
+        p.track_spare()
+        p.track_load(if blank { -1 } else { i - TI_SONGS })
+        if !blank { p.track_start(0, 0) }
+        return
+    }
+    if i >= TI_EFFECTS && i < TI_EFFECTS + 16 { return p.track_turn(2, i - TI_EFFECTS) }
+    if i == TI_POP { return }
+    if i >= TI_ORDER && i < TI_ORDER + 32 {
+        p.track_visit(i - TI_ORDER, 0)
+        p.tk.follow = 1
+        if p.track_going() { p.track_from(p.tk.order, 0) }
+        return
+    }
+    let t = i % 10
+    if i >= TI_SOUND && i < TI_SOUND + 8 { return p.pick_sound(t) }
+    if i >= TI_MUTE && i < TI_MUTE + 8 { return p.track_set(TK_MUTE + t.to_u64(), 1.0 - p.deep[TK_MUTE + t.to_u64()]) }
+    if i >= TI_LEVEL && i < TI_LEVEL + 8 {
+        if twice { return p.track_set(TK_LEVEL + t.to_u64(), 0.7) }
+        p.tk.from_value = (x - track_place(i).x) / 86.0
+        return p.track_set(TK_LEVEL + t.to_u64(), p.tk.from_value)
+    }
+    if i >= TI_SIDE && i < TI_SIDE + 8 {
+        if twice { p.track_set(TK_PAN + t.to_u64(), 0.5) }
+        return
+    }
+    if i >= TI_MINE && i < TI_MINE + 8 { return p.track_mine(t.to_u64()) }
+    if i >= TI_HEAD && i < TI_HEAD + 8 { return p.track_to(t) }
+    if i == TI_GRID {
+        p.tk.marked = 0
+        p.tk.half = 0
+        if p.track_going() { p.tk.follow = 0 }
+        p.track_aim(x, y)
+        p.tk.mark_row = p.tk.row
+        p.tk.mark_track = p.tk.track
+        if twice && p.tk.col == 0 { p.track_tap() } else if p.tk.col == 0 { p.track_listen() }
+        return
+    }
+    match i {
+        TI_CLOSE => p.shut_library()
+        TI_SONG => p.tk.pop = if was == 1 { 0 } else { 1 }
+        TI_LOOP => p.track_put(TK_LOOP, 1.0 - p.deep[TK_LOOP])
+        TI_WRITE => p.track_put(TK_REC, 1.0 - p.deep[TK_REC])
+        TI_PLAY => p.track_play()
+        TI_UNDO => p.track_undo()
+        TI_REDO => p.track_redo()
+        TI_COPY => p.track_copy()
+        TI_PASTE => p.track_paste()
+        TI_CLEAR => p.track_clear()
+        TI_SKIP => p.tk.skip = if p.tk.skip >= 8 { 1 } else { p.tk.skip * 2 }
+        TI_LESS => p.order_change(-1)
+        TI_MORE => p.order_change(1)
+        TI_ADD => p.order_insert(p.tk.page)
+        TI_OUT => p.order_remove()
+        TI_NEW => p.order_fresh(false)
+        TI_CLONE => p.order_fresh(true)
+        TI_SIZE => {
+            let id = TK_LENGTH + p.tk.page.to_u64()
+            p.track_set(id, choice_value((choice(p.deep[id], 4) + 1) % 4, 4))
+            p.track_look(p.tk.row)
+        }
+        26 => p.tk.pop = if was == 2 { 0 } else { 2 }
+        _ => {}
+    }
+}
+
+/// Lets you hear the note you tapped.
+fn Panel.track_listen(mut p: Panel) {
+    let s = p.track_cell()
+    if p.track_going() || s.note < 2 { return }
+    p.release_key()
+    let note = if p.tk.track < 3 { LANE_NOTES[std.num.min(s.note - 2, 10).to_u64()] } else { s.note - 2 }
+    p.tk.chord_at = -1.0
+    p.key_note = note
+    p.tk.deaf_until = p.time + 0.3
+    p.send(EV_ON, note, 0.85)
+}
+
+/// A double tap puts a note, or takes it away.
+fn Panel.track_tap(mut p: Panel) {
+    let t = p.tk.track.to_u64()
+    let s = p.track_cell()
+    if s.note > 0 { return p.track_set(p.track_here(), 0.0) }
+    let first = [2i32, 3, 6, 38, 62, 62, 62, 62]
+    s.note = if p.tk.last[t] > 1 { p.tk.last[t] } else { first[t] }
+    p.track_set(p.track_here(), spot_value(s))
+}
+
+// ---- every frame
+
+/// Goes along with the song, and writes down what you play.
+fn Panel.track_watch(mut p: Panel, tele: [f32], step: f32) {
+    if tele[T_BAND] < 1.5 { return }
+    let count = tele[T_BAND + 12].to_i32()
+    // 0 is nothing heard yet, and a note that only sounds so that you hear it is none to write
+    if p.tk.heard > 0 && count + 1 != p.tk.heard && p.time > p.tk.deaf_until {
+        let from = std.num.clamp(p.tk.heard - 1, std.num.max(count - 8, 0), count)
+        for k in from..count { p.track_hear(tele[T_BAND + 13 + (k % 8).to_u64()].to_i32()) }
+    }
+    p.tk.heard = count + 1
+    for t in 0..TRACKS {
+        let flash = tele[T_BAND + 4 + t]
+        if flash > p.tk.was[t] + 0.1 { p.tk.bounce_v[t] += 4.2 }
+        p.tk.was[t] = flash
+        p.tk.bounce_v[t] += (-p.tk.bounce[t] * 300.0 - p.tk.bounce_v[t] * 13.0) * step
+        p.tk.bounce[t] = std.f32.clamp(p.tk.bounce[t] + p.tk.bounce_v[t] * step, -0.6, 0.9)
+    }
+    if !p.track_going() || tele[4] < 0.5 || p.tk.follow == 0 { return }
+    let order = tele[T_BAND + 1].to_i32()
+    let page = tele[T_BAND + 2].to_i32()
+    let row = tele[T_BAND + 3].to_i32()
+    if p.deep[TK_LOOP] < 0.5 && (order != p.tk.order || page != p.tk.page) {
+        p.tk.order = order
+        p.tk.page = std.num.clamp(page, 0, 15)
+        p.tk.marked = 0
+        p.stale = 1
+    }
+    if p.tk.hand == TI_GRID { return }
+    p.tk.row = std.num.clamp(row, 0, 63)
+    p.tk.top = std.num.clamp(row - TG_ROWS / 2, 0, std.num.max(written_rows(p.deep, p.tk.page) - TG_ROWS, 0))
+}
+
+// ---- the song on the case
+
+const BED_X: f32 = 372.0
+const BED_W: f32 = 764.0
+/// The button that opens the sheet, behind the 32 places.
+const BED_GROW: i32 = 32
+
+fn Panel.bed_spot(p: Panel, i: i32) -> Place {
+    if i == BED_GROW { return at_spot(1105.0, TRAY_Y + 5.0, 26.0, TRAY_H - 11.0) }
+    let step = std.f32.min(53.0, 723.0 / std.num.max(order_len(p.deep), 1).to_f32())
+    at_spot(BED_X + 5.0 + i.to_f32() * step, TRAY_Y + 5.0, step - 3.0, TRAY_H - 11.0)
+}
+
+fn Panel.bed_at(p: Panel, x: f32, y: f32) -> i32 {
+    if p.bed_spot(BED_GROW).has(x, y) { return BED_GROW }
+    for i in 0i32..order_len(p.deep) { if p.bed_spot(i).has(x, y) { return i } }
+    -1
+}
+
+/// The pointer over the song on the case. Returns whether it was used.
+fn Panel.bed_pointer(mut p: Panel, kind: i32, x: f32, y: f32) -> bool {
+    let at = p.bed_at(x, y)
+    if p.tk.held < 0 { p.tk.hot = at }
+    if (kind == DOWN || kind == DOUBLE) && at >= 0 {
+        p.tk.held = at
+        if at == BED_GROW { if p.open == TRACKER { p.shut_library() } else { p.open_tracker() } } else {
+            p.track_visit(at, 0)
+            p.tk.follow = 1
+            if p.track_going() { p.track_from(at, 0) } else { p.track_start(at, 0) }
+        }
+        return true
+    }
+    let had = p.tk.held >= 0
+    if kind == UP { p.tk.held = -1 }
+    at >= 0 || had
+}

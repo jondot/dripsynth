@@ -1,7 +1,7 @@
 /// The panel: it remembers what you touch, moves the mascot, and repaints what changed.
 namespace drip
 
-const QUEUE: u32 = 4096
+const QUEUE: u32 = 16384
 const EV_PARAM: i32 = 1
 const EV_ON: i32 = 2
 const EV_OFF: i32 = 3
@@ -139,9 +139,10 @@ pub struct Panel {
     harp: HarpPage,
     /// And the groove box.
     band: BandPage,
+    tk: TkPage,
     head: u32,
     tail: u32,
-    queue: [Event; 4096],
+    queue: [Event; 16384],
 }
 
 /// Gets a zeroed panel ready to use.
@@ -311,6 +312,7 @@ fn Panel.handle(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
         if p.hand > 0 || y < SHEET_Y + SHEET_H + 3.0 {
             if p.open == MENU { return p.choose(kind, x, y, delta) }
             if p.open == 2 { return p.adjust(kind, x, y, delta) }
+            if p.open == TRACKER { return p.track_pointer(kind, x, y, delta, fine) }
             if p.open >= ADVANCED { return p.tinker(kind, x, y, delta, fine) }
             return p.browse(kind, x, y, delta, fine)
         }
@@ -371,7 +373,7 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             let now = choice(p.params[P_CHORUS], 4)
             p.set(P_CHORUS, choice_value(now ^ w.index, 4))
         }
-        .Play => { if grooving(p.deep) { p.groove_play() } else { p.cycle(w.param, 1) } }
+        .Play => { if tracking(p.deep) { p.track_play() } else if grooving(p.deep) { p.groove_play() } else { p.cycle(w.param, 1) } }
         .Cycle => { if w.param >= 74 { p.next_rhythm() } else { p.cycle(w.param, 1) } }
         .Step => {
             if w.param >= 74 { return p.next_strum(w.index.to_u64()) }
@@ -532,7 +534,7 @@ pub fn Panel.blur(mut p: Panel) {
     p.drum_let_go()
     p.stop_typing()
     p.link.asking = 0
-    if p.open >= ADVANCED { p.drop_dial() } else if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
+    if p.open == ADVANCED || p.open == SEQUENCER { p.drop_dial() } else if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     p.hand = 0
     p.release_key()
     p.lift_fingers()
@@ -667,6 +669,11 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
         line(mut fb, c, x - way * 3.5, y - 7.0, x + way * 3.5, y, 3.0, col, a)
         line(mut fb, c, x - way * 3.5, y + 7.0, x + way * 3.5, y, 3.0, col, a)
     }
+    if c.track {
+        let told = [0.0f32; 480]
+        p.track_crew(tele, mut told)
+        return p.draw_groove_screen(mut fb, c, told, viewing)
+    }
     if c.groove { return p.draw_groove_screen(mut fb, c, tele, viewing) }
     let solo = soloing(p)
     if viewing > 0.01 && p.focus >= 0 && ((solo && solo_shows(p.focus.to_u64())) || (c.chords && p.focus >= 74)) { p.draw_solo_view(mut fb, c, p.focus.to_u64(), tele, viewing) }
@@ -722,7 +729,8 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     c.solo = solo
     c.chords = p.chording()
     c.four = layering(p)
-    c.groove = grooving(p.deep)
+    c.groove = p.banding()
+    c.track = tracking(p.deep)
     c.making = p.band.making
     let step = std.f32.clamp(dt, 0.0, 0.05)
     p.time += step
@@ -870,6 +878,7 @@ fn Panel.frame_end(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: b
     p.follow_tune(tele)
     p.remember()
     p.slide_coats(step)
+    if p.open == TRACKER { return p.track_frame(mut fb, back, c, fresh, tele, mut rects, count) }
     if p.open > 0 {
         let whole = fresh || p.stale == 1
         if whole || p.stale == 2 || p.meters(tele) {

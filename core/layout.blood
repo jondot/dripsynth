@@ -301,5 +301,5 @@ fn Canvas.thing(c: Canvas, i: u64, look: i32) -> Widget { if c.groove && makes_r
 /// The widget under a point of the panel, or -1.
 fn Panel.thing_at(p: Panel, x: f32, y: f32) -> i32 {
     let i = widget_at(x, y, p.skin, soloing(p), p.chording())
-    if i >= 0 && grooving(p.deep) && makes_room(i.to_u64()) { -1 } else { i }
+    if i >= 0 && p.banding() && makes_room(i.to_u64()) { -1 } else { i }
 }

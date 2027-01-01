@@ -67,7 +67,7 @@ fn Panel.scroll_by(mut p: Panel, columns: i32) {
 
 /// Moves the list so that the chosen sound can be seen.
 fn Panel.find(mut p: Panel) {
-    let now = choice(p.params[P_PRESET], SOUND_SLOTS)
+    let now = if p.tk.picking > 0 { p.track_slot((p.tk.picking - 1).to_u64()) } else { choice(p.params[P_PRESET], SOUND_SLOTS) }
     let place = 0i32
     let there = false
     for n in 0..PRESET_COUNT {
@@ -96,7 +96,7 @@ fn Panel.shut_library(mut p: Panel) {
     p.stop_learning()
     p.link.asking = 0
     p.stop_typing()
-    if p.open >= ADVANCED { p.drop_dial() }
+    if p.open == ADVANCED || p.open == SEQUENCER { p.drop_dial() }
     if p.hand >= O_KNOB { p.send(EV_END, MORE[(p.hand - O_KNOB).to_u64()].to_i32(), 0.0) }
     if p.hand >= O_SOUND && p.hand < O_KNOB { p.release_key() }
     p.open = 0
@@ -105,6 +105,11 @@ fn Panel.shut_library(mut p: Panel) {
     p.focus = -1
     // everything under the sheet has to be painted again
     p.worn = 0
+    if p.tk.picking > 0 {
+        // the track has its sound
+        p.tk.picking = 0
+        p.open_tracker()
+    }
 }
 
 fn knob_place(k: i32) -> (f32, f32) {
@@ -147,7 +152,10 @@ fn Panel.try_sound(mut p: Panel, cell: i32) {
 
 /// Loads a sound and starts a note that suits it.
 fn Panel.hear(mut p: Panel, n: i32) {
-    p.load(n)
+    if p.tk.picking > 0 {
+        p.track_pick(n)
+        p.tk.deaf_until = p.time + 0.6
+    } else { p.load(n) }
     let family = p.kind_of(n)
     let note = if family == 0 { 36 } else if family == 11 { if p.params[P_KIT] > 0.0 { 36 } else { 48 } } else { 60 }
     p.release_key()
