@@ -303,7 +303,7 @@ fn Panel.track_mine(mut p: Panel, t: u64) {
 /// The library gives a track the sound you tapped.
 fn Panel.track_pick(mut p: Panel, n: i32) {
     let t = (p.tk.picking - 1).to_u64()
-    if p.deep[TK_SOUND + t] == 0.0 { p.load(n) } else { p.track_put(TK_SOUND + t, choice_value(n + 1, 1025)) }
+    if p.deep[TK_SOUND + t] == 0.0 { p.load(n) } else { p.track_set(TK_SOUND + t, choice_value(n + 1, 1025)) }
 }
 
 fn Panel.track_slot(p: Panel, t: u64) -> i32 {
@@ -312,9 +312,10 @@ fn Panel.track_slot(p: Panel, t: u64) -> i32 {
 }
 
 fn Panel.pick_sound(mut p: Panel, t: i32) {
+    p.track_step()
     if t < 3 {
         let kit = choice(p.deep[TK_SOUND], 1025)
-        return p.track_put(TK_SOUND, choice_value(kit % KIT_COUNT + 1, 1025))
+        return p.track_set(TK_SOUND, choice_value(kit % KIT_COUNT + 1, 1025))
     }
     if p.open > 0 { p.shut_library() }
     if p.tab == T_SONGS { p.tab = 0 }

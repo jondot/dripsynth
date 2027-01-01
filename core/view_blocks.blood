@@ -596,6 +596,8 @@ fn Panel.blocks_hear(mut p: Panel, note: i32, loud: i32, place: i32, row: i32, l
     if loud == 0 {
         if p.tk.blocks.live_note != note + 1 || who == PART_BEAT { return }
         p.tk.blocks.live_note = 0
+        // you may have gone to another part with the key still down
+        if PART_OF[p.tk.blocks.bit.track] != who { return }
         let span = p.blocks_span()
         let long = ((row - p.tk.blocks.live_row) % span + span) % span
         if !p.desk_open(p.tk.order, who) { return }

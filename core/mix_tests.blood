@@ -1,0 +1,332 @@
+/// Tests for the mixer: its faders and knobs, and what they do to the sound.
+namespace drip
+
+extern service Booth {
+    fn calloc(n: std.ffi.CSize, size: std.ffi.CSize) -> Option<std.ffi.MutPtr<Crew>> = "calloc";
+    fn free(p: std.ffi.MutPtr<Crew>) = "free";
+    @c_symbol("drip_test_booth") fn door() -> std.ffi.CFn<u64>;
+    @indirect fn enter(f: u64, p: std.ffi.MutPtr<Crew>, what: i32, track: i32, id: i32, v: f32, at: i32) -> f32;
+}
+
+/// What to listen for.
+const HEAR_ALL: i32 = 0
+const HEAR_SIDE: i32 = 1
+const HEAR_HIGH: i32 = 2
+const HEAR_TAIL: i32 = 3
+const HEAR_CORNER: i32 = 4
+const HEAR_SAME: i32 = 5
+const HEAR_METER: i32 = 6
+const HEAR_ROOM: i32 = 7
+const HEAR_THIN: i32 = 8
+
+/// A fresh band plays one note of one track, with one value changed at block `at`. Returns what was heard.
+fn booth(what: i32, t: u64, id: u64, v: f32, at: i32) -> f32 needs { std.Unsafe, Booth } {
+    let Option.Some(p) = Booth.calloc(std.ffi.CSize.from_u64(1u64), std.ffi.CSize.from_u64(std.mem.size_of<Crew>())) else { assert false; return 0.0 }
+    let out = Booth.enter(Booth.door().raw(), p, what, t.to_i32(), id.to_i32(), v, at)
+    Booth.free(p)
+    out
+}
+
+@c_fn("drip_test_booth")
+fn test_booth(mut c: Crew, what: i32, track: i32, id: i32, v: f32, at: i32) -> f32 {
+    let t = track.to_u64()
+    mix_song(mut c, t)
+    if at <= 0 {
+        // a tone that went away and came back leaves no trace
+        if at < 0 { c.lead.go_deep((TK_TONE + t).to_i32(), 0.1) }
+        c.lead.go_deep(id, v)
+        if what == HEAR_METER { return mix_meter(mut c, id.to_u64() - TK_MUTE) }
+    } else {
+        mix_hear(mut c, at)
+        c.lead.go_deep(id, v)
+        return mix_hear(mut c, 6).corner
+    }
+    if what == HEAR_ROOM {
+        mix_hear(mut c, if t == 1 || t == 2 { 75 } else { 230 })
+        return all_of(mix_hear(mut c, 60))
+    }
+    let h = mix_hear(mut c, if what == HEAR_TAIL { 160 } else { 50 })
+    match what {
+        HEAR_SIDE => h.left / (h.left + h.right)
+        HEAR_HIGH => h.high
+        // a brighter drum gets more top, and the others less of the bottom
+        HEAR_THIN => if t < DRUM_TRACKS { h.high } else { h.high / all_of(h) }
+        HEAR_TAIL => h.tail
+        HEAR_CORNER => h.corner
+        HEAR_SAME => h.sum
+        _ => all_of(h)
+    }
+}
+
+test "level, pan, tone, echo, room, mute and solo change kick and snare" { provide { std.Unsafe } { provide { Booth } { for t in 0..2 { mix_heard(t) } } } }
+test "level, pan, tone, echo, room, mute and solo change the hats" { provide { std.Unsafe } { provide { Booth } { for t in 2..3 { mix_heard(t) } } } }
+test "level, pan, tone, echo, room, mute and solo change bass and you" { provide { std.Unsafe } { provide { Booth } { for t in [3u64, 7] { mix_heard(t) } } } }
+test "nothing clicks when the mixer moves" { provide { std.Unsafe } { provide { Booth } { for t in 0..TRACKS { mix_smooth(t) } } } }
+test "every track and the whole band have a meter" { provide { std.Unsafe } { provide { Booth } { for t in 0..TRACKS { mix_meters(t) } } } }
+
+test "faders and knobs follow the finger, one step back for each" { provide { std.Unsafe } { provide { Room } { with_panel(62, 0u64) } } }
+test "the mixer changes sounds, and its keys flatten, spread and single out" { provide { std.Unsafe } { provide { Room } { with_panel(63, 0u64) } } }
+test "wild hands do the mixer no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(64, seed) } } }
+
+// ---- the sound
+
+@derive(Copy)
+struct Heard { left: f32, right: f32, high: f32, tail: f32, sum: f32, corner: f32 }
+
+/// A song of one bar with one short note of a track.
+fn mix_song(mut c: Crew, t: u64) {
+    c.init(48000.0)
+    let note = if t < DRUM_TRACKS { [2i32, 3, 6][t] } else { 62 }
+    c.lead.go_deep(spot_id(0, 0, t).to_i32(), spot_value(Jot { note: note, vol: 12, fx: 0, num: 0 }))
+    if t >= DRUM_TRACKS {
+        c.lead.go_deep(spot_id(0, 4, t).to_i32(), spot_value(Jot { note: 1, vol: 0, fx: 0, num: 0 }))
+        c.lead.go_deep((TK_SPACE + t).to_i32(), 0.002)
+        c.lead.go_deep((TK_SOUND + t).to_i32(), choice_value(FIRST_VOICES[if t == 3 { 1 } else { 2 }] + 1, 1025))
+    }
+    c.lead.go_deep(TK_ORDER.to_i32(), choice_value(1, 17))
+    c.lead.go_deep(TK_MODE.to_i32(), 1.0)
+    c.lead.set(P_BPM.to_i32(), 0.5)
+    c.lead.set(P_PLAY.to_i32(), 1.0)
+}
+
+/// Plays on for some blocks. `high` is how much of it is fast, `tail` what rings in the last third.
+fn mix_hear(mut c: Crew, blocks: i32) -> Heard {
+    let h = Heard { left: 0.0, right: 0.0, high: 0.0, tail: 0.0, sum: 0.0, corner: 0.0 }
+    let l: [f32; 256] = [0.0; 256]
+    let r: [f32; 256] = [0.0; 256]
+    let a = 0.0f32
+    let b = 0.0f32
+    for i in 0i32..blocks {
+        c.render(mut l, mut r)
+        for k in 0..256 {
+            let x = l[k] + r[k]
+            assert std.f32.is_finite(x)
+            h.left += l[k] * l[k]
+            h.right += r[k] * r[k]
+            h.high += (x - a) * (x - a)
+            if i * 3 > blocks * 2 { h.tail += x * x }
+            h.sum += x * (k + 1).to_f32()
+            if i > 0 || k > 1 { h.corner = std.f32.max(h.corner, (x - a * 2.0 + b).abs()) }
+            b = a
+            a = x
+        }
+    }
+    h
+}
+
+fn all_of(h: Heard) -> f32 { h.left + h.right }
+
+/// The highest that a meter went. 8 and 9 are the two sides of all.
+fn mix_meter(mut c: Crew, k: u64) -> f32 {
+    let out = [0.0f32; 480]
+    let top = 0.0f32
+    for _ in 0..20 {
+        mix_hear(mut c, 2)
+        c.telemetry(mut out)
+        top = std.f32.max(top, out[T_METERS[k]])
+    }
+    top
+}
+
+fn mix_heard(t: u64) needs { std.Unsafe, Booth } {
+    let rest = booth(HEAR_ALL, t, TK_TONE + t, 0.5, 0)
+    assert rest > 0.01
+    let low = booth(HEAR_ALL, t, TK_LEVEL + t, 0.35, 0)
+    assert low < rest * 0.6 && low > rest * 0.01
+    assert booth(HEAR_ALL, t, TK_LEVEL + t, 0.0, 0) < rest * 0.0001
+    assert booth(HEAR_ALL, t, TK_MUTE + t, 1.0, 0) < rest * 0.0001
+    assert booth(HEAR_ALL, t, TK_SOLO + (t + 1) % 8, 1.0, 0) < rest * 0.0001
+    assert (booth(HEAR_ALL, t, TK_SOLO + t, 1.0, 0) - rest).abs() < rest * 0.001
+    assert booth(HEAR_SIDE, t, TK_PAN + t, 0.0, 0) > 0.66
+    assert booth(HEAR_SIDE, t, TK_PAN + t, 1.0, 0) < 0.34
+    assert booth(HEAR_HIGH, t, TK_TONE + t, 0.1, 0) < booth(HEAR_HIGH, t, TK_TONE + t, 0.5, 0) * 0.9
+    assert booth(HEAR_THIN, t, TK_TONE + t, 0.85, 0) > booth(HEAR_THIN, t, TK_TONE + t, 0.5, 0) * 1.05
+    let least = if t < DRUM_TRACKS { 0.0f32 } else { 0.002 }
+    assert booth(HEAR_TAIL, t, TK_ECHO + t, 0.9, 0) > booth(HEAR_TAIL, t, TK_ECHO + t, least, 0) * 1.1 + 0.00001
+    // the room is heard once the note itself has gone
+    let wet = booth(HEAR_ROOM, t, TK_SPACE + t, 0.9, 0)
+    assert wet > booth(HEAR_ROOM, t, TK_SPACE + t, least, 0) * 1.1
+    assert booth(HEAR_SAME, t, TK_TONE + t, 0.5, -1) == booth(HEAR_SAME, t, TK_TONE + t, 0.5, 0)
+}
+
+/// Moves one thing while a note rings. A click is a corner that the sound itself hasn't.
+fn mix_smooth(t: u64) needs { std.Unsafe, Booth } {
+    let most = booth(HEAR_CORNER, t, TK_TONE + t, 0.5, 0)
+    for id in [TK_LEVEL, TK_PAN, TK_TONE, TK_MUTE] {
+        let after = booth(HEAR_CORNER, t, id + t, if id == TK_MUTE { 1.0 } else { 0.05 }, 9)
+        assert after < most * 1.2 + 0.003
+    }
+}
+
+fn mix_meters(t: u64) needs { std.Unsafe, Booth } {
+    for k in [t, (t + 1) % 8, 8 + t % 2] {
+        // the mute of another track only says which meter to read
+        let m = booth(HEAR_METER, t, TK_MUTE + k, 0.0, 0)
+        if k == t { assert m > 0.02 && m < 2.0 } else if k < 8 { assert m < 0.0001 } else { assert m > 0.005 }
+    }
+}
+
+// ---- the hands
+
+fn open_mix(mut p: Panel) {
+    open_track(mut p)
+    p.time += 0.5
+    click(mut p, 793.0, 65.0)
+    assert p.tk.view == V_MIX
+}
+
+fn mix_knob_of(t: u64, part: i32) -> (f32, f32) { spot_middle(mix_spot(t.to_i32(), part)) }
+
+fn mix_touch(mut p: Panel) {
+    open_mix(mut p)
+    for t in 0..TRACKS { for k in 0..5 {
+        let id = MX_IDS[k] + t
+        p.track_set(id, track_rest(id))
+        let was = p.deep[id]
+        let (x, y) = mix_knob_of(t, k.to_i32())
+        // the fader is taken by its cap
+        let from = if k == 0 { mix_cap_y(was) + MX_CAP * 0.5 } else { y }
+        pull(mut p, x, from, x, if k == 0 { from + 40.0 } else { from - 40.0 })
+        let now = p.deep[id]
+        assert (now - was).abs() > 0.15
+        assert p.tk.mix.held == -1
+        tap_song(mut p, SG_UNDO)
+        assert p.deep[id] == was
+        tap_song(mut p, SG_REDO)
+        assert p.deep[id] == now
+        p.time += 0.5
+        p.pointer(DOUBLE, x, y, 0.0, 0)
+        p.pointer(UP, x, y, 0.0, 0)
+        assert p.deep[id] == track_rest(id)
+        tap_song(mut p, SG_UNDO)
+        assert p.deep[id] == now
+        // one push of the wheel is one step
+        p.time += 2.0
+        for _ in 0..3 { p.pointer(WHEEL, x, y, if k == 0 { 1.0 } else { -1.0 }, 0) }
+        assert p.deep[id] != now
+        tap_song(mut p, SG_UNDO)
+        assert p.deep[id] == now
+    } }
+    // a fader comes to the finger
+    let (x, _) = mix_knob_of(3, MX_FADER)
+    p.time += 0.5
+    p.pointer(1, x, MX_CH_Y + 2.0, 0.0, 0)
+    assert p.deep[TK_LEVEL + 3] == 1.0
+    p.pointer(2, x, MX_CH_Y + 2.0, 0.0, 0)
+    let (mx, my) = mix_knob_of(4, MX_MUTE)
+    click(mut p, mx, my)
+    assert track_silent(p.deep, 4) && p.deep[TK_MUTE + 4] == 1.0
+    let (sx, sy) = mix_knob_of(0, MX_SOLO)
+    click(mut p, sx, sy)
+    assert p.deep[TK_SOLO] == 1.0 && track_silent(p.deep, 1) && !track_silent(p.deep, 0)
+    tap_song(mut p, SG_UNDO)
+    assert p.deep[TK_SOLO] == 0.0 && p.deep[TK_MUTE + 4] == 1.0
+    // the whole band, and its pump
+    let all = p.params[P_MASTER]
+    let (ax, _) = mix_knob_of(8, MX_FADER)
+    let cap = mix_cap_y(all) + MX_CAP * 0.5
+    pull(mut p, ax, cap, ax, cap + 30.0)
+    assert p.params[P_MASTER] < all - 0.1
+    let pump = p.deep[TK_PUMP]
+    let (ux, uy) = mix_knob_of(8, MX_PAN)
+    pull(mut p, ux, uy, ux, uy - 30.0)
+    assert p.deep[TK_PUMP] > pump
+}
+
+fn mix_sounds(mut p: Panel) {
+    open_mix(mut p)
+    for t in 3u64..8 {
+        if p.deep[TK_SOUND + t] == 0.0 { continue }
+        let was = p.deep[TK_SOUND + t]
+        let kind = p.kind_of(p.track_slot(t))
+        let (x, y) = mix_knob_of(t, MX_NEXT)
+        p.time += 0.5
+        click(mut p, x, y)
+        assert p.deep[TK_SOUND + t] != was && p.kind_of(p.track_slot(t)) == kind
+        let (bx, by) = mix_knob_of(t, MX_LAST)
+        p.time += 0.5
+        click(mut p, bx, by)
+        assert p.track_slot(t) == (was * 1024.0 + 0.5).to_i32() - 1
+        tap_song(mut p, SG_UNDO)
+        tap_song(mut p, SG_UNDO)
+        assert p.deep[TK_SOUND + t] == was
+    }
+    let kit = p.deep[TK_SOUND]
+    let (x, y) = mix_knob_of(0, MX_NEXT)
+    p.time += 0.5
+    click(mut p, x, y)
+    assert p.deep[TK_SOUND] != kit
+    tap_song(mut p, SG_UNDO)
+    assert p.deep[TK_SOUND] == kit
+    // flat is one step, whatever it changes
+    let before = p.deep[TK_LEVEL + 7]
+    tap_tray(mut p, 4)
+    assert p.mix_is_flat()
+    tap_song(mut p, SG_UNDO)
+    assert p.deep[TK_LEVEL + 7] == before
+    tap_tray(mut p, 5)
+    assert p.mix_spread() && p.deep[TK_PAN + 5] < 0.5 && p.deep[TK_PAN + 6] > 0.5
+    tap_tray(mut p, 5)
+    assert !p.mix_spread()
+    for who in 0i32..4 {
+        tap_tray(mut p, who)
+        assert p.tk.who == who
+        tap_tray(mut p, 6)
+        for t in 0..TRACKS { assert track_silent(p.deep, t) == (PART_OF[t].to_i32() != who) }
+    }
+    tap_tray(mut p, 7)
+    assert !p.mix_quiet()
+    // the name leads to all sounds
+    let (nx, ny) = mix_knob_of(3, MX_NAME)
+    p.time += 0.5
+    click(mut p, nx, ny)
+    assert p.open == 1
+}
+
+fn mix_wild(mut p: Panel, seed: u64) {
+    open_mix(mut p)
+    let s = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    let tele = [0.0f32; 480]
+    let down = [0i32; 128]
+    for i in 0..500 {
+        let x = 40.0 + (next(mut s) % 1120).to_f32()
+        let y = 90.0 + (next(mut s) % 480).to_f32()
+        p.time += (next(mut s) % 9).to_f32() * 0.1
+        p.pointer((next(mut s) % 5).to_i32(), x, y, (next(mut s) % 9).to_f32() - 4.0, (next(mut s) % 2).to_i32())
+        tele[T_BAND] = 2.0
+        for k in 0..8 { tele[T_BAND + 4 + k] = (next(mut s) % 2).to_f32() }
+        for k in 0..10 { tele[T_METERS[k]] = (next(mut s) % 400).to_f32() * 0.01 - 1.0 }
+        p.track_watch(tele, 0.02)
+        for _ in 0..200 {
+            let e = p.poll()
+            if e.kind == 0 { break }
+            let n = e.id.to_u64() % 128
+            if e.kind == 2 { down[n] = 1 }
+            if e.kind == 3 { down[n] = 0 }
+        }
+        if p.tk.view != V_MIX || p.open != TRACKER { if i % 20 == 0 {
+            p.track_mode(true)
+            p.open_tracker()
+            click(mut p, 793.0, 65.0)
+        } }
+        for k in 0..10 { assert p.tk.mix.meter[k] >= 0.0 && p.tk.mix.meter[k] <= 1.4 }
+        for t in 0..9 { let v = p.mix_value(t.to_i32() * 16); assert v >= 0.0 && v <= 1.0 }
+    }
+    p.pointer(2, 600.0, 600.0, 0.0, 0)
+    for _ in 0..200 {
+        p.time += 0.05
+        p.track_watch(tele, 0.05)
+        // the picture does this in the app: a sound you tried in the book ends by itself
+        if p.hush_at > 0.0 && p.time >= p.hush_at { p.release_key() }
+        for _ in 0..200 {
+            let e = p.poll()
+            if e.kind == 0 { break }
+            let n = e.id.to_u64() % 128
+            if e.kind == 2 { down[n] = 1 }
+            if e.kind == 3 { down[n] = 0 }
+        }
+    }
+    for n in 0..128 { assert down[n] == 0 }
+    assert p.tk.mix.held == -1
+    for i in TK_MODE..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+}

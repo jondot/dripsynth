@@ -68,6 +68,9 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         46 => track_wild(mut p, seed)
         47 => blocks_change(mut p)
         48 => blocks_song(mut p)
+        62 => mix_touch(mut p)
+        63 => mix_sounds(mut p)
+        64 => mix_wild(mut p, seed)
         _ => { assert false }
     }
 }

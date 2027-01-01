@@ -70,6 +70,8 @@ pub struct Tracker {
     tick: i32,
     /// The track that hit each drum last, whose mixer channel it goes through.
     channel: [i32; 11],
+    /// 1 for a track that rests and that you play all the same.
+    free: [i32; 8],
 }
 
 fn rest_lane() -> Track {
@@ -113,6 +115,7 @@ fn Engine.track_rest(mut e: Engine) {
 
 /// A deep value of the tracker changed.
 fn Engine.track_touch(mut e: Engine, id: u64) {
+    if id >= TK_MUTE && id < TK_PAN || id >= TK_SOLO && id < TK_TONE { e.track.free = [0; 8] }
     if id >= TK_SOLO && id < TK_TONE { for t in 0..TRACKS { if track_silent(e.deep, t) { e.track_quiet(t) } } }
     if id >= TK_CELL { return }
     if id == TK_AT { e.track_seek_to(choice(e.deep[TK_AT], AT_SIZE) & 2047) }
@@ -333,13 +336,8 @@ fn Engine.run_track(mut e: Engine, n: u64) {
         e.track.lanes[t].flash = s.vel
         if t < DRUM_TRACKS {
             let lane = std.num.clamp(s.note, 0, 10).to_u64()
-            let loud = e.deep[TK_LEVEL + t] / 0.7
-            let level = std.f32.clamp(s.vel * loud * loud, 0.0, 1.0)
-            let kit = std.num.clamp(choice(e.deep[TK_SOUND], 1025), 1, KIT_COUNT)
-            e.track.channel[lane] = t.to_i32()
-            e.hit_drum(LANE_NOTES[lane], level, kit)
-            e.band.kit = kit
-            if lane == 0 { e.band.cue(Q_KICK, 0, level) }
+            e.track_hit(t, lane, s.vel, 0)
+            if lane == 0 { e.band.cue(Q_KICK, 0, e.track_force(t, s.vel)) }
             continue
         }
         let k = e.track.lanes[t].n
@@ -389,21 +387,41 @@ fn Engine.run_track(mut e: Engine, n: u64) {
 
 // ---- what you play
 
+/// How hard a drum is hit, by the fader of its track.
+fn Engine.track_force(e: Engine, t: u64, vel: f32) -> f32 {
+    let loud = e.deep[TK_LEVEL + t] / 0.7
+    std.f32.clamp(vel * loud * loud, 0.0, 1.0)
+}
+
+/// Hits a drum for a track, which then goes through its channel.
+fn Engine.track_hit(mut e: Engine, t: u64, lane: u64, vel: f32, hand: i32) {
+    let kit = std.num.clamp(choice(e.deep[TK_SOUND], 1025), 1, KIT_COUNT)
+    e.track.channel[lane] = t.to_i32()
+    e.hit_drum(LANE_NOTES[lane], e.track_force(t, vel), kit)
+    e.band.kit = kit
+    for i in 0..24 {
+        if e.beats.hits[i].active == 0 || e.beats.hits[i].age != e.clock { continue }
+        e.beats.hits[i].track = t.to_i32()
+        e.beats.hits[i].force = vel
+        e.beats.hits[i].hand = hand
+    }
+}
+
 /// A key goes to the track under the cursor, and the panel hears of it.
 fn Engine.track_key(mut e: Engine, note: i32, vel: f32) {
     let t = choice(e.deep[TK_HAND], 8).to_u64()
     if t < DRUM_TRACKS {
         if vel <= 0.0 { return }
         let lane = lane_for(note)
-        let kit = std.num.clamp(choice(e.deep[TK_SOUND], 1025), 1, KIT_COUNT)
-        e.track.channel[lane.to_u64()] = t.to_i32()
-        e.hit_drum(LANE_NOTES[lane.to_u64()], vel, kit)
-        e.band.kit = kit
+        e.track_hit(t, lane.to_u64(), vel, 1)
         e.track.lanes[t].flash = vel
         return e.track_heard(lane + 2, vel)
     }
     e.tell_track(t, note, vel)
-    if vel > 0.0 { e.track.lanes[t].flash = vel }
+    if vel > 0.0 {
+        e.track.lanes[t].flash = vel
+        e.track.free[t] = 1
+    }
     if note + 2 <= 127 { e.track_heard(note + 2, vel) }
 }
 

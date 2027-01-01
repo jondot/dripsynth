@@ -1,23 +1,624 @@
-/// The mix view of the song.
+/// The mix view of the song: a strip for every track, grouped by who plays it, and one for all.
 namespace drip
 
+const MX_Y: f32 = 134.0
+const MX_W: f32 = 114.0
+const MX_CH_Y: f32 = 172.0
+const MX_CH_H: f32 = 192.0
+const MX_CAP: f32 = 32.0
+const MX_KNOB_Y: f32 = 387.0
+/// The place of a strip on the sheet for each track, and the last one for all together.
+const MX_X: [f32; 9] = [58.0, 172.0, 286.0, 412.0, 892.0, 538.0, 652.0, 766.0, 1018.0]
+const MX_ALL: i32 = 8
+const MX_ALL_W: f32 = 124.0
+
+// what is under the finger: 16 for each strip, and one of these
+const MX_FADER: i32 = 0
+const MX_PAN: i32 = 1
+const MX_SPACE: i32 = 4
+const MX_MUTE: i32 = 5
+const MX_SOLO: i32 = 6
+const MX_LAST: i32 = 7
+const MX_NEXT: i32 = 8
+const MX_NAME: i32 = 9
+const MX_PARTS: i32 = 10
+const MX_IDS: [u64; 5] = [TK_LEVEL, TK_PAN, TK_TONE, TK_ECHO, TK_SPACE]
+const MX_DRUMS: [str; 3] = ["kick", "snare", "hats"]
+const MX_SAYS: [i32; 8] = [0, 1, 4, 36, 67, 60, 60, 60]
+const MX_ONLY: [str; 4] = ["only beat", "only bass", "only chords", "only you"]
+
 @repr(C)
-struct Strips { over: i32 }
+struct Strips {
+    over: i32,
+    held: i32,
+    moved: i32,
+    /// The strips that have to be painted again, a bit for each.
+    dirty: i32,
+    from_x: f32,
+    from_y: f32,
+    from_v: f32,
+    wheel: i32,
+    wheel_at: f32,
+    meter: [f32; 10],
+    drawn: [f32; 10],
+    bob: [f32; 4],
+    seen_bob: [f32; 4],
+    drawn_bob: [f32; 4],
+    /// What stood there a frame ago, and when only the pieces were painted.
+    last: [f32; 10],
+    last_bob: [f32; 4],
+    tick: i32,
+    framed: i32,
+    /// The echo and the room that each sound brings along.
+    own: [[f32; 2]; 8],
+    own_of: [i32; 8],
+}
 
-fn Panel.mix_open(mut p: Panel) { p.track_put(TK_LOOP, 0.0) }
+fn Panel.mix_open(mut p: Panel) {
+    p.track_put(TK_LOOP, 0.0)
+    p.tk.mix.over = -1
+    p.tk.mix.held = -1
+    p.tk.mix.wheel = -1
+    p.tk.mix.own_of = [-1; 8]
+    p.mix_know()
+}
 
-fn Panel.mix_shut(mut p: Panel) {}
+fn Panel.mix_shut(mut p: Panel) {
+    if p.tk.mix.held >= 0 { p.mix_let_go() }
+    p.track_put(TK_HAND, choice_value(PART_MAIN[p.tk.who.to_u64()].to_i32(), 8))
+}
 
-fn Panel.mix_watch(mut p: Panel, tele: [f32], step: f32) {}
+/// Looks up what echo and room the sounds have.
+fn Panel.mix_know(mut p: Panel) {
+    for t in DRUM_TRACKS..TRACKS {
+        if p.deep[TK_SOUND + t] == 0.0 {
+            p.tk.mix.own[t] = [p.params[P_ECHO], p.params[P_SPACE]]
+            p.tk.mix.own_of[t] = -1
+            continue
+        }
+        let n = p.track_slot(t)
+        if n == p.tk.mix.own_of[t] { continue }
+        let row: [f32; 74] = [0.0; 74]
+        if p.has_sound(n) { row = p.book.rows[(n - OWN_FIRST).to_u64()] } else { let _ = preset(n, mut row) }
+        p.tk.mix.own[t] = [row[P_ECHO], row[P_SPACE]]
+        p.tk.mix.own_of[t] = n
+        p.tk.mix.dirty = p.tk.mix.dirty | 1 << t.to_i32()
+    }
+}
 
-fn Panel.mix_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {}
+fn Panel.mix_watch(mut p: Panel, tele: [f32], step: f32) {
+    p.mix_know()
+    p.tk.mix.tick = (p.tk.mix.tick + 1) % 1000000
+    p.tk.mix.last = p.tk.mix.meter
+    for k in 0..4 { p.tk.mix.last_bob[k] = p.tk.mix.seen_bob[k] }
+    let on = tele[T_BAND] > 1.5
+    let fall = std.f32.exp(-step * 9.0)
+    for i in 0..10 {
+        let now = if on { std.f32.clamp(tele[T_METERS[i]], 0.0, 1.4) } else { 0.0 }
+        let m = std.f32.max(now, p.tk.mix.meter[i] * fall)
+        p.tk.mix.meter[i] = if m < 0.0004 { 0.0 } else { m }
+    }
+    for k in 0..4 {
+        let top = 0.0f32
+        for t in PART_FROM[k]..PART_TO[k] { top = std.f32.max(top, p.tk.mix.meter[t]) }
+        p.tk.mix.bob[k] += (mix_high(top) - p.tk.mix.bob[k]) * unit(step * 18.0)
+        if p.tk.mix.bob[k] < 0.004 { p.tk.mix.bob[k] = 0.0 }
+        p.tk.mix.seen_bob[k] = p.tk.mix.bob[k] + p.part_bounce(k)
+    }
+}
 
-fn Panel.mix_tray(p: Panel, k: i32) -> Place { NO_SPOT }
+/// How high the meter stands for a loudness.
+fn mix_high(m: f32) -> f32 { unit(std.f32.pow(std.f32.max(m, 0.0), 0.55)) }
 
-fn Panel.mix_press(mut p: Panel, k: i32) {}
+// ---- where things are
 
-fn Panel.draw_mix_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {}
+fn mix_wide(t: i32) -> f32 { if t == MX_ALL { MX_ALL_W } else { MX_W } }
 
-fn Panel.draw_mix(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+fn mix_mid(t: i32) -> f32 { MX_X[t.to_u64()] + mix_wide(t) * 0.5 }
 
-fn Panel.mix_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 { first }
+fn mix_spot(t: i32, part: i32) -> Place {
+    let x = MX_X[t.to_u64()]
+    if part == MX_FADER { return at_spot(x + 5.0, MX_CH_Y - 4.0, mix_wide(t) - 10.0, MX_CH_H + 8.0) }
+    if t == MX_ALL { return if part == MX_PAN { at_spot(x + 24.0, 370.0, MX_ALL_W - 48.0, 92.0) } else { NO_SPOT } }
+    if part >= MX_PAN && part <= MX_SPACE { return at_spot(x + 1.0 + (part - 1).to_f32() * 28.0, 370.0, 28.0, 47.0) }
+    if part == MX_MUTE { return at_spot(x + 6.0, 423.0, 50.0, 29.0) }
+    if part == MX_SOLO { return at_spot(x + 58.0, 423.0, 50.0, 29.0) }
+    if t < 3 {
+        if part == MX_NAME { return at_spot(x + 4.0, 137.0, MX_W - 8.0, 29.0) }
+        // the three drums have one kit, and one place to choose it
+        if t > 0 { return NO_SPOT }
+        if part == MX_LAST { return at_spot(270.0, 99.0, 30.0, 29.0) }
+        if part == MX_NEXT { return at_spot(364.0, 99.0, 30.0, 29.0) }
+        return NO_SPOT
+    }
+    if part == MX_LAST { return at_spot(x + 2.0, 137.0, 28.0, 29.0) }
+    if part == MX_NEXT { return at_spot(x + MX_W - 30.0, 137.0, 28.0, 29.0) }
+    if part == MX_NAME { return at_spot(x + 30.0, 137.0, MX_W - 60.0, 29.0) }
+    NO_SPOT
+}
+
+fn mix_at(x: f32, y: f32) -> i32 {
+    for t in 0i32..9 { for k in 0i32..MX_PARTS { if mix_spot(t, k).has(x, y) { return t * 16 + k } } }
+    -1
+}
+
+/// The value under a fader or a knob.
+fn mix_id(at: i32) -> u64 {
+    let part = (at % 16).to_u64()
+    if at / 16 == MX_ALL { TK_PUMP } else { MX_IDS[part] + (at / 16).to_u64() }
+}
+
+fn mix_turns(at: i32) -> bool { at >= 0 && at % 16 <= MX_SPACE }
+
+/// What a fader or a knob stands at. An echo or a room you never touched is the sound's own.
+fn Panel.mix_value(p: Panel, at: i32) -> f32 {
+    if at == MX_ALL * 16 { return p.params[P_MASTER] }
+    let id = mix_id(at)
+    let t = (at / 16).to_u64()
+    if id >= TK_ECHO && id < TK_ECHO + 16 && t >= DRUM_TRACKS && t < TRACKS && p.deep[id] == 0.0 { return p.tk.mix.own[t][if id < TK_SPACE { 0u64 } else { 1 }] }
+    p.deep[id]
+}
+
+fn mix_cap_y(v: f32) -> f32 { MX_CH_Y + 3.0 + (1.0 - v) * (MX_CH_H - MX_CAP - 6.0) }
+
+// ---- the hands
+
+/// Sets a value, and paints only its strip again.
+fn Panel.mix_set(mut p: Panel, at: i32, value: f32) {
+    if at == MX_ALL * 16 { p.set(P_MASTER, value) } else {
+        let id = mix_id(at)
+        // none at all is less than the sound's own
+        let least = if id >= TK_ECHO && id < TK_ECHO + 16 && at / 16 >= 3 { 0.002f32 } else { 0.0 }
+        let was = p.stale
+        let seen = p.tk.seen
+        p.track_set(id, std.f32.clamp(value, least, 1.0))
+        p.stale = was
+        p.tk.seen = seen
+    }
+    p.tk.mix.dirty = p.tk.mix.dirty | 1 << (at / 16)
+}
+
+fn Panel.mix_home(mut p: Panel, at: i32) {
+    if at == MX_ALL * 16 { p.mix_set(at, p.home_of(P_MASTER)) } else { p.track_set(mix_id(at), track_rest(mix_id(at))) }
+}
+
+fn Panel.mix_let_go(mut p: Panel) {
+    if p.tk.mix.held == MX_ALL * 16 { p.grasp(P_MASTER, false) }
+    p.tk.mix.held = -1
+    p.stale = 1
+}
+
+fn Panel.mix_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) {
+    let at = mix_at(x, y)
+    let held = p.tk.mix.held
+    if held < 0 && at != p.tk.mix.over {
+        if p.tk.mix.over >= 0 { p.tk.mix.dirty = p.tk.mix.dirty | 1 << (p.tk.mix.over / 16) }
+        if at >= 0 { p.tk.mix.dirty = p.tk.mix.dirty | 1 << (at / 16) }
+        p.tk.mix.over = at
+    }
+    if kind == UP {
+        if held >= 0 { p.mix_let_go() }
+        return
+    }
+    if kind == WHEEL {
+        if held >= 0 || !mix_turns(at) || delta == 0.0 { return }
+        if p.tk.mix.wheel != at || p.time > p.tk.mix.wheel_at + 0.7 || p.time < p.tk.mix.wheel_at {
+            p.track_step()
+            p.stale = 1
+        }
+        p.tk.mix.wheel = at
+        p.tk.mix.wheel_at = p.time
+        return p.mix_set(at, p.mix_value(at) + delta * (if fine == 1 { 0.01 } else { 0.04 }))
+    }
+    if kind == DOWN || kind == DOUBLE {
+        if held >= 0 { p.mix_let_go() }
+        if at < 0 { return }
+        p.tk.mix.held = at
+        p.tk.mix.wheel = -1
+        p.tk.mix.from_x = x
+        p.tk.mix.from_y = y
+        p.tk.mix.moved = 0
+        p.track_step()
+        p.stale = 1
+        if at == MX_ALL * 16 { p.grasp(P_MASTER, true) }
+        if !mix_turns(at) { return p.mix_tap(at) }
+        if kind == DOUBLE { p.mix_home(at) } else if at % 16 == MX_FADER {
+            // the fader comes to a finger that isn't on it
+            let cap = mix_cap_y(p.mix_value(at))
+            if y < cap - 4.0 || y > cap + MX_CAP + 4.0 { p.mix_set(at, 1.0 - (y - MX_CH_Y - 3.0 - MX_CAP * 0.5) / (MX_CH_H - MX_CAP - 6.0)) }
+        }
+        p.tk.mix.from_v = p.mix_value(at)
+        return
+    }
+    if kind != MOVE || !mix_turns(held) { return }
+    let dx = x - p.tk.mix.from_x
+    let dy = p.tk.mix.from_y - y
+    if p.tk.mix.moved == 0 && dx.abs() + dy.abs() < 3.0 { return }
+    if p.tk.mix.moved == 0 { p.stale = 1 }
+    p.tk.mix.moved = 1
+    let way = if held % 16 == MX_FADER { dy / (MX_CH_H - MX_CAP - 6.0) } else { (dy + dx) / 130.0 }
+    p.mix_set(held, p.tk.mix.from_v + way * (if fine == 1 { 0.2 } else { 1.0 }))
+}
+
+fn Panel.mix_tap(mut p: Panel, at: i32) {
+    let t = (at / 16).to_u64()
+    match at % 16 {
+        MX_MUTE => p.track_set(TK_MUTE + t, if p.deep[TK_MUTE + t] >= 0.5 { 0.0 } else { 1.0 })
+        MX_SOLO => p.track_set(TK_SOLO + t, if p.deep[TK_SOLO + t] >= 0.5 { 0.0 } else { 1.0 })
+        MX_LAST => p.mix_sound(t, -1)
+        MX_NEXT => p.mix_sound(t, 1)
+        _ => {
+            p.mix_hands(t)
+            if t < DRUM_TRACKS { p.song_say(MX_SAYS[t], 0.8, 0.25) } else { p.pick_sound(t.to_i32()) }
+        }
+    }
+}
+
+/// The keys play this track now.
+fn Panel.mix_hands(mut p: Panel, t: u64) {
+    p.song_who(PART_OF[t].to_i32())
+    if t >= DRUM_TRACKS { p.track_put(TK_HAND, choice_value(t.to_i32(), 8)) }
+}
+
+/// The next sound of the same kind, or the next kit.
+fn Panel.mix_sound(mut p: Panel, t: u64, by: i32) {
+    p.mix_hands(t)
+    if t < DRUM_TRACKS {
+        let kit = std.num.max(choice(p.deep[TK_SOUND], 1025) - 1, 0)
+        p.track_set(TK_SOUND, choice_value((kit + by + KIT_COUNT) % KIT_COUNT + 1, 1025))
+    } else {
+        let now = p.track_slot(t)
+        let n = p.beside(now, by)
+        let kind = p.kind_of(now)
+        for _ in 0..SOUND_SLOTS {
+            if kind < 0 || p.kind_of(n) == kind { break }
+            n = p.beside(n, by)
+        }
+        if p.deep[TK_SOUND + t] == 0.0 { p.load(n) } else { p.track_set(TK_SOUND + t, choice_value(n + 1, 1025)) }
+    }
+    if !p.track_going() { p.song_say(MX_SAYS[t], 0.8, 0.4) }
+}
+
+// ---- the tray
+
+fn Panel.mix_tray(p: Panel, k: i32) -> Place {
+    if k >= 0 && k < 4 { at_spot(640.0 + k.to_f32() * 122.0, TRAY_Y + 5.0, 118.0, TRAY_H - 11.0) } else { NO_SPOT }
+}
+
+/// Whether only this part plays.
+fn Panel.mix_only(p: Panel, part: u64) -> bool {
+    for t in 0..TRACKS { if track_silent(p.deep, t) == (PART_OF[t] == part) { return false } }
+    true
+}
+
+fn Panel.mix_quiet(p: Panel) -> bool {
+    for t in 0..TRACKS { if track_silent(p.deep, t) { return true } }
+    false
+}
+
+fn mix_side(t: u64) -> f32 { [0.5f32, 0.5, 0.66, 0.5, 0.5, 0.2, 0.8, 0.5][t] }
+
+fn Panel.mix_spread(p: Panel) -> bool {
+    for t in 0..TRACKS { if (p.deep[TK_PAN + t] - mix_side(t)).abs() > 0.004 { return false } }
+    true
+}
+
+fn Panel.mix_is_flat(p: Panel) -> bool {
+    for t in 0..TRACKS { for k in 0..5 { if p.deep[MX_IDS[k] + t] != track_rest(MX_IDS[k] + t) { return false } } }
+    p.deep[TK_PUMP] == track_rest(TK_PUMP)
+}
+
+fn Panel.mix_press(mut p: Panel, k: i32) {
+    let who = p.tk.who.to_u64()
+    let only = p.mix_only(who)
+    let spread = p.mix_spread()
+    p.track_step()
+    for t in 0..TRACKS {
+        match k {
+            0 => { for i in 0..5 { p.track_set(MX_IDS[i] + t, track_rest(MX_IDS[i] + t)) } }
+            1 => p.track_set(TK_PAN + t, if spread { 0.5 } else { mix_side(t) })
+            2 => {
+                let mine = PART_OF[t] == who
+                p.track_set(TK_SOLO + t, if mine && !only { 1.0 } else { 0.0 })
+                if mine { p.track_set(TK_MUTE + t, 0.0) }
+            }
+            3 => {
+                p.track_set(TK_SOLO + t, 0.0)
+                p.track_set(TK_MUTE + t, 0.0)
+            }
+            _ => {}
+        }
+    }
+    if k == 0 { p.track_set(TK_PUMP, track_rest(TK_PUMP)) }
+}
+
+fn Panel.draw_mix_tray(p: Panel, mut fb: [u32], c: Canvas, q: Tints) {
+    let who = p.tk.who.to_u64()
+    p.tray_key(mut fb, c, 4, "flat", words("back to rest"), false, !p.mix_is_flat())
+    p.tray_key(mut fb, c, 5, "wide", words("left and right"), p.mix_spread(), true)
+    p.tray_key(mut fb, c, 6, MX_ONLY[who], label(), p.mix_only(who), true)
+    p.tray_key(mut fb, c, 7, "everyone", label(), false, p.mix_quiet())
+}
+
+// ---- pictures
+
+fn mix_seen(c: Canvas, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let r = c.clip(x, y, w, h)
+    r.x1 > r.x0 && r.y1 > r.y0
+}
+
+/// A small knob: a ring that fills from where it rests, and a cap with a line.
+fn draw_mix_knob(mut fb: [u32], c: Canvas, q: Tints, x: f32, y: f32, r: f32, v: f32, rest: f32, tone: Rgb, a: f32, press: bool) {
+    let z = suit(c.skin)
+    let s = c.s
+    let lo = std.f32.min(v, rest)
+    let hi = std.f32.max(v, rest)
+    let bare = mix(q.ink, q.bg, 0.76)
+    let wide = std.f32.max(r * 0.2, 2.3)
+    paint(mut fb, c, x - r - 2.0, y - r - 2.0, x + r + 2.0, y + r + 2.0) { px, py =>
+        let d = (length(px - x, py - y) - r).abs() - wide * 0.5
+        let at = 0.5 + std.f32.atan2(px - x, y - py) * 0.21220659
+        let edge = unit((at + 0.012) * 40.0) * unit((1.012 - at) * 40.0)
+        let full = unit((at - lo) * 30.0 + 0.5) * unit((hi - at) * 30.0 + 0.5)
+        (mix(bare, tone, if hi - lo < 0.006 { 0.0 } else { full * a }), cover(d, s) * edge)
+    }
+    let k = r * 0.68
+    fill_circle(mut fb, c, x, y + 1.5, k, q.shadow, 0.28)
+    fill_circle(mut fb, c, x, y, k, if press { mix(z.key, tone, 0.25) } else { z.key }, 1.0)
+    let turn = (v * 270.0 - 225.0) * 0.017453293
+    let dx = std.f32.cos(turn)
+    let dy = std.f32.sin(turn)
+    line(mut fb, c, x + dx * k * 0.25, y + dy * k * 0.25, x + dx * k * 0.74, y + dy * k * 0.74, std.f32.max(r * 0.16, 1.9), z.key_ink, 1.0)
+}
+
+/// What a knob does, as a tiny picture: two sides, dark and bright, a sound that comes again, a room.
+fn draw_mix_sign(mut fb: [u32], c: Canvas, k: i32, x: f32, y: f32, ink: Rgb, a: f32) {
+    match k {
+        1 => { for w in 0..2 {
+            let way = if w == 0 { -1.0f32 } else { 1.0 }
+            line(mut fb, c, x + way * 2.6, y - 2.8, x + way * 5.4, y, 1.5, ink, a)
+            line(mut fb, c, x + way * 5.4, y, x + way * 2.6, y + 2.8, 1.5, ink, a)
+        } }
+        2 => {
+            ring(mut fb, c, x, y, 3.9, 1.4, ink, a)
+            fill_circle(mut fb, c.clip(x, y - 6.0, 6.0, 12.0), x, y, 4.0, ink, a)
+        }
+        3 => {
+            fill_circle(mut fb, c, x - 4.6, y, 2.4, ink, a)
+            fill_circle(mut fb, c, x + 1.0, y, 1.7, ink, a * 0.8)
+            fill_circle(mut fb, c, x + 5.4, y, 1.1, ink, a * 0.6)
+        }
+        _ => {
+            fill_circle(mut fb, c, x, y, 1.5, ink, a)
+            ring(mut fb, c, x, y, 4.4, 1.3, ink, a * 0.8)
+        }
+    }
+}
+
+/// The word and the value of what you turn.
+fn Panel.mix_words(p: Panel, at: i32) -> Label {
+    let v = p.mix_value(at)
+    let l = label()
+    let by = ((v - 0.5) * 200.0).round().to_i32()
+    if at == MX_ALL * 16 + MX_PAN {
+        l.add("pump ")
+        percent(v, mut l)
+        return l
+    }
+    match at % 16 {
+        MX_PAN => {
+            if by == 0 { return words("middle") }
+            l.add(if by < 0 { "left " } else { "right " })
+            l.number(by.abs())
+        }
+        2 => {
+            if by == 0 { return words("tone") }
+            l.add(if by < 0 { "dark " } else { "bright " })
+            l.number(by.abs())
+        }
+        3 => {
+            l.add("echo ")
+            percent(v, mut l)
+        }
+        MX_SPACE => {
+            l.add("space ")
+            percent(v, mut l)
+        }
+        _ => percent(v, mut l)
+    }
+    l
+}
+
+/// A small arrow to the left or the right.
+fn draw_mix_arrow(mut fb: [u32], c: Canvas, s: Place, way: f32, ink: Rgb, a: f32) {
+    let x = s.x + s.w * 0.5
+    let y = s.y + s.h * 0.5
+    line(mut fb, c, x - way * 2.0, y - 4.4, x + way * 2.4, y, 2.0, ink, a)
+    line(mut fb, c, x + way * 2.4, y, x - way * 2.0, y + 4.4, 2.0, ink, a)
+}
+
+/// A name between its two arrows.
+fn Panel.draw_mix_name(p: Panel, mut fb: [u32], c: Canvas, q: Tints, t: i32, name: Label, x: f32, w: f32, y: f32) {
+    for k in MX_LAST..MX_NAME {
+        let s = mix_spot(t, k)
+        let on = p.tk.mix.over == t * 16 + k
+        if on { fill_box(mut fb, c, s.x + 2.0, s.y + 2.0, s.w - 4.0, s.h - 4.0, 8.0, q.ink, 0.1) }
+        draw_mix_arrow(mut fb, c, s, if k == MX_LAST { -1.0 } else { 1.0 }, q.ink, if on { 1.0 } else { 0.55 })
+    }
+    let room = w - 54.0
+    let size = std.f32.min(8.0, 8.0 * room / std.f32.max(name.width(8.0), 1.0))
+    let cut = -1i32
+    if size < 6.8 { for i in 0..name.n { if name.b[i] == ' ' { cut = i.to_i32() } } }
+    if cut < 1 { return name.draw(mut fb, c, x + (w - name.width(size)) * 0.5, y + 14.6 + size * 0.5, size, size * 0.24, q.ink, 1.0) }
+    // a long one has two lines
+    for k in 0i32..2 {
+        let l = label()
+        for i in 0..name.n {
+            let at = i.to_i32()
+            if k == 0 && at < cut || k == 1 && at > cut { l.letter(name.b[i]) }
+        }
+        let small = std.f32.min(6.8, 6.8 * room / std.f32.max(l.width(6.8), 1.0))
+        l.draw(mut fb, c, x + (w - l.width(small)) * 0.5, y + 12.0 + k.to_f32() * 12.0, small, 1.65, q.ink, 1.0)
+    }
+}
+
+/// The fader with the meter in its channel. `m` and `m2` are the two sides of the meter.
+fn Panel.draw_mix_fader(p: Panel, mut fb: [u32], c: Canvas, q: Tints, t: i32, tone: Rgb, deep: Rgb, m: f32, m2: f32, off: bool) {
+    let z = suit(c.skin)
+    let x = mix_mid(t)
+    let at = t * 16
+    let w = if t == MX_ALL { 56.0f32 } else { 46.0 }
+    fill_box(mut fb, c, x - w * 0.5, MX_CH_Y, w, MX_CH_H, 14.0, mix(q.bg, q.ink, 0.12), 1.0)
+    let room = MX_CH_H - 8.0
+    let half = (w - 8.0) * 0.5
+    let pair = t == MX_ALL
+    for k in 0..(if pair { 2u64 } else { 1 }) {
+        let h = mix_high(if k == 0 { m } else { m2 }) * room
+        if h < 1.0 { continue }
+        let wide = if pair { half - 1.5 } else { half * 2.0 }
+        let left = if k == 0 { x - half } else { x + 1.5 }
+        fill_box(mut fb, c, left, MX_CH_Y + 4.0 + room - h, wide, h, std.f32.min(10.0, h * 0.5), tone, 1.0)
+    }
+    // where it rests
+    let v = p.mix_value(at)
+    let rest = if t == MX_ALL { -1.0f32 } else { track_rest(TK_LEVEL) }
+    if rest >= 0.0 {
+        let y = mix_cap_y(rest) + MX_CAP * 0.5
+        line(mut fb, c, x - w * 0.5 - 9.0, y, x - w * 0.5 - 4.0, y, 1.8, q.soft, 0.7)
+        line(mut fb, c, x + w * 0.5 + 4.0, y, x + w * 0.5 + 9.0, y, 1.8, q.soft, 0.7)
+    }
+    let held = p.tk.mix.held == at
+    let hot = held || p.tk.mix.over == at
+    let y = mix_cap_y(v)
+    let wide = w + 16.0
+    soft_box(mut fb, c, x - wide * 0.5 + 2.0, y + 5.0, wide - 4.0, MX_CAP, 9.0, 7.0, q.shadow, 0.3)
+    key_box(mut fb, c, plain_piece(at_spot(x - wide * 0.5, y, wide, MX_CAP)), 9.0, z.key, 0.0, if hot { 1.0 } else { 0.0 })
+    if hot {
+        let l = p.mix_words(at)
+        l.draw(mut fb, c, x - l.width(10.0) * 0.5, y + 20.6, 10.0, 2.5, z.key_ink, 1.0)
+    } else { fill_box(mut fb, c, x - wide * 0.5 + 9.0, y + MX_CAP * 0.5 - 2.5, wide - 18.0, 4.0, 2.0, if off { mix(z.key_ink, z.key, 0.6) } else { deep }, 1.0) }
+}
+
+fn Panel.draw_mix_key(p: Panel, mut fb: [u32], c: Canvas, at: i32, word: str, on: bool, tone: Rgb) {
+    let z = suit(c.skin)
+    let s = mix_spot(at / 16, at % 16)
+    let col = if on { tone } else { z.key }
+    let down = if p.tk.mix.held == at { 1.0f32 } else { 0.0 }
+    key_box(mut fb, c, plain_piece(s), 8.0, col, down, if p.tk.mix.over == at { 1.0 } else { 0.0 })
+    text_mid(mut fb, c, word, s.x + s.w * 0.5, s.y + 17.4 + down * 1.6, 7.0, 1.75, if on { ink_on(col) } else { z.key_ink }, if on { 1.0 } else { 0.8 })
+}
+
+fn Panel.draw_mix_strip(p: Panel, mut fb: [u32], c: Canvas, q: Tints, t: i32) {
+    let k = t.to_u64()
+    let part = PART_OF[k]
+    let x = MX_X[k]
+    let off = track_silent(p.deep, k)
+    let tone = if off { q.soft } else { q.tones[part] }
+    if mix_seen(c, x, 136.0, MX_W, 31.0) {
+        if t < 3 {
+            let s = mix_spot(t, MX_NAME)
+            if p.tk.mix.over == t * 16 + MX_NAME { fill_box(mut fb, c, s.x, s.y + 2.0, s.w, s.h - 4.0, 8.0, q.ink, 0.1) }
+            text_mid(mut fb, c, MX_DRUMS[k], x + MX_W * 0.5, 155.2, 8.0, 1.92, q.ink, 1.0)
+        } else {
+            let s = mix_spot(t, MX_NAME)
+            if p.tk.mix.over == t * 16 + MX_NAME { fill_box(mut fb, c, s.x, s.y + 2.0, s.w, s.h - 4.0, 8.0, q.ink, 0.1) }
+            let l = label()
+            p.sound_label(p.track_slot(k), mut l)
+            p.draw_mix_name(mut fb, c, q, t, l, x, MX_W, 137.0)
+        }
+    }
+    if mix_seen(c, x, MX_CH_Y - 6.0, MX_W, MX_CH_H + 14.0) { p.draw_mix_fader(mut fb, c, q, t, tone, q.tones[part], p.tk.mix.meter[k], p.tk.mix.meter[k], off) }
+    if mix_seen(c, x, 368.0, MX_W, 50.0) { for i in 1i32..5 {
+        let at = t * 16 + i
+        let s = mix_spot(t, i)
+        let v = p.mix_value(at)
+        let hot = p.tk.mix.held == at
+        let id = mix_id(at)
+        // what the sound brings along is paler than what you turned
+        let own = i >= 3 && p.deep[id] == 0.0
+        draw_mix_knob(mut fb, c, q, s.x + 14.0, MX_KNOB_Y, 11.0, v, if i < 3 { 0.5 } else { 0.0 }, q.tones[part], if off { 0.3 } else if own { 0.45 } else { 1.0 }, hot)
+        draw_mix_sign(mut fb, c, i, s.x + 14.0, 409.0, q.ink, if hot || p.tk.mix.over == at { 1.0 } else { 0.5 })
+    } }
+    if mix_seen(c, x, 420.0, MX_W, 36.0) {
+        p.draw_mix_key(mut fb, c, t * 16 + MX_MUTE, "mute", p.deep[TK_MUTE + k] >= 0.5, q.ink)
+        p.draw_mix_key(mut fb, c, t * 16 + MX_SOLO, "solo", p.deep[TK_SOLO + k] >= 0.5, q.tones[part])
+    }
+    // the value over the knob under your finger
+    let at = if p.tk.mix.held >= 0 { p.tk.mix.held } else { p.tk.mix.over }
+    if at / 16 == t && at % 16 >= MX_PAN && at % 16 <= MX_SPACE {
+        let l = p.mix_words(at)
+        let w = l.width(8.6) + 18.0
+        let s = mix_spot(t, at % 16)
+        let left = std.f32.clamp(s.x + 14.0 - w * 0.5, x + 3.0, x + MX_W - w - 3.0)
+        fill_box(mut fb, c, left, 344.0, w, 25.0, 9.0, q.ink, 1.0)
+        l.draw(mut fb, c, left + 9.0, 360.2, 8.6, 2.1, q.bg, 1.0)
+    }
+}
+
+fn Panel.draw_mix(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    for k in 0..4 {
+        let x = MX_X[PART_FROM[k]]
+        let w = MX_W * (PART_TO[k] - PART_FROM[k]).to_f32()
+        if !mix_seen(c, x - 6.0, VIEW_Y, w + 12.0, VIEW_H) { continue }
+        let awake = false
+        for t in PART_FROM[k]..PART_TO[k] { if !track_silent(p.deep, t) { awake = true } }
+        if mix_seen(c, x, VIEW_Y, w, 60.0) {
+            let up = p.tk.mix.bob[k]
+            p.draw_friend(mut fb, c, k, x + w * 0.5, MX_Y + [4.0f32, 9.0, 12.0, 11.0][k] - up * 7.0, if k == 0 { 64.0 } else { 84.0 }, up * 0.35 + p.part_bounce(k) * 0.5, awake)
+        }
+        fill_box(mut fb, c, x, MX_Y, w, 326.0, 16.0, q.beds[k], 1.0)
+        for t in PART_FROM[k]..PART_TO[k] { if mix_seen(c, MX_X[t], MX_Y, MX_W, 330.0) { p.draw_mix_strip(mut fb, c, q, t.to_i32()) } }
+        if k == 0 && mix_seen(c, 268.0, 97.0, 130.0, 33.0) {
+            fill_box(mut fb, c, 268.0, 100.0, 128.0, 27.0, 10.0, q.beds[0], 1.0)
+            let kit = std.num.clamp(choice(p.deep[TK_SOUND], 1025), 1, KIT_COUNT)
+            p.draw_mix_name(mut fb, c, q, 0, words(KIT_NAMES[kit.to_u64()]), 268.0, 128.0, 99.0)
+        }
+    }
+    let x = MX_X[8]
+    if !mix_seen(c, x - 4.0, MX_Y, MX_ALL_W + 8.0, 330.0) { return }
+    fill_box(mut fb, c, x, MX_Y, MX_ALL_W, 326.0, 16.0, q.card, 1.0)
+    text_mid(mut fb, c, "all", mix_mid(MX_ALL), 155.2, 8.0, 1.92, q.ink, 1.0)
+    p.draw_mix_fader(mut fb, c, q, MX_ALL, q.now, suit(c.skin).key_ink, p.tk.mix.meter[8], p.tk.mix.meter[9], false)
+    let at = MX_ALL * 16 + MX_PAN
+    let hot = p.tk.mix.held == at
+    draw_mix_knob(mut fb, c, q, mix_mid(MX_ALL), 402.0, 23.0, p.deep[TK_PUMP], 0.0, q.ink, 1.0, hot)
+    let l = if hot || p.tk.mix.over == at { p.mix_words(at) } else { words("pump") }
+    l.draw(mut fb, c, mix_mid(MX_ALL) - l.width(8.0) * 0.5, 445.0, 8.0, 1.92, q.ink, 1.0)
+}
+
+fn Panel.mix_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let count = first
+    let dirty = p.tk.mix.dirty
+    p.tk.mix.dirty = 0
+    for t in 0i32..9 {
+        if dirty >> t & 1 == 1 { count = p.song_patch(mut fb, c, at_spot(MX_X[t.to_u64()], MX_Y, mix_wide(t), 328.0), tele, mut rects, count) }
+    }
+    if dirty & 1 == 1 { count = p.song_patch(mut fb, c, at_spot(266.0, 97.0, 132.0, 33.0), tele, mut rects, count) }
+    // the whole sheet was painted in the frame before this one
+    if p.tk.mix.framed + 1 != p.tk.mix.tick {
+        for i in 0..10 { p.tk.mix.drawn[i] = mix_high(p.tk.mix.last[i]) * (MX_CH_H - 8.0) }
+        p.tk.mix.drawn_bob = p.tk.mix.last_bob
+    }
+    p.tk.mix.framed = p.tk.mix.tick
+    // only the piece of the meter that came or went
+    for i in 0..10 {
+        let t = std.num.min(i.to_i32(), MX_ALL)
+        let room = MX_CH_H - 8.0
+        let was = p.tk.mix.drawn[i]
+        let now = mix_high(p.tk.mix.meter[i]) * room
+        if (was - now).abs() < 0.35 { continue }
+        p.tk.mix.drawn[i] = now
+        if dirty >> t & 1 == 1 { continue }
+        let top = MX_CH_Y + 4.0 + room - std.f32.max(was, now)
+        let x = mix_mid(t) - (if i == 8 { 25.0 } else if i == 9 { 0.0 } else { 20.0 })
+        count = p.song_patch(mut fb, c, at_spot(x, top - 1.0, if i < 8 { 40.0 } else { 25.0 }, (was - now).abs() + 13.0), tele, mut rects, count)
+    }
+    for k in 0..4 {
+        let now = p.tk.mix.seen_bob[k]
+        if (now - p.tk.mix.drawn_bob[k]).abs() < 0.012 { continue }
+        p.tk.mix.drawn_bob[k] = now
+        let x = MX_X[PART_FROM[k]] + MX_W * (PART_TO[k] - PART_FROM[k]).to_f32() * 0.5
+        count = p.song_patch(mut fb, c, at_spot(x - 56.0, VIEW_Y, if k == 0 { 97.0 } else { 112.0 }, MX_Y - VIEW_Y + 1.0), tele, mut rects, count)
+    }
+    count
+}

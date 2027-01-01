@@ -201,6 +201,12 @@ pub struct Hit {
     seed: u32,
     time: f32,
     vel: f32,
+    /// Where `vel` goes, when a mixer turns this hit up or down while it rings.
+    goal: f32,
+    /// The track of the song that hit it, and how hard, or else -1. And 1 when a hand did.
+    track: i32,
+    force: f32,
+    hand: i32,
     pan: f32,
     fade: f32,
     freq: f32,
@@ -280,6 +286,8 @@ fn start_drum(mut h: Hit, kit: i32, note: i32, vel: f32, age: u32) {
     h.seed = age.wrapping_mul(2654435761u32) | 1u32
     h.time = 0.0
     h.vel = 0.25 + 0.75 * vel
+    h.goal = h.vel
+    h.track = -1
     h.fade = 1.0
     h.freq = 100.0
     h.sweep = 0.0
@@ -365,8 +373,9 @@ fn render_drum(mut h: Hit, sr: f32, tune: f32, longer: f32, bright: f32, white: 
     let hiss = std.f32.exp2(FALL * std.f32.max(h.time - bursts, 0.0) / (h.hiss_time * longer))
     let push = 1.0 + h.grit * h.grit * 9.0
     let pull = 1.0 / (1.0 + h.grit * h.grit * 3.0)
-    let l = (1.0 - std.f32.max(h.pan, 0.0)) * h.gain * h.vel * 0.62
-    let r = (1.0 + std.f32.min(h.pan, 0.0)) * h.gain * h.vel * 0.62
+    let l = (1.0 - std.f32.max(h.pan, 0.0)) * h.gain * 0.62
+    let r = (1.0 + std.f32.min(h.pan, 0.0)) * h.gain * 0.62
+    let turn = (h.goal - h.vel) / n.to_f32()
     let choke = if h.choke == 1 { std.f32.exp2(FALL * dt / 0.03) } else { 1.0 }
     for i in 0..n {
         let hz = h.freq * tune * std.f32.exp2(h.sweep / 12.0 * std.f32.exp2(FALL * h.time / h.fall))
@@ -425,9 +434,12 @@ fn render_drum(mut h: Hit, sr: f32, tune: f32, longer: f32, bright: f32, white: 
         x *= h.fade
         tone *= tone_step
         h.time += dt
+        h.vel += turn
+        x *= h.vel
         left[i] += x * l
         right[i] += x * r
     }
+    h.vel = h.goal
     let rest = std.f32.max(tone * h.tone, hiss * std.f32.max(h.hiss, h.metal))
     if (rest < 0.0001 || h.fade < 0.0001) && h.time > bursts + block { h.active = 0 }
 }

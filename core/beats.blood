@@ -361,6 +361,8 @@ pub struct Beats {
     tapped: i32,
     /// The step each drum leaves out, as a hand has just played it.
     skip: [i64; 11],
+    /// How loud the drums of the first three tracks are, for the mixer.
+    meters: [f32; 3],
     bus: Bus,
 }
 
@@ -402,7 +404,10 @@ pub fn Beats.init(mut b: Beats) {
     b.at = -1
     b.rolled = -1
     b.quiet = 1000.0
-    for i in 0..11 { b.skip[i] = -1 }
+    for i in 0..11 {
+        b.skip[i] = -1
+        b.bus.lanes[i].gain_l = -1.0
+    }
     for i in 0..2 { b.spots[i * 3] = -1 }
 }
 
@@ -493,6 +498,8 @@ fn Engine.beat_drum(mut e: Engine, note: i32, vel: f32) {
     e.hit_drum(note, vel, choice(e.deep[B_KIT], KIT_COUNT) + 1)
 }
 
+fn hit_force(vel: f32) -> f32 { vel * (0.4 + 0.6 * vel) }
+
 /// The same for any kit, whatever the mixer leaves out.
 fn Engine.hit_drum(mut e: Engine, note: i32, vel: f32, kit: i32) {
     let lane = drum_of(note)
@@ -512,7 +519,8 @@ fn Engine.hit_drum(mut e: Engine, note: i32, vel: f32, kit: i32) {
         }
     }
     start_drum(mut e.beats.hits[pick], kit, note, vel, e.clock)
-    e.beats.hits[pick].vel = vel * (0.4 + 0.6 * vel)
+    e.beats.hits[pick].vel = hit_force(vel)
+    e.beats.hits[pick].goal = hit_force(vel)
     e.beats.flash[lane.to_u64()] = 0.3 + 0.7 * vel
     e.beats.quiet = 0.0
 }
