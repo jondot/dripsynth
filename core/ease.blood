@@ -59,16 +59,16 @@ pub fn ease_name(id: u64, mut l: Label) {
 
 // ---- scales
 
-fn scale_chosen(deep: [f32; 5384]) -> bool { choice(deep[D_SCALE], SCALE_COUNT) > 0 }
+fn scale_chosen(deep: [f32; 13704]) -> bool { choice(deep[D_SCALE], SCALE_COUNT) > 0 }
 
 /// Whether a note comes from the scale, rather than straight from the key.
-fn tuned(deep: [f32; 5384]) -> bool { scale_chosen(deep) || deep[D_WHITE] >= 0.5 || choice(deep[D_FINGER], 5) > 0 }
+fn tuned(deep: [f32; 13704]) -> bool { scale_chosen(deep) || deep[D_WHITE] >= 0.5 || choice(deep[D_FINGER], 5) > 0 }
 
 /// Whether the keys play something else than what is written on them.
-fn easy(deep: [f32; 5384]) -> bool { tuned(deep) || deep[D_BASS] >= 0.5 }
+fn easy(deep: [f32; 13704]) -> bool { tuned(deep) || deep[D_BASS] >= 0.5 }
 
 /// Which of the twelve notes are in the scale, one bit for each from c up.
-fn scale_notes(deep: [f32; 5384]) -> u32 {
+fn scale_notes(deep: [f32; 13704]) -> u32 {
     let m = SCALES[choice(deep[D_SCALE], SCALE_COUNT).to_u64()]
     let r = choice(deep[D_ROOT], 12).to_u32()
     ((m << r) | (m >> (12u32 - r))) & 4095u32
@@ -101,7 +101,7 @@ const WHITE_OF: [i32; 12] = [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
 
 /// The note a key plays. A black key plays that of the white one before it where only white ones
 /// walk, so that nothing sounds wrong.
-fn ease_note(deep: [f32; 5384], note: i32) -> i32 {
+fn ease_note(deep: [f32; 13704], note: i32) -> i32 {
     if !tuned(deep) { return note }
     let scale = scale_notes(deep)
     if deep[D_WHITE] < 0.5 { return snap(scale, note) }
@@ -127,7 +127,7 @@ fn Bunch.has(b: Bunch, note: i32) -> bool {
 }
 
 /// The notes that a key starts. `chord` is the chord button, and `alone` allows a single note.
-fn bunch(deep: [f32; 5384], chord: i32, note: i32, alone: bool) -> Bunch {
+fn bunch(deep: [f32; 13704], chord: i32, note: i32, alone: bool) -> Bunch {
     let b = Bunch { n: 0, own: 0, note: [0; 7] }
     let main = ease_note(deep, note)
     b.push(main)
@@ -177,6 +177,7 @@ pub struct Fingers { down: [Bunch; 128], waits: i32, late: [Late; 16] }
 pub fn Engine.note_on(mut e: Engine, note: i32, vel: f32) {
     if note < 0 || note > 127 { return }
     let v = std.f32.clamp(vel, 0.05, 1.0)
+    if tracking(e.deep) { return e.track_key(note, v) }
     if drumming(e.deep) { return e.press_drum(note, v) }
     if e.chording() { return e.chord_on(note, v) }
     let chord = choice(e.target[P_CHORD], 4)
@@ -208,6 +209,7 @@ pub fn Engine.note_on(mut e: Engine, note: i32, vel: f32) {
 
 pub fn Engine.note_off(mut e: Engine, note: i32) {
     if note < 0 || note > 127 { return }
+    if tracking(e.deep) { return e.track_key(note, 0.0) }
     if drumming(e.deep) { return e.lift_drum(note) }
     if e.chording() { return e.chord_off(note) }
     let b = e.fingers.down[note.to_u64()]

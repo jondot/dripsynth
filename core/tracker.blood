@@ -1,0 +1,233 @@
+/// The tracker: songs written down in rows, on eight tracks. Three of them play the drums, and each
+/// of the other five has an instrument of its own.
+///
+/// A song is a list of patterns, a pattern has up to 64 rows, and a row is a sixteenth note. A cell
+/// holds a note, how loud it is, and one effect with two numbers.
+namespace drip
+
+/// The deep values of the tracker start here.
+pub const D_TRACK: u64 = 5384
+/// Whether the tracker is on.
+pub const TK_MODE: u64 = 5384
+/// 0 plays the song, and 1 goes round in one pattern.
+pub const TK_LOOP: u64 = 5385
+/// How much the kick pushes the other tracks away.
+pub const TK_PUMP: u64 = 5386
+/// How many rows the cursor goes down after a note.
+pub const TK_STEP: u64 = 5387
+pub const TK_SWING: u64 = 5388
+/// The track that the keys play.
+pub const TK_HAND: u64 = 5389
+/// Whether what you play is written down.
+pub const TK_REC: u64 = 5390
+/// Where to play from: a place in the song and a row. It has one more bit that turns over each time.
+pub const TK_AT: u64 = 5391
+/// The sound of each track. That of the first is the drum kit.
+pub const TK_SOUND: u64 = 5392
+pub const TK_LEVEL: u64 = 5400
+pub const TK_MUTE: u64 = 5408
+pub const TK_PAN: u64 = 5416
+/// How much echo and space a track has, or 0 to leave it to the sound.
+pub const TK_ECHO: u64 = 5424
+pub const TK_SPACE: u64 = 5432
+pub const TK_NAME: u64 = 5440
+/// How long each pattern is, in quarters of 64 rows.
+pub const TK_LENGTH: u64 = 5448
+/// The patterns in the order they play, from 1. The first 0 ends the song.
+pub const TK_ORDER: u64 = 5464
+/// The pattern that goes round when only one does.
+pub const TK_PAT: u64 = 5496
+pub const TK_CELL: u64 = 5512
+
+pub const TRACKS: u64 = 8
+pub const DRUM_TRACKS: u64 = 3
+pub const TRACK_ROWS: u64 = 64
+pub const TRACK_PATTERNS: u64 = 16
+pub const TRACK_ORDERS: u64 = 32
+const CELL_SIZE: f32 = 8388608.0
+const AT_SIZE: i32 = 4096
+const TITLE: u64 = 15
+
+/// What a cell holds. A note of 0 is none, 1 lets go, and others are MIDI notes plus 2, or drums
+/// plus 2. A volume of 0 is none as well.
+@repr(C)
+@derive(Copy)
+pub struct Jot { note: i32, vol: i32, fx: i32, num: i32 }
+
+pub const FX_NONE: i32 = 0
+pub const FX_CHORD: i32 = 1
+pub const FX_ARP: i32 = 2
+pub const FX_RISE: i32 = 3
+pub const FX_DROP: i32 = 4
+pub const FX_GLIDE: i32 = 5
+pub const FX_SHAKE: i32 = 6
+pub const FX_FADE: i32 = 7
+pub const FX_AGAIN: i32 = 8
+pub const FX_SWEEP: i32 = 9
+pub const FX_ECHOES: i32 = 10
+pub const FX_LATE: i32 = 11
+pub const FX_CUT: i32 = 12
+pub const FX_NEXT: i32 = 13
+pub const FX_LUCK: i32 = 14
+pub const FX_SIDE: i32 = 15
+
+const EFFECT_NAMES: [str; 16] = ["nothing", "chord", "arpeggio", "slide up", "slide down", "glide", "vibrato", "fade", "repeat", "filter", "echo", "late", "cut", "next", "luck", "pan"]
+const EFFECT_SIGNS: str = ".caudgvfrselxnkp"
+
+/// The chords of the chord effect, from the root.
+const SHAPE_COUNT: u64 = 16
+const SHAPES: [[i32; 4]; 16] = [
+    [0, 12, -1, -1], [0, 7, 12, -1], [0, 4, 7, -1], [0, 3, 7, -1], [0, 2, 7, -1], [0, 5, 7, -1], [0, 4, 7, 11], [0, 3, 7, 10],
+    [0, 4, 7, 10], [0, 4, 7, 14], [0, 3, 7, 14], [0, 3, 10, 14], [0, 4, 11, 14], [0, 3, 6, -1], [0, 4, 8, -1], [0, 5, 7, 10],
+]
+const CHORD_SHAPES: [str; 16] = ["octave", "fifth", "major", "minor", "sus 2", "sus 4", "major 7", "minor 7", "seven", "add 9", "minor add 9", "minor 9", "major 9", "dim", "aug", "7 sus 4"]
+
+pub fn tracking(deep: [f32; 13704]) -> bool { deep[TK_MODE] >= 0.5 && deep[B_MODE] < 0.5 }
+
+pub fn spot_id(pattern: i32, row: i32, track: u64) -> u64 { TK_CELL + (pattern.to_u64() * TRACK_ROWS + row.to_u64()) * TRACKS + track }
+
+pub fn spot_value(s: Jot) -> f32 { (s.note | s.vol << 7 | s.fx << 11 | s.num << 15).to_f32() / CELL_SIZE }
+
+pub fn spot_from(v: f32) -> Jot {
+    let k = (v * CELL_SIZE + 0.5).to_i32()
+    Jot { note: k & 127, vol: k >> 7 & 15, fx: k >> 11 & 15, num: k >> 15 & 255 }
+}
+
+pub fn spot_at(deep: [f32; 13704], pattern: i32, row: i32, track: u64) -> Jot { spot_from(deep[spot_id(pattern, row, track)]) }
+
+/// How many rows a pattern plays. The effect that goes to the next one cuts it short.
+pub fn track_rows(deep: [f32; 13704], pattern: i32) -> i32 {
+    let n = written_rows(deep, pattern)
+    for row in 0i32..n {
+        for t in 0..TRACKS { if spot_at(deep, pattern, row, t).fx == FX_NEXT { return row + 1 } }
+    }
+    n
+}
+
+/// How many rows a pattern has on paper.
+pub fn written_rows(deep: [f32; 13704], pattern: i32) -> i32 { (4 - choice(deep[TK_LENGTH + pattern.to_u64()], 4)) * 16 }
+
+pub fn order_len(deep: [f32; 13704]) -> i32 {
+    for i in 0..TRACK_ORDERS { if choice(deep[TK_ORDER + i], 17) == 0 { return i.to_i32() } }
+    TRACK_ORDERS.to_i32()
+}
+
+/// The notes of a chord effect from the note below. Gives how many there are.
+pub fn shape_notes(note: i32, num: i32, mut out: [i32; 4]) -> u64 {
+    let shape = SHAPES[(num >> 4 & 15).to_u64()]
+    let n = 0u64
+    for i in 0..4 {
+        if shape[i] < 0 { break }
+        out[i] = note + shape[i]
+        n += 1
+    }
+    for _ in 0i32..num & 3 {
+        let low = out[0]
+        for i in 1..n { out[i - 1] = out[i] }
+        out[n - 1] = low + (if out[n - 2] >= low + 12 { 24 } else { 12 })
+    }
+    n
+}
+
+// ---- deep values
+
+pub fn track_rest(id: u64) -> f32 {
+    if id == TK_PUMP { return 0.35 }
+    if id == TK_STEP { return choice_value(1, 17) }
+    if id >= TK_SOUND && id < TK_LEVEL { return choice_value(TRACK_FIRST[id - TK_SOUND], 1025) }
+    if id >= TK_LEVEL && id < TK_MUTE { return 0.7 }
+    if id >= TK_PAN && id < TK_ECHO { return 0.5 }
+    if id == TK_ORDER { return choice_value(1, 17) }
+    0.0
+}
+
+pub fn track_choices(id: u64) -> i32 {
+    if id == TK_MODE || id == TK_LOOP || id == TK_REC { return 2 }
+    if id == TK_STEP { return 17 }
+    if id == TK_HAND { return 8 }
+    if id == TK_AT { return AT_SIZE }
+    if id >= TK_SOUND && id < TK_LEVEL { return 1025 }
+    if id >= TK_MUTE && id < TK_PAN { return 2 }
+    if id >= TK_NAME && id < TK_LENGTH { return 262144 }
+    if id >= TK_LENGTH && id < TK_ORDER { return 4 }
+    if id >= TK_ORDER && id < TK_PAT { return 17 }
+    if id == TK_PAT { return 16 }
+    0
+}
+
+pub fn track_text(id: u64, v: f32, mut l: Label) {
+    let n = track_choices(id)
+    if id == TK_MODE { return l.add(if v >= 0.5 { "on" } else { "off" }) }
+    if id >= TK_MUTE && id < TK_PAN { return l.add(if v >= 0.5 { "silent" } else { "plays" }) }
+    if n > 0 { l.number(choice(v, n)) } else { percent(v, mut l) }
+}
+
+pub fn track_name(id: u64, mut l: Label) {
+    if id == TK_MODE { return l.add("tracker") }
+    if id == TK_PUMP { return l.add("tracker pump") }
+    if id == TK_SWING { return l.add("tracker swing") }
+    let what = if id >= TK_LEVEL && id < TK_MUTE { " volume" } else if id >= TK_MUTE && id < TK_PAN { " mute" } else if id >= TK_PAN && id < TK_ECHO { " pan" } else { return }
+    l.add("track ")
+    l.number(((id - TK_LEVEL) % 8 + 1).to_i32())
+    l.add(what)
+}
+
+// ---- in words
+
+const NOTE_LETTERS: str = "C-C#D-D#E-F-F#G-G#A-A#B-"
+
+pub fn hex(n: i32) -> u8 {
+    let signs = "0123456789ABCDEF"
+    signs.byte((n & 15).to_u64())
+}
+
+/// Says what an effect does.
+pub fn effect_words(fx: i32, num: i32, mut l: Label) {
+    let hi = num >> 4 & 15
+    let lo = num & 15
+    match fx {
+        FX_CHORD => {
+            l.add(CHORD_SHAPES[hi.to_u64()])
+            if lo & 3 > 0 { l.add([", 1st turn", ", 2nd turn", ", 3rd turn"][(lo & 3).to_u64() - 1]) }
+            if lo >> 2 > 0 { l.add([", strum", ", slow strum", ", harp"][(lo >> 2).to_u64() - 1]) }
+        }
+        FX_ARP => {
+            l.add("0 +")
+            l.number(hi)
+            l.add(" +")
+            l.number(lo)
+        }
+        FX_RISE | FX_DROP => {
+            l.number(num * 100 / 16)
+            l.add(" cents a row")
+        }
+        FX_GLIDE => l.add(if num == 0 { "at once" } else if num < 0x20 { "slow" } else if num < 0x80 { "smooth" } else { "quick" })
+        FX_SHAKE => {
+            l.add(if hi < 5 { "slow, " } else if hi < 10 { "medium, " } else { "fast, " })
+            l.add(if lo < 5 { "light" } else if lo < 10 { "deep" } else { "wild" })
+        }
+        FX_FADE => l.add(if hi > 0 { "louder" } else { "softer" })
+        FX_AGAIN => {
+            l.number(std.num.max(lo, 1))
+            l.add(if hi == 0 { " times" } else if hi < 8 { " times, fading" } else { " times, rising" })
+        }
+        FX_SWEEP => if num == 255 { l.add("open") } else { l.number(num * 100 / 255) }
+        FX_ECHOES | FX_LUCK => {
+            l.number(num * 100 / 255)
+            l.add("%")
+        }
+        FX_LATE | FX_CUT => {
+            l.number(lo)
+            l.add("/16 of a row")
+        }
+        FX_NEXT => l.add("ends the pattern")
+        FX_SIDE => l.add(if num < 0x70 { "left" } else if num > 0x90 { "right" } else { "middle" })
+        _ => l.add("-")
+    }
+}
+
+/// What an effect starts out with when you pick it.
+const EFFECT_FIRST: [i32; 16] = [0, 0x30, 0x37, 0x10, 0x10, 0x40, 0x84, 0x02, 0x03, 0x80, 0x80, 0x08, 0x08, 0, 0x80, 0x80]
+
+/// What the tracks play at first: a kit, and then a bass, a piano, a stab, strings and an arpeggio.
+const TRACK_FIRST: [i32; 8] = [3, 0, 0, 1, 1, 1, 1, 1]

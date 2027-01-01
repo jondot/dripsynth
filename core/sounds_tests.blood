@@ -644,11 +644,11 @@ fn answers_all(mut p: Panel) {
 }
 
 /// Which deep values a program change puts to rest.
-fn rested(program: i32) -> [bool; 5384] {
+fn rested(program: i32) -> [bool; 13704] {
     let m = plug()
     m.byte(0xc0, 0.0)
     m.byte(program, 0.0)
-    let seen: [bool; 5384] = [false; 5384]
+    let seen: [bool; 13704] = [false; 13704]
     loop {
         let e = m.poll()
         if e.kind == 0 { break }
@@ -738,7 +738,7 @@ fn without_a_panel(mut p: Panel) {
     let book = book_now(p)
     let ways: [i32; 9] = [768, 769, 770, 771, 772, 773, 30, 900, 31]
     for w in 0..9 {
-        let row: [f32; 5458] = [0.0; 5458]
+        let row: [f32; 13778] = [0.0; 13778]
         p.put(D_STUDIO + S_QUALITY, 0.5)
         p.put(D_LEN, 0.5)
         p.put(D_LOUD + 3, 0.5)

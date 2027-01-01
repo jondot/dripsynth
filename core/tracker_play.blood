@@ -1,0 +1,417 @@
+/// Plays the tracker's songs. The instrument you play reads the rows and hits the drums, and writes
+/// on the band's sheet what the five others do.
+namespace drip
+
+const TK_HANDS: u64 = 5
+const SOONS: u64 = 96
+/// What a cue asks for when it is no note.
+const Q_MORE: i32 = 5000
+const Q_BEND: i32 = 5000
+const Q_GAIN: i32 = 5001
+const Q_SWEEP: i32 = 5002
+const Q_SIDE: i32 = 5003
+const Q_ECHO: i32 = 5004
+const Q_SPACE: i32 = 5005
+
+/// A note on its way, in steps of the clock. `vel` is 0 to let go of the whole track.
+@repr(C)
+@derive(Copy)
+pub struct Soon { track: i32, note: i32, vel: f32, at: f64 }
+
+/// What a track is doing.
+@repr(C)
+@derive(Copy)
+pub struct Track {
+    /// The notes that sound.
+    notes: [i32; 4],
+    n: u64,
+    /// The note it stands on, in MIDI, and how far it is bent and where that goes.
+    base: i32,
+    bend: f32,
+    goal: f32,
+    glide: f32,
+    slide: f32,
+    shake: f32,
+    shake_hz: f32,
+    phase: f32,
+    arp: i32,
+    gain: f32,
+    fade: f32,
+    vel: f32,
+    sweep: f32,
+    sweep_to: f32,
+    side: f32,
+    /// What the instrument was last told.
+    told_bend: f32,
+    told_gain: f32,
+    told_sweep: f32,
+    flash: f32,
+}
+
+@repr(C)
+pub struct Tracker {
+    awake: i32,
+    next: i64,
+    /// What plays: the place in the song, the pattern and the row. And what comes next.
+    order: i32,
+    pattern: i32,
+    row: i32,
+    to_order: i32,
+    to_row: i32,
+    /// When the row began, on the clock.
+    began: f64,
+    lanes: [Track; 8],
+    soons: [Soon; 96],
+    told: [i32; 5],
+    count: i32,
+    played: [i32; 8],
+    tick: i32,
+}
+
+fn rest_lane() -> Track {
+    Track {
+        notes: [0; 4], n: 0, base: 60, bend: 0.0, goal: 0.0, glide: 0.0, slide: 0.0, shake: 0.0, shake_hz: 0.0, phase: 0.0, arp: 0,
+        gain: 1.0, fade: 0.0, vel: 0.8, sweep: 1.0, sweep_to: 1.0, side: 0.5, told_bend: 0.0, told_gain: 1.0, told_sweep: 1.0, flash: 0.0,
+    }
+}
+
+fn Engine.tracked(e: Engine) -> bool { tracking(e.deep) && e.running == 1 && e.target[P_PLAY] >= 0.5 }
+
+/// Tells the instrument of a track something.
+fn Engine.tell_track(mut e: Engine, track: u64, what: i32, v: f32) {
+    if track >= DRUM_TRACKS { e.band.cue((track - DRUM_TRACKS).to_i32(), what, v) }
+}
+
+fn Engine.track_quiet(mut e: Engine, t: u64) {
+    for i in 0..e.track.lanes[t].n {
+        let note = e.track.lanes[t].notes[i]
+        e.tell_track(t, note, 0.0)
+    }
+    e.track.lanes[t].n = 0
+}
+
+/// Lets go of everything and forgets all effects.
+fn Engine.track_rest(mut e: Engine) {
+    for i in 0..SOONS { e.track.soons[i].track = 0 }
+    for t in 0..TRACKS {
+        e.track_quiet(t)
+        let flash = e.track.lanes[t].flash
+        e.track.lanes[t] = rest_lane()
+        e.track.lanes[t].flash = flash
+        e.tell_track(t, Q_BEND, 0.0)
+        e.tell_track(t, Q_GAIN, 1.0)
+        e.tell_track(t, Q_SWEEP, 1.0)
+        e.tell_track(t, Q_SIDE, 0.5)
+        let echo = e.deep[TK_ECHO + t]
+        e.tell_track(t, Q_ECHO, echo)
+    }
+}
+
+/// A deep value of the tracker changed.
+fn Engine.track_touch(mut e: Engine, id: u64) {
+    if id >= TK_CELL { return }
+    if id == TK_AT { e.track_seek_to(choice(e.deep[TK_AT], AT_SIZE) & 2047) }
+    if id >= TK_SOUND && id < TK_LEVEL { e.track_dress() }
+    if id == TK_MODE {
+        e.band.told = [0; 2]
+        e.band.stale = 0xfffu32
+        e.track.told = [0; 5]
+        e.track_dress()
+    }
+    if id >= TK_MUTE && id < TK_PAN && e.deep[id] >= 0.5 { e.track_quiet(id - TK_MUTE) }
+    if id >= TK_ECHO && id < TK_SPACE { e.tell_track(id - TK_ECHO, Q_ECHO, e.deep[id]) }
+    if id >= TK_SPACE && id < TK_NAME { e.tell_track(id - TK_SPACE, Q_SPACE, e.deep[id]) }
+}
+
+/// Gives each track its instrument.
+fn Engine.track_dress(mut e: Engine) {
+    if !tracking(e.deep) { return }
+    for i in 0..TK_HANDS {
+        let want = choice(e.deep[TK_SOUND + DRUM_TRACKS + i], 1025)
+        if want == 0 || want == e.track.told[i] { continue }
+        e.track.told[i] = want
+        let t = DRUM_TRACKS + i
+        e.track_quiet(t)
+        e.tell_track(t, want - 1, -1.0)
+        let echo = e.deep[TK_ECHO + t]
+        let space = e.deep[TK_SPACE + t]
+        e.tell_track(t, Q_ECHO, echo)
+        e.tell_track(t, Q_SPACE, space)
+    }
+}
+
+fn Engine.track_seek_to(mut e: Engine, at: i32) {
+    e.track.to_order = at / 64
+    e.track.to_row = at % 64
+}
+
+/// The clock of a host is somewhere else now: finds the row that belongs to a step.
+fn Engine.track_jump(mut e: Engine, step: i64) {
+    e.track.next = step
+    if !tracking(e.deep) || e.host_playing == 0 { return }
+    e.track_rest()
+    let orders = order_len(e.deep)
+    if e.deep[TK_LOOP] >= 0.5 || orders == 0 {
+        let p = choice(e.deep[TK_PAT], 16)
+        e.track.to_row = wrap_step(step, track_rows(e.deep, p))
+        return
+    }
+    let rows: [i32; 32] = [0; 32]
+    let all = 0i32
+    for i in 0..orders.to_u64() {
+        rows[i] = track_rows(e.deep, choice(e.deep[TK_ORDER + i], 17) - 1)
+        all += rows[i]
+    }
+    let left = wrap_step(step, all)
+    let at = 0u64
+    while left >= rows[at] {
+        left -= rows[at]
+        at += 1
+    }
+    e.track.to_order = at.to_i32()
+    e.track.to_row = left
+}
+
+fn Engine.track_soon(mut e: Engine, track: u64, note: i32, vel: f32, at: f64) {
+    for i in 0..SOONS {
+        if e.track.soons[i].track > 0 { continue }
+        e.track.soons[i] = Soon { track: track.to_i32() + 1, note, vel, at }
+        return
+    }
+}
+
+/// Plays one row.
+fn Engine.track_row(mut e: Engine, when: f64) {
+    let orders = order_len(e.deep)
+    let one = e.deep[TK_LOOP] >= 0.5 || orders == 0
+    if !one && e.track.to_order >= orders { e.track.to_order = 0 }
+    let order = if one { -1 } else { e.track.to_order }
+    let pattern = if one { choice(e.deep[TK_PAT], 16) } else { choice(e.deep[TK_ORDER + order.to_u64()], 17) - 1 }
+    let rows = written_rows(e.deep, pattern)
+    let row = if e.track.to_row >= rows { 0i32 } else { e.track.to_row }
+    e.track.order = order
+    e.track.pattern = pattern
+    e.track.row = row
+    e.track.began = when
+    let ends = row + 1 >= rows
+    for t in 0..TRACKS {
+        let s = spot_at(e.deep, pattern, row, t)
+        if s.fx == FX_NEXT { ends = true }
+        e.track_spot(t, s, when)
+    }
+    e.track.to_row = if ends { 0 } else { row + 1 }
+    if ends && !one { e.track.to_order = order + 1 }
+}
+
+fn Engine.track_spot(mut e: Engine, t: u64, s: Jot, when: f64) {
+    let lane = e.track.lanes[t]
+    let hi = s.num >> 4 & 15
+    let lo = s.num & 15
+    let was = lane.slide != 0.0 || lane.shake > 0.0 || lane.arp > 0
+    lane.slide = 0.0
+    lane.shake = 0.0
+    lane.arp = 0
+    lane.fade = 0.0
+    lane.glide = 0.0
+    lane.bend = if was { lane.bend } else { lane.goal }
+    match s.fx {
+        FX_ARP => { lane.arp = s.num }
+        FX_RISE => { lane.slide = s.num.to_f32() / 16.0 }
+        FX_DROP => { lane.slide = -s.num.to_f32() / 16.0 }
+        FX_SHAKE => {
+            lane.shake = lo.to_f32() * 0.11
+            lane.shake_hz = 2.0 + hi.to_f32() * 0.55
+        }
+        FX_FADE => { lane.fade = (hi - lo).to_f32() / 32.0 }
+        FX_SWEEP => { lane.sweep_to = s.num.to_f32() / 255.0 }
+        FX_SIDE => {
+            lane.side = s.num.to_f32() / 255.0
+            e.tell_track(t, Q_SIDE, lane.side)
+        }
+        FX_ECHOES => e.tell_track(t, Q_ECHO, std.f32.max(s.num.to_f32() / 255.0, 0.001))
+        _ => {}
+    }
+    if s.note == 0 && s.vol > 0 { lane.gain = s.vol.to_f32() / 15.0 / std.f32.max(lane.vel, 0.1) }
+    let silent = e.deep[TK_MUTE + t] >= 0.5
+    let lucky = s.fx != FX_LUCK || e.band.random() * 255.0 <= s.num.to_f32()
+    let at = when + (if s.fx == FX_LATE { lo.to_f64() / 16.0 } else { 0.0 })
+    if s.note == 1 { e.track_soon(t, 0, 0.0, at) }
+    if s.note > 1 && s.fx == FX_GLIDE && lane.n > 0 && t >= DRUM_TRACKS {
+        lane.goal = (s.note - 2 - lane.base).to_f32()
+        lane.glide = if s.num == 0 { 1000.0 } else { s.num.to_f32() / 8.0 }
+    } else if s.note > 1 && !silent && lucky {
+        let vel = if s.vol > 0 { s.vol.to_f32() / 15.0 } else { 0.8 }
+        let times = if s.fx == FX_AGAIN { std.num.max(lo, 1) } else { 1i32 }
+        for i in 0i32..times {
+            let part = i.to_f32() / times.to_f32()
+            let v = if s.fx != FX_AGAIN || hi == 0 { vel } else if hi < 8 { vel * (1.0 - part * hi.to_f32() / 8.0) } else { vel * (1.0 - (1.0 - part) * (hi - 7).to_f32() / 9.0) }
+            let on = at + i.to_f64() / times.to_f64()
+            if t < DRUM_TRACKS || s.fx != FX_CHORD {
+                if t >= DRUM_TRACKS { e.track_soon(t, 0, 0.0, on) }
+                e.track_soon(t, s.note - 2, v, on)
+                continue
+            }
+            let notes: [i32; 4] = [0; 4]
+            let n = shape_notes(s.note - 2, s.num, mut notes)
+            let strum = [0.0f64, 0.12, 0.35, 1.0][(lo >> 2).to_u64()]
+            e.track_soon(t, 0, 0.0, on)
+            for k in 0..n { e.track_soon(t, notes[k], v * (1.0 - k.to_f32() * 0.04), on + k.to_f64() * strum) }
+        }
+        if t >= DRUM_TRACKS {
+            lane.base = s.note - 2
+            lane.goal = 0.0
+            lane.bend = 0.0
+            lane.gain = 1.0
+            lane.vel = vel
+            lane.phase = 0.0
+        }
+    }
+    if s.fx == FX_CUT { e.track_soon(t, 0, 0.0, when + lo.to_f64() / 16.0) }
+    e.track.lanes[t] = lane
+}
+
+/// Moves the tracker on by `n` samples. The clock has not moved yet.
+fn Engine.run_track(mut e: Engine, n: u64) {
+    let dt = n.to_f32() / e.sr
+    let back = std.f32.exp2(-dt / 0.11)
+    for t in 0..TRACKS { e.track.lanes[t].flash *= back }
+    if !e.tracked() {
+        if e.track.awake == 1 {
+            e.track.awake = 0
+            e.track_rest()
+        }
+        return
+    }
+    if e.track.awake == 0 {
+        e.track.awake = 1
+        e.track.next = e.next_step
+        e.track_rest()
+        e.track_dress()
+        for i in 0..22 { e.beats.due[i].left = 0 }
+        if e.host_playing == 1 {
+            let step = e.next_step
+            e.track_jump(step)
+        } else {
+            e.track_seek_to(choice(e.deep[TK_AT], AT_SIZE) & 2047)
+        }
+    }
+    let odd = (e.track.next % 2 + 2) % 2 == 1
+    let when = e.track.next.to_f64() + (if odd { e.deep[TK_SWING].to_f64() * 0.5 } else { 0.0 })
+    if e.beat >= when {
+        e.track.next += 1
+        e.track_row(when)
+    }
+    // what comes first was written first, so that a note ends before the next one starts
+    for i in 0..SOONS {
+        let s = e.track.soons[i]
+        if s.track == 0 || e.beat < s.at { continue }
+        e.track.soons[i].track = 0
+        let t = (s.track - 1).to_u64()
+        if s.vel <= 0.0 {
+            e.track_quiet(t)
+            continue
+        }
+        e.track.lanes[t].flash = s.vel
+        if t < DRUM_TRACKS {
+            let lane = std.num.clamp(s.note, 0, 10).to_u64()
+            let loud = e.deep[TK_LEVEL + t] / 0.7
+            let level = std.f32.clamp(s.vel * loud * loud, 0.0, 1.0)
+            let kit = std.num.clamp(choice(e.deep[TK_SOUND], 1025), 1, KIT_COUNT)
+            e.hit_drum(LANE_NOTES[lane], level, kit)
+            e.band.kit = kit
+            if lane == 0 { e.band.cue(Q_KICK, 0, level) }
+            continue
+        }
+        let k = e.track.lanes[t].n
+        if k >= 4 { continue }
+        e.track.lanes[t].notes[k] = s.note
+        e.track.lanes[t].n = k + 1
+        e.tell_track(t, s.note, s.vel)
+    }
+    let steps = dt * e.bpm() / 15.0
+    e.track.tick = (e.track.tick + 1) % 6
+    for t in DRUM_TRACKS..TRACKS {
+        let lane = e.track.lanes[t]
+        if lane.slide != 0.0 {
+            lane.bend = std.f32.clamp(lane.bend + lane.slide * steps, -24.0, 24.0)
+            lane.goal = lane.bend
+        }
+        if lane.glide > 0.0 {
+            let by = lane.glide * steps
+            lane.bend = if lane.goal > lane.bend { std.f32.min(lane.bend + by, lane.goal) } else { std.f32.max(lane.bend - by, lane.goal) }
+        }
+        lane.gain = std.f32.clamp(lane.gain + lane.fade * steps, 0.0, 1.5)
+        lane.sweep += std.f32.clamp(lane.sweep_to - lane.sweep, -steps * 0.25, steps * 0.25)
+        lane.phase += lane.shake_hz * dt
+        lane.phase -= std.f32.floor(lane.phase)
+        let bend = lane.bend + lane.shake * sin_turn(lane.phase)
+        if lane.arp > 0 {
+            let tick = std.num.clamp(((e.beat - e.track.began) * 6.0).to_i32(), 0, 5) % 3
+            bend += if tick == 1 { (lane.arp >> 4).to_f32() } else if tick == 2 { (lane.arp & 15).to_f32() } else { 0.0 }
+        }
+        // 8 times in a 128th of a second is enough for a slide, and a step of the arpeggio comes at once
+        let step = bend - lane.told_bend
+        if step > 0.4 || step < -0.4 || (e.track.tick == 0 && step != 0.0) {
+            lane.told_bend = bend
+            e.tell_track(t, Q_BEND, bend)
+        }
+        if e.track.tick == 0 && lane.gain != lane.told_gain {
+            lane.told_gain = lane.gain
+            e.tell_track(t, Q_GAIN, lane.gain)
+        }
+        if e.track.tick == 0 && lane.sweep != lane.told_sweep {
+            lane.told_sweep = lane.sweep
+            e.tell_track(t, Q_SWEEP, lane.sweep)
+        }
+        e.track.lanes[t] = lane
+    }
+}
+
+// ---- what you play
+
+/// A key goes to the track under the cursor, and the panel hears of it.
+fn Engine.track_key(mut e: Engine, note: i32, vel: f32) {
+    let t = choice(e.deep[TK_HAND], 8).to_u64()
+    if t < DRUM_TRACKS {
+        if vel <= 0.0 { return }
+        let lane = lane_for(note)
+        let kit = std.num.clamp(choice(e.deep[TK_SOUND], 1025), 1, KIT_COUNT)
+        e.hit_drum(LANE_NOTES[lane.to_u64()], vel, kit)
+        e.band.kit = kit
+        e.track.lanes[t].flash = vel
+        return e.track_heard(lane + 2, vel)
+    }
+    e.tell_track(t, note, vel)
+    if vel > 0.0 { e.track.lanes[t].flash = vel }
+    if note + 2 <= 127 { e.track_heard(note + 2, vel) }
+}
+
+/// The drum a key plays: where a drum machine has it, or one after the other on the white keys.
+pub fn lane_for(note: i32) -> i32 {
+    let whites = [0i32, 8, 1, 7, 2, 3, 9, 4, 10, 5, 6, 6]
+    whites[(((note % 12) + 12) % 12).to_u64()]
+}
+
+/// Writes down what you play: 7 bits of the note, 4 of how hard (0 when you let go), then the row, the pattern and whether it plays.
+fn Engine.track_heard(mut e: Engine, note: i32, vel: f32) {
+    let level = if vel <= 0.0 { 0i32 } else { std.num.clamp((vel * 15.0 + 0.5).to_i32(), 1, 15) }
+    let live = e.tracked()
+    // what comes late in a row belongs to the next one
+    let row = e.track.row + (if live && e.beat - e.track.began > 0.55 { 1 } else { 0 })
+    let pattern = e.track.pattern
+    if row >= written_rows(e.deep, pattern) { row = 0 }
+    e.track.played[(e.track.count % 8).to_u64()] = note | level << 7 | row << 11 | pattern << 17 | (if live { 1i32 } else { 0 }) << 21
+    e.track.count = (e.track.count + 1) % 1000000
+}
+
+/// What the page shows of the tracker, in the place of the band: 2, the place in the song, the
+/// pattern, the row, a light for each track, and what you played.
+fn Engine.track_tell(e: Engine, mut out: [f32]) {
+    out[T_BAND] = if e.track.awake == 1 { 2.0 } else { 0.0 }
+    out[T_BAND + 1] = e.track.order.to_f32()
+    out[T_BAND + 2] = e.track.pattern.to_f32()
+    out[T_BAND + 3] = e.track.row.to_f32()
+    for t in 0..TRACKS { out[T_BAND + 4 + t] = e.track.lanes[t].flash }
+    out[T_BAND + 12] = e.track.count.to_f32()
+    for i in 0..8 { out[T_BAND + 13 + i] = e.track.played[i].to_f32() }
+}

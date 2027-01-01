@@ -14,7 +14,7 @@ pub struct Engine {
     now: [f32; 74],
     /// `now` with the movement of the motion page added, for this block.
     live: [f32; 74],
-    deep: [f32; 5384],
+    deep: [f32; 13704],
     /// Whether the operators have to be looked up again.
     new_patch: i32,
     motion: Motion,
@@ -65,6 +65,7 @@ pub struct Engine {
     beats: Beats,
     band: Players,
     chords: Chords,
+    track: Tracker,
 }
 
 /// Gets a zeroed engine ready to play.
@@ -306,7 +307,7 @@ fn Engine.on_step(mut e: Engine, step: i64) {
     let accent = usual_loud(at)
     let drums = drumming(e.deep)
     e.beats.show(step)
-    if e.target[P_PLAY] >= 0.5 && !grooving(e.deep) && !e.chording() && (!drums || e.deep[B_ALONG] >= 0.5) { e.play_step(at, gate) }
+    if e.target[P_PLAY] >= 0.5 && !grooving(e.deep) && !tracking(e.deep) && !e.chording() && (!drums || e.deep[B_ALONG] >= 0.5) { e.play_step(at, gate) }
     if e.chording() { e.chord_step(step) }
     let arp = if drums { 0 } else { choice(e.target[P_ARP], 4) }
     if arp > 0 {
@@ -336,6 +337,7 @@ pub fn Engine.transport(mut e: Engine, bpm: f32, playing: i32, quarters: f64) {
             let step = e.next_step
             e.beats.jump(step)
             e.band.jump(step)
+            e.track_jump(step)
         }
         e.beat = beat
     } else if e.host_playing == 1 {
@@ -543,7 +545,7 @@ pub fn Engine.render_all(mut e: Engine, mut left: [f32], mut right: [f32], side:
         let loud = volume * volume * 1.9 * std.f32.exp2((e.live[P_TRIM] - 0.5) * 8.0)
         e.play_block(b, slow, q, m, rack, Split { bits: split, total, done, loud, from: 1.0, to: 1.0 }, mut parts, mut l, mut r)
         run_effects(mut e.fx, rack, mut l, mut r, n)
-        let beat = if grooving(e.deep) { e.beat_loud() } else { 1.0 }
+        let beat = if tracking(e.deep) { KIT_TRIMS[std.num.clamp(e.band.kit - 1, 0, 11).to_u64()] } else if grooving(e.deep) { e.beat_loud() } else { 1.0 }
         e.mix_beats(e.play[2] * e.play[2] * volume * volume * 1.9 * beat, split, total, done, mut parts, mut l, mut r, n)
         for i in 0..n {
             left[done + i] = l[i]
@@ -604,6 +606,6 @@ pub fn Engine.telemetry(e: Engine, mut out: [f32]) {
     e.beats_tell(mut out)
     if !drumming(e.deep) { e.mono_tell(mut out) }
     e.motion_tell(mut out)
-    e.band_tell(mut out)
+    if tracking(e.deep) { e.track_tell(mut out) } else { e.band_tell(mut out) }
     e.chords_tell(mut out)
 }

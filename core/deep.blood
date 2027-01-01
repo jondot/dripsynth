@@ -2,7 +2,7 @@
 /// and rests at a value that changes nothing, so a sound that never heard of them stays the same.
 namespace drip
 
-pub const DEEP: u64 = 5384
+pub const DEEP: u64 = 13704
 /// Who owns which: operators, motion, effects, pattern, playing, drum machine. Those below `D_PATTERN` belong
 /// to a sound, and the rest to your song.
 pub const D_FM: u64 = 0
@@ -18,6 +18,7 @@ pub fn deep_rest(id: u64) -> f32 {
     if id < D_PATTERN { return studio_rest(id) }
     if id < D_EASE { return pattern_rest(id) }
     if id < D_DRUM { return ease_rest(id) }
+    if id >= D_TRACK { return track_rest(id) }
     if id >= D_GROOVE { return groove_rest(id) }
     beats_rest(id)
 }
@@ -29,6 +30,7 @@ pub fn deep_choices(id: u64) -> i32 {
     if id < D_PATTERN { return studio_choices(id) }
     if id < D_EASE { return pattern_choices(id) }
     if id < D_DRUM { return ease_choices(id) }
+    if id >= D_TRACK { return track_choices(id) }
     if id >= D_GROOVE { return groove_choices(id) }
     beats_choices(id)
 }
@@ -40,6 +42,7 @@ pub fn deep_text(id: u64, v: f32, mut l: Label) {
     if id < D_PATTERN { return studio_text(id, v, mut l) }
     if id < D_EASE { return pattern_text(id, v, mut l) }
     if id < D_DRUM { return ease_text(id, v, mut l) }
+    if id >= D_TRACK { return track_text(id, v, mut l) }
     if id >= D_GROOVE { return groove_text(id, v, mut l) }
     beats_text(id, v, mut l)
 }
@@ -51,6 +54,7 @@ pub fn deep_name(id: u64, mut l: Label) {
     if id < D_PATTERN { return studio_name(id, mut l) }
     if id < D_EASE { return pattern_name(id, mut l) }
     if id < D_DRUM { return ease_name(id, mut l) }
+    if id >= D_TRACK { return track_name(id, mut l) }
     if id >= D_GROOVE { return groove_name(id, mut l) }
     beats_name(id, mut l)
 }
@@ -59,14 +63,14 @@ pub fn deep_name(id: u64, mut l: Label) {
 fn percent(v: f32, mut l: Label) { l.number((v * 100.0 + 0.5).to_i32()) }
 
 pub fn Engine.go_deep(mut e: Engine, id: i32, value: f32) {
-    if id < 0 || id >= 5384 || !std.f32.is_finite(value) { return }
+    if id < 0 || id >= 13704 || !std.f32.is_finite(value) { return }
     let i = id.to_u64()
     let v = std.f32.clamp(value, 0.0, 1.0)
     if v == e.deep[i] { return }
     e.deep[i] = v
     if i < D_MOTION { e.new_patch = 1 } else if i < D_STUDIO { e.motion.wake(e.deep) }
-    if i >= D_GROOVE { e.band.touch(i) }
-    if i == G_MODE || i == C_ON { e.all_off() }
+    if i >= D_TRACK { e.track_touch(i) } else if i >= D_GROOVE { e.band.touch(i) }
+    if i == G_MODE || i == TK_MODE || i == C_ON { e.all_off() }
     if i == C_PLUCK && choice(v, 17) > 0 { e.pluck((choice(v, 17) - 1).to_u64()) }
     match i {
         C_KIND | C_SPREAD | C_LIFT | C_BASS | D_ROOT | D_SCALE | D_WHITE => e.revoice()
@@ -82,7 +86,7 @@ pub fn Engine.go_deep(mut e: Engine, id: i32, value: f32) {
 
 /// A deep value moved somewhere else, such as in a host.
 pub fn Panel.dive(mut p: Panel, id: i32, value: f32) {
-    if id < 0 || id >= 5384 || !std.f32.is_finite(value) { return }
+    if id < 0 || id >= 13704 || !std.f32.is_finite(value) { return }
     let v = std.f32.clamp(value, 0.0, 1.0)
     if v == p.deep[id.to_u64()] { return }
     p.follow(74 + id.to_u64(), v)

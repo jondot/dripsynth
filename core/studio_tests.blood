@@ -1,7 +1,7 @@
 namespace drip
 
-fn untouched() -> [f32; 5384] {
-    let d: [f32; 5384] = [0.0; 5384]
+fn untouched() -> [f32; 13704] {
+    let d: [f32; 13704] = [0.0; 13704]
     for i in 0..DEEP { d[i] = deep_rest(i) }
     d
 }

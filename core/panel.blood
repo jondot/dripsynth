@@ -43,7 +43,7 @@ struct Mote { x: f32, y: f32, vx: f32, vy: f32, life: f32, tone: f32 }
 pub struct Panel {
     params: [f32; 74],
     /// What the advanced panel shows, and which of its pages.
-    deep: [f32; 5384],
+    deep: [f32; 13704],
     page: i32,
     motion: MotionPage,
     /// Which operator the page of operators shows, or 6 for the whole voice, and which corner of

@@ -513,7 +513,7 @@ fn Engine.set_studio(mut e: Engine, mut k: Rack, side: [f32], from: u64, n: u64)
 /// The order the panel asks for, three bits for each stage. The values are weights: the lightest
 /// stage comes first, and of two that weigh the same the one that rests first. So any values at all
 /// make an order that has every stage once.
-pub fn chain_order(deep: [f32; 5384]) -> u32 {
+pub fn chain_order(deep: [f32; 13704]) -> u32 {
     let order = 0u32
     for i in 0..STAGES {
         let place = 0u32
@@ -530,7 +530,7 @@ pub fn chain_order(deep: [f32; 5384]) -> u32 {
 pub fn stage_at(order: u32, place: u64) -> u64 { ((order >> (place.to_u32() * 3u32)) & 7u32).to_u64() }
 
 /// Moves the studio values on by one block.
-fn Effects.settle(mut fx: Effects, deep: [f32; 5384], sr: f32) {
+fn Effects.settle(mut fx: Effects, deep: [f32; 13704], sr: f32) {
     let first = fx.awake == 0
     let moved = first
     fx.awake = 1
