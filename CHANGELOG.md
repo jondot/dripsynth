@@ -1,5 +1,10 @@
 # What changed
 
+## 2.0.1
+
+- **The wave 88 sounds are closer to the real thing.** Piano, organ, flutes, slap bass, brass and choir were tuned by measuring recordings of a wave synth of the late eighties, and comparing. Nothing of those recordings is in drip
+- Songs that use these sounds change a little with them
+
 ## 2.0.0
 
 - **Write whole songs.** Turn the switch on the case to **song**: the bunny, the whale, the octopus and the drop each get a row of blocks. Move them, repeat them, or go inside and change the notes, and everything stays in tune. Six songs are there to take apart

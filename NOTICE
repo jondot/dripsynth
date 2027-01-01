@@ -28,7 +28,8 @@ other synthesizer.
 
 The sounds in `core/bank_wave.blood` were made for drip, after the kinds of sounds that the wave
 synthesizers of the late eighties made famous. The waves are worked out by `core/waves.blood`. None
-of them is a recording, and no settings, names or data were taken from any other instrument.
+of them is a recording, and no settings or names were taken from any other instrument. Some were tuned
+by measuring recordings of one of those synthesizers and comparing; none of that sound is in drip.
 
 The CLAP plugin is built with the headers of CLAP 1.2.6 (https://github.com/free-audio/clap),
 Copyright (c) 2021 Alexandre BIQUE, under the MIT license in plugin/clap/LICENSE.

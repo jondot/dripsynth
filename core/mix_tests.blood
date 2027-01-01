@@ -81,7 +81,8 @@ fn mix_song(mut c: Crew, t: u64) {
     if t >= DRUM_TRACKS {
         c.lead.go_deep(spot_id(0, 4, t).to_i32(), spot_value(Jot { note: 1, vol: 0, fx: 0, num: 0 }))
         c.lead.go_deep((TK_SPACE + t).to_i32(), 0.002)
-        c.lead.go_deep((TK_SOUND + t).to_i32(), choice_value(FIRST_VOICES[if t == 3 { 1 } else { 2 }] + 1, 1025))
+        // you play the piano of the wave bank: under a held pad an echo is hardly heard
+        c.lead.go_deep((TK_SOUND + t).to_i32(), choice_value(if t == 3 { FIRST_VOICES[1] + 1 } else { FIRST_VOICES[2] + 2 }, 1025))
     }
     c.lead.go_deep(TK_ORDER.to_i32(), choice_value(1, 17))
     c.lead.go_deep(TK_MODE.to_i32(), 1.0)
