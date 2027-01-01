@@ -28,6 +28,7 @@ fn song_seconds(deep: [f32; 13848], bpm: f32) -> f32 {
 
 /// Gets ready to make the sound of the song in `values`: all of the panel, then all that lies deeper.
 /// `only` is one part, from 0 to 3, or -1 for all of them.
+/// The memory has to be all zeros, also before a second time.
 pub fn Bounce.begin(mut b: Bounce, sr: f32, values: [f32], only: i32) -> bool {
     b.over = 1
     if values.len() < 74 + DEEP { return false }

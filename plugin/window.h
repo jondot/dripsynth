@@ -23,6 +23,7 @@ double window_seconds(void);
 void window_letters(Pane *w, int wanted); // whether the panel waits for letters, which then come here
 void window_ask(Pane *w, int kind, const char *name); // asks for a file to open for kind 0, or where to save
 void window_drag(Pane *w, const char *path); // lets go of the panel and drags a file instead
+int window_copy(Pane *w, const char *text); // puts it on the clipboard, 1 if that worked
 extern const char *const WINDOW_TYPE;
 
 // drip.c has these. Places are fractions of the window's width and height.

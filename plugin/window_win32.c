@@ -105,6 +105,23 @@ void window_ask(Pane *w, int kind, const char *name) {
     PostMessageW(w->hwnd, ASK, 0, 0);
 }
 
+int window_copy(Pane *w, const char *text) {
+    size_t n = strlen(text) + 1; // it is plain ASCII
+    HGLOBAL room = GlobalAlloc(GMEM_MOVEABLE, n * sizeof(wchar_t));
+    wchar_t *out = room ? GlobalLock(room) : NULL;
+    if (!out) {
+        if (room) GlobalFree(room);
+        return 0;
+    }
+    for (size_t i = 0; i < n; i++) out[i] = (unsigned char)text[i];
+    GlobalUnlock(room);
+    BOOL mine = OpenClipboard(w->hwnd);
+    BOOL done = mine && EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, room); // the clipboard owns it then
+    if (mine) CloseClipboard();
+    if (!done) GlobalFree(room);
+    return done;
+}
+
 void window_drag(Pane *w, const char *path) {
     if (w->asking || !w->ole) return;
     w->asking = TRUE;
@@ -119,7 +136,7 @@ static void ask(Pane *w) {
     memcpy(path, w->path, sizeof path);
     OPENFILENAMEW o = {
         .lStructSize = sizeof o, .hwndOwner = GetAncestor(hwnd, GA_ROOT), .lpstrFile = path, .nMaxFile = PATHS,
-        .lpstrFilter = kind ? L"All files\0*.*\0" : L"Sounds\0*.syx;*.drip\0All files\0*.*\0",
+        .lpstrFilter = kind ? L"All files\0*.*\0" : L"Sounds and songs\0*.syx;*.drip;*.dripsong\0All files\0*.*\0",
         .Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | (kind ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST),
     };
     wchar_t *end = wcsrchr(path, '.');

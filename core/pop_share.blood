@@ -131,6 +131,7 @@ fn Panel.share_bounce(mut p: Panel, what: i32) {
 
 /// The host tells how it goes. 0 is what it can do: 1 for links and 2 for sound, added up. 1 is how far
 /// the sound is, from 0 to 1, then 2 when it is saved, or -1 when it didn't work. 2 is whether the link was copied.
+/// 3 is what is being made, for a host that first asks where it goes: 0 nothing yet, 1 the song, 2 its parts.
 pub fn Panel.share_told(mut p: Panel, what: i32, value: f32) {
     if !std.f32.is_finite(value) { return }
     if what == 0 {
@@ -138,6 +139,11 @@ pub fn Panel.share_told(mut p: Panel, what: i32, value: f32) {
         p.stale = 1
     }
     if what == 2 { p.share_say(if value > 0.5 { SAYS_COPIED } else { SAYS_NO_COPY }) }
+    if what == 3 {
+        p.tk.share.busy = std.f32.clamp(value, 0.0, 2.0).to_i32()
+        p.tk.share.done = 0.0
+        p.stale = 1
+    }
     if what != 1 || p.tk.share.busy == 0 { return }
     p.tk.share.done = std.f32.clamp(value, 0.0, 1.0)
     if value >= 0.0 && value < 1.5 { return }

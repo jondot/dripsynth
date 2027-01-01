@@ -39,10 +39,11 @@ float __wrap_fmodf(float a, float b) { return first_fmodf(a, b); }
 extern char **environ;
 
 // The words of XDND, which is how windows on Linux drag things to each other.
-enum { AWARE, ENTER, POSITION, STATUS, LEAVE, DROP, FINISHED, SELECTION, TYPE_LIST, ACTION_COPY, URI_LIST, TARGETS, HERE, WORDS };
+enum { AWARE, ENTER, POSITION, STATUS, LEAVE, DROP, FINISHED, SELECTION, TYPE_LIST, ACTION_COPY, URI_LIST, TARGETS, HERE, CLIPBOARD, UTF8, WORDS };
 static const char *const NAMES[WORDS] = {
     "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop", "XdndFinished", "XdndSelection",
     "XdndTypeList", "XdndActionCopy", "text/uri-list", "TARGETS", "DRIP_DROP",
+    "CLIPBOARD", "UTF8_STRING",
 };
 enum { XDND = 5, PATHS = 4096, INPUTS = ExposureMask | PointerMotionMask | ButtonPressMask | ButtonReleaseMask | LeaveWindowMask };
 
@@ -81,6 +82,8 @@ struct Pane {
     Window from;
     int from_version;
     Bool ours;
+
+    char *copied; // what the clipboard has of ours
 };
 
 double window_seconds(void) {
@@ -201,9 +204,9 @@ void window_ask(Pane *w, int kind, const char *name) {
     const char *home = getenv("HOME");
     snprintf(place, sizeof place, "%s/%s", home ? home : "", name);
     snprintf(option, sizeof option, "--filename=%s", place);
-    const char *zenity_open[] = {"zenity", "--file-selection", "--title=open sounds", "--file-filter=sounds | *.syx *.SYX *.drip", "--file-filter=all files | *", NULL};
+    const char *zenity_open[] = {"zenity", "--file-selection", "--title=open", "--file-filter=sounds and songs | *.syx *.SYX *.drip *.dripsong", "--file-filter=all files | *", NULL};
     const char *zenity_save[] = {"zenity", "--file-selection", "--save", "--confirm-overwrite", "--title=save", option, NULL};
-    const char *kdialog_open[] = {"kdialog", "--title", "open sounds", "--getopenfilename", home ? home : "/", "*.syx *.SYX *.drip", NULL};
+    const char *kdialog_open[] = {"kdialog", "--title", "open", "--getopenfilename", home ? home : "/", "*.syx *.SYX *.drip *.dripsong", NULL};
     const char *kdialog_save[] = {"kdialog", "--title", "save", "--getsavefilename", place, NULL};
     const char *desk = getenv("XDG_CURRENT_DESKTOP");
     Bool kde = desk && strstr(desk, "KDE");
@@ -313,11 +316,29 @@ void window_drag(Pane *w, const char *path) {
     editor_blur(w->editor); // the hand holds the file now
 }
 
+// Others ask for it when somebody pastes, for as long as this window is open.
+int window_copy(Pane *w, const char *text) {
+    char *copy = strdup(text);
+    if (!copy) return 0;
+    free(w->copied);
+    w->copied = copy;
+    XSetSelectionOwner(w->display, w->words[CLIPBOARD], w->xid, CurrentTime);
+    return XGetSelectionOwner(w->display, w->words[CLIPBOARD]) == w->xid;
+}
+
 static void hand_over(Pane *w, XSelectionRequestEvent *q) {
     XEvent m = {.xselection = {.type = SelectionNotify, .display = w->display, .requestor = q->requestor, .selection = q->selection, .target = q->target, .property = None, .time = q->time}};
     Atom to = q->property ? q->property : q->target;
     Complaint before = careful(w);
-    if (q->target == w->words[TARGETS]) {
+    if (q->selection == w->words[CLIPBOARD]) {
+        if (q->target == w->words[TARGETS] && w->copied) {
+            XChangeProperty(w->display, q->requestor, to, XA_ATOM, 32, PropModeReplace, (unsigned char *)(Atom[]){w->words[TARGETS], w->words[UTF8], XA_STRING}, 3);
+            m.xselection.property = to;
+        } else if ((q->target == w->words[UTF8] || q->target == XA_STRING) && w->copied) {
+            XChangeProperty(w->display, q->requestor, to, q->target, 8, PropModeReplace, (unsigned char *)w->copied, (int)strlen(w->copied));
+            m.xselection.property = to;
+        }
+    } else if (q->target == w->words[TARGETS]) {
         XChangeProperty(w->display, q->requestor, to, XA_ATOM, 32, PropModeReplace, (unsigned char *)(Atom[]){w->words[TARGETS], w->words[URI_LIST]}, 2);
         m.xselection.property = to;
     } else if (q->target == w->words[URI_LIST] && w->dragged) {
@@ -448,6 +469,9 @@ static void drain(Pane *w) {
             case KeyPress: press(w, &e.xkey); break;
             case ClientMessage: message(w, &e.xclient); break;
             case SelectionRequest: hand_over(w, &e.xselectionrequest); break;
+            case SelectionClear:
+                if (e.xselectionclear.selection == w->words[CLIPBOARD]) free(w->copied), w->copied = NULL;
+                break;
             case SelectionNotify: {
                 Complaint before = careful(w);
                 arrived(w, &e.xselection);
@@ -544,6 +568,7 @@ void window_close(Pane *w) {
     XDestroyWindow(w->display, w->xid);
     XCloseDisplay(w->display);
     free(w->pixels);
+    free(w->copied);
     free(w);
 }
 
