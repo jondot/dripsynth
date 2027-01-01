@@ -33,10 +33,7 @@ pub fn c_render(mut e: Crew, mut left: [f32], mut right: [f32]) { e.render(mut l
 pub fn c_telemetry_size() -> u32 { TELEMETRY.to_u32() }
 
 @export("drip_telemetry")
-pub fn c_telemetry(e: Crew, mut out: [f32]) {
-    e.lead.telemetry(mut out)
-    if tracking(e.lead.deep) { for i in 0..TK_HANDS { out[T_BAND + 22 + i] = e.seats[i].peak } }
-}
+pub fn c_telemetry(e: Crew, mut out: [f32]) { e.telemetry(mut out) }
 
 @export("drip_param_count")
 pub fn c_param_count() -> u32 { P_COUNT.to_u32() }

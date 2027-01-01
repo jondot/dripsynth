@@ -5,7 +5,7 @@ namespace drip
 /// What a drum's knobs have to remember.
 @repr(C)
 @derive(Copy)
-struct Lane { gain_l: f32, gain_r: f32, low: [f32; 2], stay: [f32; 2], stay_at: f32 }
+struct Lane { gain_l: f32, gain_r: f32, low: [f32; 2], stay: [f32; 2], stay_at: f32, tone: f32, echo: f32, space: f32 }
 
 const ECHO_ROOM: u32 = 131071u32
 const HALL: [f32; 4] = [1031.0, 1327.0, 1523.0, 1871.0]
@@ -38,9 +38,24 @@ fn knee(x: f32) -> f32 {
     if x < 0.0 { -y } else { y }
 }
 
+/// A part of the way from one value to another, once per block, and all of it when it is close.
+fn come_near(from: f32, to: f32) -> f32 {
+    if (to - from).abs() < 0.0005 { return to }
+    from + (to - from) * 0.12
+}
+
+/// A drum that still rings follows the fader of its track, and goes when the track does.
+fn Engine.ride_hit(mut e: Engine, i: u64) {
+    let h = e.beats.hits[i]
+    let to = if h.hand == 0 && track_silent(e.deep, h.track.to_u64()) { 0.0 } else { hit_force(e.track_force(h.track.to_u64(), h.force)) }
+    e.beats.hits[i].goal = come_near(h.vel, to)
+}
+
 /// Adds the drums to one block, and gives those with a way out of their own to `parts`.
 /// `loud` is the volume of the whole instrument.
 fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, mut parts: [f32], mut left: [f32; 16], mut right: [f32; 16], n: u64) {
+    let fall = std.f32.exp2(-n.to_f32() / e.sr / 0.12)
+    for t in 0..3 { e.beats.meters[t] *= fall }
     // three seconds without a sound, and it sleeps until the next hit
     if e.beats.quiet > 3.0 * e.sr { return }
     let sr = e.sr
@@ -58,6 +73,7 @@ fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, 
         for i in 0..24 {
             if e.beats.hits[i].active == 0 || e.beats.hits[i].which.to_u64() != lane { continue }
             on = true
+            if e.beats.hits[i].track >= 0 { e.ride_hit(i) }
             let tune = std.f32.exp2((e.deep[id + L_TUNE] - 0.5) * 2.0)
             let longer = std.f32.exp2((e.deep[id + L_DECAY] - 0.5) * 5.0)
             let bright = std.f32.exp2((e.deep[id + L_TONE] - 0.5) * 4.0)
@@ -88,10 +104,16 @@ fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, 
         let want_l = gain * (1.0 - std.f32.max(pan, 0.0))
         let want_r = gain * (1.0 + std.f32.min(pan, 0.0))
         if k.gain_l < 0.0 {
-            k = Lane { gain_l: want_l, gain_r: want_r, low: [0.0; 2], stay: [0.0; 2], stay_at: 1.0 }
+            k = Lane { gain_l: want_l, gain_r: want_r, low: [0.0; 2], stay: [0.0; 2], stay_at: 1.0, tone: tone, echo: echoes, space: spaces }
         }
         let to_l = k.gain_l + (want_l - k.gain_l) * 0.12
         let to_r = k.gain_r + (want_r - k.gain_r) * 0.12
+        tone = come_near(k.tone, tone)
+        k.tone = tone
+        let was_echo = k.echo
+        let was_space = k.space
+        k.echo = come_near(was_echo, echoes)
+        k.space = come_near(was_space, spaces)
         let grit = e.deep[id + L_GRIT]
         let hz = if tone < 0.5 { 18000.0 * std.f32.exp2((tone - 0.5) * 12.0) } else { 2600.0 }
         let g = 1.0 - std.f32.exp2(-9.064720 * hz / sr)
@@ -99,8 +121,9 @@ fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, 
         let push = 1.0 + grit * grit * 14.0
         let pull = 1.0 / std.f32.sqrt(push)
         let rate = std.f32.min(48000.0 * std.f32.exp2(-grit * 3.4) / sr, 1.0)
-        let send_echo = echoes * echoes
-        let send_space = spaces
+        // the low pass begins at nothing, as it would take some of the top even where it is open
+        let wet = unit((0.5 - tone) * 50.0)
+        let top = 0.0f32
         let apart = (bits >> lane.to_u32()) & 1u32 == 1u32
         for i in 0..n {
             let x = [l[i], r[i]]
@@ -112,11 +135,9 @@ fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, 
                 }
                 for j in 0..2 { x[j] = soft(k.stay[j] * push) * pull }
             }
-            if tone < 0.496 || tone > 0.504 {
-                for j in 0..2 {
-                    k.low[j] += (x[j] - k.low[j]) * g + 0.000000000000001
-                    x[j] = if tone < 0.5 { k.low[j] } else { x[j] + (x[j] - k.low[j]) * lift }
-                }
+            for j in 0..2 {
+                k.low[j] += (x[j] - k.low[j]) * g + 0.000000000000001
+                if tone < 0.5 { x[j] += (k.low[j] - x[j]) * wet } else if tone > 0.5 { x[j] += (x[j] - k.low[j]) * lift }
             }
             let t = (i + 1).to_f32() * step
             let a = x[0] * (k.gain_l + (to_l - k.gain_l) * t)
@@ -128,12 +149,19 @@ fn Engine.mix_beats(mut e: Engine, loud: f32, bits: u32, total: u64, done: u64, 
             } else {
                 dry_l[i] += a
                 dry_r[i] += b
-                echo[i] += (a + b) * 0.5 * send_echo
+                top = std.f32.max(top, std.f32.max(a.abs(), b.abs()))
+                let send_echo = was_echo + (k.echo - was_echo) * t
+                let send_space = was_space + (k.space - was_space) * t
+                echo[i] += (a + b) * 0.5 * send_echo * send_echo
                 space[i] += (a + b) * 0.5 * send_space
             }
         }
         k.gain_l = to_l
         k.gain_r = to_r
+        if tracking(e.deep) {
+            let t = std.num.clamp(e.track.channel[lane], 0, 2).to_u64()
+            e.beats.meters[t] = std.f32.max(e.beats.meters[t], top * e.deep[B_LOUD] * e.deep[B_LOUD] * 1.78 * loud)
+        }
         e.beats.bus.lanes[lane] = k
     }
     let wait = ECHO_STEPS[choice(e.deep[B_TIME], 6).to_u64()] * 15.0 / e.bpm() * sr

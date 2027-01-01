@@ -170,6 +170,8 @@ fn Panel.browse(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
     p.hot = -1
     if kind == DOWN || kind == DOUBLE {
         let on = p.under(x, y)
+        // a second finger came down before the first one left its sound
+        if p.hand >= O_SOUND && p.hand < O_KNOB { p.release_key() }
         p.hand = on
         p.over = on
         p.stale = 1

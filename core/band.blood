@@ -342,6 +342,10 @@ pub struct Seat {
     space: f32,
     /// 1 while it plays the sound that is on the case.
     mine: i32,
+    /// Where the tone knob is by now, and how much of its two filters is still heard once they are off.
+    tone: f32,
+    thinned: f32,
+    dulled: f32,
 }
 
 /// The instrument you play, and those that play along. In groove mode the first two play the bass and the
@@ -354,13 +358,16 @@ pub struct Crew {
     /// How much the kick pushes the others away: now, and where that goes.
     push: f32,
     push_to: f32,
+    pump: f32,
+    /// How loud all of it is, left and right, for the mixer.
+    top: [f32; 2],
 }
 
 pub fn Crew.init(mut c: Crew, sr: f32) {
     c.lead.init(sr)
     for i in 0..TK_HANDS {
         c.hands[i].init(sr)
-        c.seats[i] = Seat { still: 1.0e9, loud: 0.0, trim: 1.0, gain: 1.0, side: 0.5, sides: [1.0; 2], sweep: 1.0, low: [0.0; 2], band: [0.0; 2], thin: [0.0; 4], peak: 0.0, echo: 0.0, space: 0.0, mine: 0 }
+        c.seats[i] = Seat { still: 1.0e9, loud: 0.0, trim: 1.0, gain: 1.0, side: 0.5, sides: [1.0; 2], sweep: 1.0, low: [0.0; 2], band: [0.0; 2], thin: [0.0; 4], peak: 0.0, echo: 0.0, space: 0.0, mine: 0, tone: 0.5, thinned: 0.0, dulled: 0.0 }
         c.hands[i].dress_band(FIRST_VOICES[if i == 0 { 1 } else { 2 }])
     }
 }
@@ -400,6 +407,8 @@ fn Crew.mirror(mut c: Crew, k: u64) {
 
 /// How loud an instrument that plays along should be.
 fn Crew.seat_loud(c: Crew, k: u64) -> f32 {
+    // a track that rests goes at once, with its echo
+    if tracking(c.lead.deep) && c.lead.track.free[DRUM_TRACKS + k] == 0 && track_silent(c.lead.deep, DRUM_TRACKS + k) { return 0.0 }
     let v = if tracking(c.lead.deep) { c.lead.deep[TK_LEVEL + DRUM_TRACKS + k] / 0.7 } else if k < 2 { c.lead.deep[G_LOUD + 1 + k] / 0.7 } else { 0.0 }
     v * v * c.seats[k].trim * c.seats[k].gain
 }
@@ -472,33 +481,44 @@ fn Crew.play_part(mut c: Crew, k: u64, from: u64, n: u64, mut cue: u64, mut left
     let s = c.seats[k]
     let pan = if tracking(c.lead.deep) { std.f32.clamp(c.lead.deep[TK_PAN + DRUM_TRACKS + k] + s.side - 0.5, 0.0, 1.0) * 2.0 - 1.0 } else { 0.0 }
     let to = [if pan > 0.0 { 1.0 - pan } else { 1.0 }, if pan < 0.0 { 1.0 + pan } else { 1.0 }]
-    let tone = if tracking(c.lead.deep) { c.lead.deep[TK_TONE + DRUM_TRACKS + k] } else { 0.5 }
+    let to_tone = if tracking(c.lead.deep) { c.lead.deep[TK_TONE + DRUM_TRACKS + k] } else { 0.5 }
+    s.tone = if (to_tone - s.tone).abs() < 0.002 { to_tone } else { s.tone + (to_tone - s.tone) * (1.0 - std.f32.exp2(-n.to_f32() / c.lead.sr / 0.008)) }
+    let tone = s.tone
+    // a filter that is no longer needed fades out, as its phase is not that of the sound
+    let fade = 100.0 / c.lead.sr
     let open = s.sweep * std.f32.min(0.28 + tone * 1.44, 1.0)
-    if tone > 0.505 {
-        let f = 1.0 - std.f32.exp2(-9.064720 * 30.0 * std.f32.exp2((tone - 0.5) * 11.0) / c.lead.sr)
+    if tone > 0.505 || s.thinned > 0.0 {
+        let on = tone > 0.505
+        let f = 1.0 - std.f32.exp2(-9.064720 * 30.0 * std.f32.exp2(std.f32.max(tone - 0.5, 0.0) * 11.0) / c.lead.sr)
         for i in 0..n {
+            s.thinned = if on { 1.0 } else { std.f32.max(s.thinned - fade, 0.0) }
             for j in 0..2 {
                 let x = if j == 0 { l[i] } else { r[i] }
+                let plain = x
                 s.thin[j] += f * (x - s.thin[j])
                 x -= s.thin[j]
                 s.thin[j + 2] += f * (x - s.thin[j + 2])
                 x -= s.thin[j + 2]
+                if !on { x = plain + (x - plain) * s.thinned }
                 if j == 0 { l[i] = x } else { r[i] = x }
             }
         }
     } else {
         s.thin = [0.0; 4]
     }
-    if open < 0.995 {
-        // a filter that goes down to 60 Hz, with a bit of a ring to it
+    if open < 0.995 || s.dulled > 0.0 {
+        let on = open < 0.995
+        // a filter that goes down to 60 Hz, with a bit of a ring to it when the song sweeps it
+        let damp = if s.sweep < 0.995 { 0.7 } else { 1.4 }
         let f = 2.0 * sin_turn(std.f32.min(60.0 * std.f32.exp2(open * 7.4) / c.lead.sr, 0.16) * 0.5)
         for i in 0..n {
             s.low[0] += f * s.band[0]
-            s.band[0] += f * (l[i] - s.low[0] - 0.7 * s.band[0])
+            s.band[0] += f * (l[i] - s.low[0] - damp * s.band[0])
             s.low[1] += f * s.band[1]
-            s.band[1] += f * (r[i] - s.low[1] - 0.7 * s.band[1])
-            l[i] = s.low[0]
-            r[i] = s.low[1]
+            s.band[1] += f * (r[i] - s.low[1] - damp * s.band[1])
+            s.dulled = if on { 1.0 } else { std.f32.max(s.dulled - fade, 0.0) }
+            l[i] = if on { s.low[0] } else { l[i] + (s.low[0] - l[i]) * s.dulled }
+            r[i] = if on { s.low[1] } else { r[i] + (s.low[1] - r[i]) * s.dulled }
         }
     } else {
         s.low = [l[n - 1], r[n - 1]]
@@ -540,12 +560,14 @@ pub fn Crew.render_all(mut c: Crew, mut left: [f32], mut right: [f32], side: [f3
     for k in 0..TK_HANDS { if c.seats[k].still <= sr * 4.0 { awake = true } }
     if !awake {
         c.lead.band.frame = 0u32
+        c.measure(left, right, total)
         return
     }
     if tracking(c.lead.deep) { for k in 0..TK_HANDS { if c.seats[k].mine == 1 { c.mirror(k) } } }
     let cue = [0u64; 5]
     let kicks = 0u64
     let pump = (if tracking(c.lead.deep) { c.lead.deep[TK_PUMP] } else { c.lead.deep[G_PUMP] }) * 0.75
+    if c.push < 0.0001 { c.pump = pump }
     let back = std.f32.exp2(-1.0 / sr / 0.055)
     let from = 0u64
     while from < total {
@@ -561,7 +583,8 @@ pub fn Crew.render_all(mut c: Crew, mut left: [f32], mut right: [f32], side: [f3
             }
             c.push_to *= back
             c.push += (c.push_to - c.push) * 0.02
-            let gain = 1.0 - pump * c.push
+            c.pump += (pump - c.pump) * 0.002
+            let gain = 1.0 - c.pump * c.push
             left[from + i] = round_off(left[from + i] + l[i] * gain)
             right[from + i] = round_off(right[from + i] + r[i] * gain)
         }
@@ -570,4 +593,30 @@ pub fn Crew.render_all(mut c: Crew, mut left: [f32], mut right: [f32], side: [f3
     // what is asked for between two renders, such as a note you play, comes first in the next one
     c.lead.band.cues = 0
     c.lead.band.frame = 0u32
+    c.measure(left, right, total)
+}
+
+/// Remembers how loud it was, for the meters.
+fn Crew.measure(mut c: Crew, left: [f32], right: [f32], n: u64) {
+    let fall = std.f32.exp2(-n.to_f32() / c.lead.sr / 0.12)
+    let l = c.top[0] * fall
+    let r = c.top[1] * fall
+    for i in 0..n {
+        l = std.f32.max(l, left[i].abs())
+        r = std.f32.max(r, right[i].abs())
+    }
+    c.top = [l, r]
+}
+
+/// Where the meters are in what the panel gets to know: the eight tracks, and all of it left and right.
+/// These places were free, and the chords of the keys keep theirs.
+pub const T_METERS: [u64; 10] = [393, 394, 395, 396, 397, 398, 399, 423, 447, 469]
+
+/// What the panel gets to know, with the meters.
+fn Crew.telemetry(c: Crew, mut out: [f32]) {
+    c.lead.telemetry(mut out)
+    if !tracking(c.lead.deep) { return }
+    for i in 0..DRUM_TRACKS { out[T_METERS[i]] = c.lead.beats.meters[i] }
+    for i in 0..TK_HANDS { out[T_METERS[DRUM_TRACKS + i]] = c.seats[i].peak }
+    for i in 0..2 { out[T_METERS[TRACKS + i]] = c.top[i] }
 }
