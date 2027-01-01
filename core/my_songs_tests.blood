@@ -144,3 +144,49 @@ fn first_tap(mut p: Panel) {
 }
 
 test "the first tap on play after the song switch counts" { provide { std.Unsafe } { provide { Room } { with_panel(80, 0u64) } } }
+
+fn cells_sum(p: Panel) -> u64 {
+    let h = 14695981039346656037u64
+    for i in TK_CELL..TK_LANES { h = (h ^ p.deep[i].to_bits().to_u64()).wrapping_mul(1099511628211u64) }
+    h
+}
+
+/// What you did to a song that isn't one of yours yet is kept too, and a song you only heard isn't.
+fn mine_changed(mut p: Panel) {
+    let friend: [u8; 60000] = [0u8; 60000]
+    open_track(mut p)
+    let size = p.song_give(mut friend)
+    for i in 0i32..VIEWS { p.song_view(i) }
+    p.song_view(V_BLOCKS)
+    for who in 0i32..4 { p.song_who(who) }
+    p.track_play()
+    wait_frames(mut p, 9)
+    for n in [1i32, 0, 6, 0] {
+        p.mine_show()
+        p.pop_press(SG_SONGS + n)
+    }
+    count_events(mut p, 0)
+    assert p.tk.mine.count == 0
+    // one of drip's own songs with a change, and then a friend's comes
+    note_in(mut p, 5)
+    let mine = cells_sum(p)
+    assert p.take_file(friend[0..size]) == 1
+    count_events(mut p, 0)
+    assert p.tk.mine.count == 1 && p.tk.mine.at == 0
+    // the friend's goes as it came, and is kept once you changed it
+    assert cells_sum(p) != mine && p.mine_open(0) && cells_sum(p) == mine && p.tk.mine.count == 1
+    count_events(mut p, 0)
+    assert p.take_file(friend[0..size]) == 1
+    count_events(mut p, 0)
+    note_in(mut p, 7)
+    p.mine_show()
+    p.pop_press(SG_SONGS + 2)
+    count_events(mut p, 0)
+    assert p.tk.mine.count == 2 && p.tk.mine.at == 0
+    // also when it was yours to begin with
+    p.mine_show()
+    p.pop_press(SG_SONGS + 6)
+    assert p.tk.mine.count == 2
+}
+
+test "a song you changed is kept before another one opens" { provide { std.Unsafe } { provide { Room } { with_panel(81, 0u64) } } }

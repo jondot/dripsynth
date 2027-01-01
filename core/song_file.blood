@@ -435,6 +435,7 @@ pub fn Panel.song_take(mut p: Panel, b: [u8]) -> bool {
     p.tk.spare_on = 2
     p.tk.mine.spare = 0
     p.track_swap()
+    p.mine_came()
     p.tk.view = V_BLOCKS
     p.open_tracker()
     p.focus = -1
@@ -456,5 +457,6 @@ pub fn Panel.song_wait(mut p: Panel, b: [u8]) -> bool {
     for i in TK_PUMP..DEEP { if (song_keeps(i) || i >= TK_NAME && i < TK_LENGTH || i >= TK_CELL && i < TK_LANES) && p.tk.spare[i - TK_MODE] != p.deep[i] { same = false } }
     p.tk.spare_on = if same { 0 } else { 1 }
     p.tk.mine.spare = 0
+    p.tk.mine.came_spare = 0u32
     true
 }

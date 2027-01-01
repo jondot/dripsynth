@@ -28,6 +28,9 @@ struct Mine {
     full: i32,
     /// The book just came back from the host, and the open song may be another one.
     unsure: i32,
+    /// A sum of the song as it was when it opened, to know whether you changed it, and the same for the spare one.
+    came: u32,
+    came_spare: u32,
     from: [u32; 49],
     bytes: [u8; 524288],
 }
@@ -170,8 +173,30 @@ fn Panel.mine_keep(mut p: Panel) -> bool {
     ok
 }
 
-/// Before another song opens, what you did to one of yours is kept.
-fn Panel.mine_leave(mut p: Panel) { if p.tk.mine.at > 0 { let _ = p.mine_keep() } }
+fn Panel.mine_sum(p: Panel) -> u32 {
+    let b: [u8; 60000] = [0u8; 60000]
+    let size = p.song_give(mut b)
+    let h = 2166136261u32
+    for i in 0..std.num.min(size, SONG_LIMIT) { h = (h ^ b[i].to_u32()).wrapping_mul(16777619u32) }
+    h | 1u32
+}
+
+/// A song just opened, and so far it is as it came.
+fn Panel.mine_came(mut p: Panel) {
+    p.tk.mine.came = p.mine_sum()
+    p.changed()
+}
+
+/// Before another song opens, what you did to this one is kept, whether it was one of yours before or not.
+fn Panel.mine_leave(mut p: Panel) {
+    if p.tk.mine.at == 0 {
+        let blank = true
+        for i in TK_CELL..TK_LANES { if p.deep[i] > 0.0 { blank = false } }
+        if blank || p.mine_sum() == p.tk.mine.came { return }
+        p.mine_look()
+    }
+    let _ = p.mine_keep()
+}
 
 /// Looks whether the open song is one of yours and as it was kept.
 fn Panel.mine_look(mut p: Panel) {
@@ -199,6 +224,10 @@ fn Panel.mine_open(mut p: Panel, i: i32) -> bool {
 // ---- in the book
 
 fn Panel.ink_mine(p: Panel, mut out: [u8], mut at: u64) {
+    if p.tk.mine.came != 0u32 {
+        ink_field(mut out, mut at, A_CAME, 4)
+        ink4(mut out, mut at, p.tk.mine.came)
+    }
     for i in 0..p.tk.mine.count {
         let (from, to) = p.mine_bytes(i)
         ink_field(mut out, mut at, if p.tk.mine.at == i + 1 { A_OPEN } else { A_SONG }, to - from)
@@ -217,6 +246,7 @@ fn Panel.read_mine(mut p: Panel, b: [u8], home: bool) -> i32 {
         let (tag, from, to) = read_field(b, at)
         if tag < 0 { break }
         at = to
+        if home && tag == A_CAME && to - from == 4 { p.tk.mine.came = read4(b, from) }
         if (tag != A_SONG && tag != A_OPEN) || !p.read_song(b[from..to], false) { continue }
         let count = p.tk.mine.count
         let i = p.mine_add(b[from..to])

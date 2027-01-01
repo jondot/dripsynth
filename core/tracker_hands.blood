@@ -157,6 +157,7 @@ fn Panel.track_spare(mut p: Panel) {
     for i in 0..D_PATTERN { p.tk.spare_deep[i] = p.deep[i] }
     p.tk.spare_on = 1
     p.tk.mine.spare = p.tk.mine.at
+    p.tk.mine.came_spare = p.tk.mine.came
 }
 
 /// The song that was here before comes back, and the one that is here waits.
@@ -189,6 +190,9 @@ fn Panel.track_swap(mut p: Panel) {
     p.tk.mine.at = p.tk.mine.spare
     p.tk.mine.spare = at
     p.tk.mine.same = 0
+    let came = p.tk.mine.came
+    p.tk.mine.came = p.tk.mine.came_spare
+    p.tk.mine.came_spare = came
     p.tk.undo_at = 0
     p.tk.undo_count = 0
     p.track_home()
@@ -272,7 +276,10 @@ fn Panel.track_mode(mut p: Panel, on: bool) {
     // a tracker with nothing in it starts out with a song
     let blank = true
     for i in TK_CELL..TK_LANES { if p.deep[i] > 0.0 { blank = false } }
-    if blank { p.track_load(0) } else { p.track_home() }
+    if blank {
+        p.track_load(0)
+        p.mine_came()
+    } else { p.track_home() }
     p.open_tracker()
 }
 

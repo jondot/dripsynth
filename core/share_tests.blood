@@ -85,6 +85,7 @@ fn share_trip(mut p: Panel) {
         let name = p.song_called()
         // something else is here when it arrives
         p.track_load((n + 1) % TRACK_SONGS)
+        p.mine_came()
         let other = song_sum(p)
         count_events(mut p, 0)
         assert other != was

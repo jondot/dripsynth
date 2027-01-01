@@ -808,6 +808,7 @@ fn Panel.pop_press(mut p: Panel, i: i32) {
         p.track_load(if n == TRACK_SONGS { -1 } else { n })
         p.tk.mine.at = 0
         p.tk.mine.same = 0
+        p.mine_came()
         p.tk.pop = 0
         p.view_shut()
         p.view_open()

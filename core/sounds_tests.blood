@@ -94,6 +94,7 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         78 => mine_books(mut p)
         79 => mine_taps(mut p, seed)
         80 => first_tap(mut p)
+        81 => mine_changed(mut p)
         _ => { assert false }
     }
 }
