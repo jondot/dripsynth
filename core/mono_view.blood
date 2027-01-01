@@ -186,7 +186,7 @@ fn Panel.draw_solo_view(p: Panel, mut fb: [u32], c: Canvas, at: u64, tele: [f32]
     let z = skin(c.skin).screen
     let name = label()
     solo_name(at, mut name)
-    name.draw(mut fb, c, VIEW_X, 97.0, 9.0, 2.0, z.soft, a)
+    name.draw_left(mut fb, c, VIEW_X, 97.0, 9.0, 2.0, z.soft, a)
     let l = label()
     solo_text(at, p.value_at(at), mut l)
     let size = std.f32.min(13.0, 13.0 * (VIEW_R - VIEW_X - name.width(9.0) - 16.0) / std.f32.max(l.width(13.0), 1.0))

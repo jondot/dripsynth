@@ -1237,7 +1237,7 @@ fn Panel.draw_sounds(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]
         l.number(p.book.note_n)
         l.add(if p.book.note_n == 1 { " sound came in" } else { " sounds came in" })
     } else { l.add(NOTES[p.book.note.to_u64()]) }
-    l.draw(mut fb, c, 80.0, 314.6, 8.6, 1.9, z.warm, 1.0)
+    l.draw_left(mut fb, c, 80.0, 314.6, 8.6, 1.9, z.warm, 1.0)
 
     text(mut fb, c, "files", 68.0, 347.0, 8.4, 1.9, z.soft, 1.0)
     text(mut fb, c, "two sides", 68.0, 409.0, 8.4, 1.9, z.soft, 1.0)
@@ -1261,7 +1261,7 @@ fn Panel.draw_sounds(p: Panel, mut fb: [u32], c: Canvas, z: Palette, tele: [f32]
         let name = label()
         p.sound_label(n, mut name)
         let size = std.f32.min(8.8, 8.8 * (LW - 58.0) / std.f32.max(name.width(8.8), 1.0))
-        name.draw(mut fb, c, x + 21.0, y + LH * 0.5 + size * 0.5, size, 2.0, if on { z.ink } else { z.light }, if on || under { 1.0 } else { 0.86 })
+        name.draw_left(mut fb, c, x + 21.0, y + LH * 0.5 + size * 0.5, size, 2.0, if on { z.ink } else { z.light }, if on || under { 1.0 } else { 0.86 })
         let loved = p.likes(n)
         if loved || under { heart(mut fb, c, x + LW - 21.0, y + LH * 0.5, 6.0, if on { mix(z.light, z.ink, if loved { 1.0 } else { 0.35 }) } else if loved { z.hot } else { mix(z.deep, z.soft, 0.5) }) }
     }

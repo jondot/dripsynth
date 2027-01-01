@@ -135,7 +135,7 @@ fn Panel.draw_spot(p: Panel, mut fb: [u32], c: Canvas, i: i32, tele: [f32]) {
         if on { lit_box(mut fb, c, s.x, s.y, s.w, s.h - 0.6, 13.0, shade(z.key, 0.06, dark), shade(z.key, -0.04, dark), 0.26) }
         let l = words(if i == GP_GROOVE { "groove" } else if i == GP_TRACK { "track" } else { "solo" })
         let col = if on { z.key_ink } else { mix(z.soft, z.ink, hover) }
-        if on { fill_circle(mut fb, c, s.x + (s.w - l.width(7.2)) * 0.5 - 4.2, s.y + s.h * 0.5, 2.5, if c.skin == GILT { COPPER } else { hot }, 1.0) }
+        if on && c.skin != MOD { fill_circle(mut fb, c, s.x + (s.w - l.width(7.2)) * 0.5 - 4.2, s.y + s.h * 0.5, 2.5, if c.skin == GILT { COPPER } else { hot }, 1.0) }
         l.draw(mut fb, c, s.x + (s.w - l.width(7.2)) * 0.5 + (if on { 2.5 } else { 0.0 }), s.y + s.h * 0.5 + 3.4, 7.2, 1.7, col, 1.0)
         return
     }
@@ -143,7 +143,7 @@ fn Panel.draw_spot(p: Panel, mut fb: [u32], c: Canvas, i: i32, tele: [f32]) {
     if i >= GP_GROW {
         let on = p.band.sheet == i - GP_GROW + 1
         key_box(mut fb, c, plain_piece(s), 7.0, if on { hot } else { z.key }, press, hover)
-        grow_mark(mut fb, c, s.x + s.w * 0.5, s.y + s.h * 0.5 + y, if on { on_accent(c.skin) } else if c.skin == GILT { z.key_ink } else { hot })
+        grow_mark(mut fb, c, s.x + s.w * 0.5, s.y + s.h * 0.5 + y, if on { on_accent(c.skin) } else if c.skin == GILT || c.skin == MOD { z.key_ink } else { hot })
         return
     }
     let key = i - GP_KEY
@@ -275,7 +275,7 @@ fn Panel.draw_riffs(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
     text(mut fb, c, CREW_NAMES[part.to_u64()], 82.0, base, 10.0, 2.4, ink, 1.0)
     let where = words("on key ")
     where.number(key % 4 + 1)
-    where.draw(mut fb, c, 82.0 + text_width(CREW_NAMES[part.to_u64()], 10.0) + 10.0, base, 7.6, 1.7, z.soft, 1.0)
+    where.draw_left(mut fb, c, 82.0 + text_width(CREW_NAMES[part.to_u64()], 10.0) + 10.0, base, 7.6, 1.7, z.soft, 1.0)
 
     // how it sounds
     p.step_arrow(mut fb, c, GI_LESS, -1.0, ink)
@@ -506,13 +506,13 @@ fn Panel.draw_groove_screen(p: Panel, mut fb: [u32], c: Canvas, tele: [f32], vie
             solo_name(id, mut name)
             solo_text(id, p.value_at(id), mut l)
         }
-        name.draw(mut fb, c, VIEW_X, 97.0, 10.0, 2.3, z.soft, viewing)
+        name.draw_left(mut fb, c, VIEW_X, 97.0, 10.0, 2.3, z.soft, viewing)
         l.draw(mut fb, c, VIEW_R - l.width(12.0), 97.0, 12.0, 2.8, z.light, viewing)
     }
     let l = label()
     l.number(tele[5].to_i32())
     l.add(if tele[6] > 0.5 { " host" } else { " bpm" })
-    l.draw(mut fb, c, 88.0, 95.0, 7.4, 1.9, z.soft, 0.9)
+    l.draw_left(mut fb, c, 88.0, 95.0, 7.4, 1.9, z.soft, 0.9)
     p.draw_crew(mut fb, c, tele)
 }
 

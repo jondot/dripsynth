@@ -130,7 +130,7 @@ fn Panel.draw_strings(p: Panel, mut fb: [u32], c: Canvas, bits: i32, root: i32) 
     }
     let cx = w.x + w.w * 0.5
     // the slot of these two has square ends
-    let round: f32 = if c.skin == 1 || c.skin == 2 { 2.5 } else { 10.0 }
+    let round: f32 = if c.skin == 1 || c.skin == 2 || c.skin == MOD { 2.5 } else { 10.0 }
     let out: f32 = if round < 5.0 { 1.8 } else { 0.0 }
     fill_box(mut fb, c, w.x - out, w.y - out, w.w + out * 2.0, w.h + out * 2.0, round, mix(z.deep, rgb(10.0, 10.0, 12.0), 0.4), 1.0)
     fill_box(mut fb, c, w.x + 1.6, w.y + 1.6, w.w - 3.2, w.h - 3.2, round - 1.4, z.light, 0.05)

@@ -390,8 +390,8 @@ fn Panel.draw_heard(p: Panel, mut fb: [u32], c: Canvas, z: Palette) {
         }
         _ => return text(mut fb, c, if p.link.state == 5 && p.link.count == 0 { "plug in a keyboard" } else { "play a key or turn a knob" }, 92.0, 77.0, 9.4, 2.1, z.soft, 0.9)
     }
-    l.draw(mut fb, c, 92.0, 77.2, 10.0, 2.3, z.light, 1.0)
-    r.draw(mut fb, c, 206.0, 77.2, 10.0, 2.3, z.warm, 1.0)
+    l.draw_left(mut fb, c, 92.0, 77.2, 10.0, 2.3, z.light, 1.0)
+    r.draw_left(mut fb, c, 206.0, 77.2, 10.0, 2.3, z.warm, 1.0)
     text(mut fb, c, does, 262.0, 77.2, 10.0, 2.3, z.light, 1.0)
     let from = label()
     from.add("channel ")

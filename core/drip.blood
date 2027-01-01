@@ -171,6 +171,7 @@ fn draw_glass(mut fb: [u32], c: Canvas) {
     if c.skin == ANIME { return anime_glass(mut fb, c) }
     if c.skin == WASHI { return washi_glass(mut fb, c) }
     if c.skin == GILT { return gold_glass(mut fb, c) }
+    if c.skin == MOD { return mod_glass(mut fb, c) }
     let night = k.dark
     let s = c.s
     paint(mut fb, c, SCREEN_X, SCREEN_Y, SCREEN_X + SCREEN_W, SCREEN_Y + SCREEN_H) { x, y =>

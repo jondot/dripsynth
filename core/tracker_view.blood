@@ -3,6 +3,7 @@ namespace drip
 
 /// One sign in a column of its own, `x` in the middle.
 fn track_sign(mut fb: [u32], c: Canvas, ch: u8, x: f32, y: f32, size: f32, col: Rgb, a: f32) {
+    if c.px > 0 { return mod_sign(mut fb, c, ch, x, y, size, col, a) }
     let u = size / 8.0
     let g = glyph(ch)
     draw_glyph(mut fb, c, g, x - digit(g.byte(0)) * u * 0.5, y + 4.0 * u, u, size * 0.105, col, a)
@@ -65,7 +66,7 @@ fn Panel.draw_bed(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
     let g = p.bed_spot(BED_GROW)
     let held = p.tk.held == BED_GROW
     key_box(mut fb, c, plain_piece(g), 7.0, z.key, if held { 1.0 } else { 0.0 }, if p.tk.hot == BED_GROW { 1.0 } else { 0.0 })
-    grow_mark(mut fb, c, g.x + g.w * 0.5, g.y + g.h * 0.5 + (if held { 1.6 } else { 0.0 }), if c.skin == GILT { z.key_ink } else { hot })
+    grow_mark(mut fb, c, g.x + g.w * 0.5, g.y + g.h * 0.5 + (if held { 1.6 } else { 0.0 }), if c.skin == GILT || c.skin == MOD { z.key_ink } else { hot })
 }
 
 /// Paints the song where it changed.

@@ -22,7 +22,8 @@ fn menu_touch(mut p: Panel) {
         // every skin can be had, and the sheet stays to try another
         for i in 0..SKIN_COUNT {
             if i % COATS_SEEN == 0 {
-                click(mut p, if i == 0 { 84.0 } else { 1116.0 }, COAT_Y + 60.0)
+                // from the far end it can take two pages to come back
+                for _ in 0..(if i == 0 { 2i32 } else { 1i32 }) { click(mut p, if i == 0 { 84.0 } else { 1116.0 }, COAT_Y + 60.0) }
                 wait_frames(mut p, 90)
             }
             assert p.coat_x(i) >= COAT_X && p.coat_x(i) + COAT_W <= COAT_X + COATS_W + 0.1
@@ -38,12 +39,12 @@ fn menu_touch(mut p: Panel) {
         }
         p.pointer(2, 740.0, COAT_Y + 60.0, 0.0, 0)
         wait_frames(mut p, 90)
-        assert p.skin == worn && p.coats.at == COAT_STEP * 2.0
+        assert p.skin == worn && p.coats.at == COATS_END - COAT_STEP * 2.0
         p.pointer(4, 740.0, COAT_Y + 60.0, 1.0, 0)
         p.pointer(4, 740.0, COAT_Y + 60.0, 1.0, 0)
         p.pointer(4, 740.0, COAT_Y + 60.0, 1.0, 0)
         wait_frames(mut p, 90)
-        assert p.coats.at > COAT_STEP * 0.9 && p.coats.at < COAT_STEP * 1.1
+        assert p.coats.at > COATS_END - COAT_STEP * 3.1 && p.coats.at < COATS_END - COAT_STEP * 2.9
         // and it opens on the skin that is worn
         click(mut p, 1125.0, 72.0)
         click(mut p, 1118.0, 75.0)

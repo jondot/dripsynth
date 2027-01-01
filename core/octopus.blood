@@ -4,7 +4,7 @@ namespace drip
 @derive(Copy)
 struct Skinny { light: Rgb, dark: Rgb, pale: Rgb }
 
-const TENTACLES: [Skinny; 8] = [
+const TENTACLES: [Skinny; 9] = [
     Skinny { light: Rgb { r: 255.0, g: 150.0, b: 176.0 }, dark: Rgb { r: 176.0, g: 48.0, b: 104.0 }, pale: Rgb { r: 255.0, g: 222.0, b: 226.0 } },
     Skinny { light: Rgb { r: 66.0, g: 66.0, b: 66.0 }, dark: Rgb { r: 236.0, g: 236.0, b: 236.0 }, pale: Rgb { r: 12.0, g: 12.0, b: 12.0 } },
     Skinny { light: Rgb { r: 226.0, g: 138.0, b: 160.0 }, dark: Rgb { r: 122.0, g: 42.0, b: 84.0 }, pale: Rgb { r: 246.0, g: 216.0, b: 214.0 } },
@@ -13,6 +13,7 @@ const TENTACLES: [Skinny; 8] = [
     Skinny { light: Rgb { r: 255.0, g: 160.0, b: 208.0 }, dark: Rgb { r: 150.0, g: 52.0, b: 150.0 }, pale: Rgb { r: 255.0, g: 232.0, b: 244.0 } },
     Skinny { light: Rgb { r: 226.0, g: 112.0, b: 88.0 }, dark: Rgb { r: 126.0, g: 34.0, b: 30.0 }, pale: Rgb { r: 250.0, g: 226.0, b: 206.0 } },
     Skinny { light: Rgb { r: 248.0, g: 182.0, b: 150.0 }, dark: Rgb { r: 152.0, g: 78.0, b: 48.0 }, pale: Rgb { r: 255.0, g: 234.0, b: 212.0 } },
+    Skinny { light: Rgb { r: 255.0, g: 130.0, b: 214.0 }, dark: Rgb { r: 128.0, g: 32.0, b: 140.0 }, pale: Rgb { r: 255.0, g: 214.0, b: 246.0 } },
 ]
 
 /// One arm: from the skirt out to a knee, and up to a tip that curls. It gets thinner on its way.
@@ -33,6 +34,7 @@ fn tapered(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, ra: f32, rb: f3
 /// `arms` is how far each of the four upper arms is up: left outer, left inner, right inner, right
 /// outer.
 pub fn draw_octopus(mut fb: [u32], c: Canvas, m: Mood, arms: [f32; 4]) {
+    let c = sprite(c)
     let z = skin(c.skin).screen
     let coat = skin(c.skin).coat
     let hide = TENTACLES[std.num.clamp(c.skin, 0, SKIN_COUNT - 1).to_u64()]

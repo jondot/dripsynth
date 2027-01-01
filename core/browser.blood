@@ -339,7 +339,7 @@ fn Panel.draw_library(p: Panel, mut fb: [u32], full: Canvas) {
         let name = label()
         sound_name(n, mut name)
         let size = std.f32.min(8.8, 8.8 * (COLUMN_W - 34.0) / std.f32.max(name.width(8.8), 1.0))
-        name.draw(mut fb, c, x + 21.0, y + ROW_H * 0.5 + size * 0.5, size, 2.0, if on { z.ink } else { z.light }, if on || over { 1.0 } else { 0.86 })
+        name.draw_left(mut fb, c, x + 21.0, y + ROW_H * 0.5 + size * 0.5, size, 2.0, if on { z.ink } else { z.light }, if on || over { 1.0 } else { 0.86 })
     }
 
     // where in the list this is

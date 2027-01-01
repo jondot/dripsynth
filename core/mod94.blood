@@ -1,0 +1,647 @@
+/// The mod 94 skin: a program for making songs, as they looked in 1994. Slate panels with hard
+/// edges, black wells with bright traces in them, and letters made of squares.
+///
+/// On this skin the painter itself works in big pixels (`Canvas.px`), so that everything that is
+/// drawn on any face falls into the same grid.
+namespace drip
+
+const SLATE: Rgb = Rgb { r: 90.0, g: 106.0, b: 138.0 }
+const STEEL: Rgb = Rgb { r: 158.0, g: 174.0, b: 202.0 }
+const EDGE_HI: Rgb = Rgb { r: 196.0, g: 212.0, b: 236.0 }
+const EDGE_LO: Rgb = Rgb { r: 40.0, g: 48.0, b: 74.0 }
+const SHEET_HI: Rgb = Rgb { r: 116.0, g: 132.0, b: 200.0 }
+const PITCH: Rgb = Rgb { r: 8.0, g: 9.0, b: 18.0 }
+const CREAM: Rgb = Rgb { r: 255.0, g: 250.0, b: 222.0 }
+const VGA_YELLOW: Rgb = Rgb { r: 255.0, g: 224.0, b: 72.0 }
+const VGA_CYAN: Rgb = Rgb { r: 84.0, g: 214.0, b: 255.0 }
+const VGA_PINK: Rgb = Rgb { r: 255.0, g: 104.0, b: 212.0 }
+const VGA_GREEN: Rgb = Rgb { r: 104.0, g: 240.0, b: 136.0 }
+
+// ---- big pixels
+
+/// How many of the screen's pixels make one of this skin's. 0 leaves everything smooth.
+fn pixel_for(look: i32, s: f32) -> i32 { if look == MOD { std.num.max(std.f32.round(s).to_i32(), 1) } else { 0 } }
+
+/// The characters are made of pixels that are a bit bigger still, as a sprite is.
+fn sprite(c: Canvas) -> Canvas {
+    let to = c
+    if c.px > 0 { to.px = std.num.max(std.f32.round(c.s * 2.0).to_i32(), 1) }
+    to
+}
+
+/// The nearest edge between two big pixels.
+@inline(always)
+fn edge_near(c: Canvas, v: f32) -> f32 {
+    let k = c.s / std.num.max(c.px, 1).to_f32()
+    std.f32.floor(v * k + 0.5) / k
+}
+
+/// A threshold between 0 and 1 from a pattern of four by four, to mix two colours with dots.
+@inline(always)
+fn bayer(c: Canvas, x: f32, y: f32) -> f32 {
+    let k = c.s / std.num.max(c.px, 1).to_f32()
+    let i = (std.f32.floor(x * k).to_i32() + 4096) & 3
+    let j = (std.f32.floor(y * k).to_i32() + 4096) & 3
+    let a = i ^ j
+    // the bits of both, from the lowest to the highest
+    let n = ((a & 1) << 3) | ((j & 1) << 2) | (a & 2) | ((j & 2) >> 1)
+    (n.to_f32() + 0.5) / 16.0
+}
+
+/// `t` in so many even steps, with dots where it lies between two of them.
+@inline(always)
+fn steps_of(c: Canvas, t: f32, n: f32, x: f32, y: f32) -> f32 { std.f32.floor(unit(t) * n + bayer(c, x, y) * 0.98) / n }
+
+/// A flat box with hard edges.
+fn mod_box(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, col: Rgb, a: f32) {
+    let one = std.num.max(c.px, 1).to_f32() / c.s
+    let x0 = edge_near(c, x)
+    let y0 = edge_near(c, y)
+    let x1 = std.f32.max(edge_near(c, x + w), x0 + one)
+    let y1 = std.f32.max(edge_near(c, y + h), y0 + one)
+    paint(mut fb, c, x0, y0, x1, y1) { px, py => (col, if px > x0 && px < x1 && py > y0 && py < y1 { a } else { 0.0 }) }
+}
+
+/// What a flat box is on this skin. The larger ones on the black sheets get an edge like a button's.
+fn mod_plate(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, col: Rgb, a: f32) {
+    mod_box(mut fb, c, x, y, w, h, col, a)
+    let d = skin(MOD).screen.deep
+    if w < 18.0 || h < 14.0 || a < 0.2 || (col.r - d.r).abs() + (col.g - d.g).abs() + (col.b - d.b).abs() > 1.0 { return }
+    let one = std.num.max(c.px, 1).to_f32() / c.s
+    mod_box(mut fb, c, x, y, w, one, SHEET_HI, a)
+    mod_box(mut fb, c, x, y, one, h, SHEET_HI, a)
+    mod_box(mut fb, c, x, y + h - one, w, one, PITCH, a)
+    mod_box(mut fb, c, x + w - one, y, one, h, PITCH, a)
+}
+
+/// A box that stands out of the panel: light at the top and on the left, dark at the bottom and on
+/// the right. Turn the two edges round, and it is pressed in.
+fn mod_slab(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, top: Rgb, bottom: Rgb, hi: Rgb, lo: Rgb, thick: f32) {
+    let one = std.num.max(c.px, 1).to_f32() / c.s
+    let x0 = edge_near(c, x)
+    let y0 = edge_near(c, y)
+    let x1 = std.f32.max(edge_near(c, x + w), x0 + one)
+    let y1 = std.f32.max(edge_near(c, y + h), y0 + one)
+    let b = std.f32.max(std.f32.round(thick / one), 1.0) * one
+    paint(mut fb, c, x0, y0, x1, y1) { px, py =>
+        let near = std.f32.min(px - x0, py - y0)
+        let far = std.f32.min(x1 - px, y1 - py)
+        let face = mix(top, bottom, steps_of(c, (py - y0) / (y1 - y0), 3.0, px, py))
+        let col = if near < b && near <= far { hi } else if far < b { lo } else { face }
+        (col, if near > 0.0 && far > 0.0 { 1.0 } else { 0.0 })
+    }
+}
+
+/// A black well, sunk into the panel.
+fn mod_well(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, col: Rgb) {
+    mod_slab(mut fb, c, x - 2.0, y - 2.0, w + 4.0, h + 4.0, col, col, EDGE_LO, EDGE_HI, 2.0)
+    mod_slab(mut fb, c, x - 1.0, y - 1.0, w + 2.0, h + 2.0, col, col, PITCH, shade(SLATE, -0.3, PITCH), 1.0)
+}
+
+/// A button. It stands out, and when it is on it is pressed in and has a colour.
+fn mod_key(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, tone: Rgb, down: bool, hover: f32) {
+    let light = shade(tone, hover * 0.25, PITCH)
+    mod_box(mut fb, c, x - 1.0, y - 1.0, w + 2.0, h + 2.0, PITCH, 1.0)
+    let hi = mix(light, WHITE, 0.62)
+    let lo = mix(light, EDGE_LO, 0.62)
+    if down { mod_slab(mut fb, c, x, y, w, h, shade(light, -0.16, PITCH), light, lo, hi, 1.5) } else { mod_slab(mut fb, c, x, y, w, h, shade(light, 0.12, PITCH), light, hi, lo, 1.5) }
+}
+
+// ---- letters made of squares
+
+@derive(Copy)
+struct Fit { cell: f32, more: f32, wide: f32, whole: bool }
+
+/// Fits `n` letters of `cells` squares into the room that the round letters would take.
+fn mod_fit(c: Canvas, cells: i32, n: i32, room: f32, size: f32) -> Fit {
+    let v = size * c.s / 5.0
+    // between one pixel and two a square is soft, or it would be far too small
+    let whole = v >= 0.85 && (v < 1.3 || v >= 1.45)
+    let cell = v
+    let n_wide = (cells + n - 1).to_f32()
+    if whole {
+        cell = if v < 2.0 { std.f32.round(v) } else { std.f32.floor(v + 0.15) }
+        let over = n_wide * cell - room * c.s
+        if cell > 2.0 && n > 2 && over > std.f32.max(room * 0.12, 6.0) * c.s { cell -= 1.0 }
+        if cell == 2.0 && v < 2.1 && n > 2 && over > 0.0 {
+            whole = false
+            cell = room * c.s / n_wide
+        }
+    }
+    let ink = (cells + n - 1).to_f32() * cell
+    let more = if n > 1 { std.f32.clamp((room * c.s - ink) / (n - 1).to_f32(), 0.0, cell) } else { 0.0 }
+    Fit { cell: cell, more: more, wide: ink + more * (n - 1).to_f32(), whole: whole }
+}
+
+/// One letter, its left edge at `x` and its feet at `y`, both in pixels.
+fn mod_letter(mut fb: [u32], c: Canvas, ch: u8, x: f32, y: f32, f: Fit, col: Rgb, a: f32) -> f32 {
+    let g = mod_glyph(ch)
+    let w = g[0].to_i32()
+    let left = if f.whole { std.f32.round(x) } else { x }
+    let k = f.cell
+    let y0 = std.num.max(std.f32.floor(y - 7.0 * k).to_i32(), c.y0)
+    let y1 = std.num.min(std.f32.ceil(y + 2.0 * k).to_i32(), c.y1)
+    let x0 = std.num.max(std.f32.floor(left).to_i32(), c.x0)
+    let x1 = std.num.min(std.f32.ceil(left + w.to_f32() * k).to_i32(), c.x1)
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let part = 0.0f32
+            if f.whole {
+                let i = std.f32.floor((px.to_f32() + 0.5 - left) / k).to_i32()
+                let j = std.f32.floor((py.to_f32() + 0.5 - y) / k).to_i32() + 7
+                if i >= 0 && i < 8 && j >= 0 && j < 9 && (g[(j + 1).to_u64()].to_i32() >> (7 - i)) & 1 == 1 { part = 1.0 }
+            } else {
+                for q in 0i32..9 {
+                    let i = std.f32.floor((px.to_f32() + (q % 3).to_f32() * 0.33 + 0.17 - left) / k).to_i32()
+                    let j = std.f32.floor((py.to_f32() + (q / 3).to_f32() * 0.33 + 0.17 - y) / k).to_i32() + 7
+                    if i >= 0 && i < 8 && j >= 0 && j < 9 && (g[(j + 1).to_u64()].to_i32() >> (7 - i)) & 1 == 1 { part += 0.1111 }
+                }
+            }
+            if part > 0.0 { mod_put(mut fb, c, px, py, col, a * part) }
+        }
+    }
+    x + (w + 1).to_f32() * k + f.more
+}
+
+@inline(always)
+fn mod_put(mut fb: [u32], c: Canvas, x: i32, y: i32, col: Rgb, a: f32) {
+    let i = (y * c.w + x).to_u64()
+    let d = fb[i]
+    let q = 1.0 - a
+    fb[i] = 0xff000000u32 | byte((d & 255u32).to_f32() * q + col.r * a + 0.5) | (byte(((d >> 8u32) & 255u32).to_f32() * q + col.g * a + 0.5) << 8u32) | (byte(((d >> 16u32) & 255u32).to_f32() * q + col.b * a + 0.5) << 16u32)
+}
+
+/// The feet of a line of letters, in pixels.
+fn mod_feet(c: Canvas, y: f32, whole: bool) -> f32 {
+    let v = y * c.s + 0.4 * c.s + c.oy.to_f32()
+    if whole { std.f32.round(v) } else { v }
+}
+
+/// Where a line begins: `lean` is 0 for the left end of its room, 0.5 for the middle, 1 for the right.
+fn mod_start(c: Canvas, x: f32, room: f32, f: Fit, lean: f32) -> f32 {
+    let v = x * c.s + (room * c.s - f.wide) * lean + c.ox.to_f32()
+    if f.whole { std.f32.round(v) } else { v }
+}
+
+/// A line of text that lies in the room from `x` on that the round letters would take.
+fn mod_text(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, lean: f32, col: Rgb, a: f32) {
+    let cells = 0i32
+    for i in 0..s.len() { cells += mod_glyph(s.byte(i))[0].to_i32() }
+    let room = text_width(s, size)
+    let f = mod_fit(c, cells, s.len().to_i32(), room, size)
+    let at = mod_start(c, x, room, f, lean)
+    let feet = mod_feet(c, y, f.whole)
+    for i in 0..s.len() { at = mod_letter(mut fb, c, s.byte(i), at, feet, f, col, a) }
+}
+
+fn mod_label(mut fb: [u32], c: Canvas, l: Label, x: f32, y: f32, size: f32, lean: f32, col: Rgb, a: f32) {
+    let cells = 0i32
+    for i in 0..l.n { cells += mod_glyph(l.b[i])[0].to_i32() }
+    let room = l.width(size)
+    let f = mod_fit(c, cells, l.n.to_i32(), room, size)
+    let at = mod_start(c, x, room, f, lean)
+    let feet = mod_feet(c, y, f.whole)
+    for i in 0..l.n { at = mod_letter(mut fb, c, l.b[i], at, feet, f, col, a) }
+}
+
+/// One sign with its middle at `x`.
+fn mod_sign(mut fb: [u32], c: Canvas, ch: u8, x: f32, y: f32, size: f32, col: Rgb, a: f32) {
+    let f = mod_fit(c, mod_glyph(ch)[0].to_i32(), 1, 0.0, size)
+    let _ = mod_letter(mut fb, c, ch, mod_start(c, x, 0.0, f, 0.5), mod_feet(c, y, f.whole), f, col, a)
+}
+
+/// Words on the case, with a shadow one square away.
+fn mod_words(mut fb: [u32], c: Canvas, s: view str, x: f32, y: f32, size: f32, lean: f32, col: Rgb) {
+    let wide = text_width(s, size)
+    mod_text(mut fb, c, s, x - wide * lean + 1.0, y + 1.0, size, lean, PITCH, 0.75)
+    mod_text(mut fb, c, s, x - wide * lean, y, size, lean, col, 1.0)
+}
+
+/// A letter: how many squares wide it is, then seven rows above the line and two below.
+fn mod_glyph(ch: u8) -> [u8; 10] {
+    match ch {
+        'a' => [6, 0, 0, 120, 12, 124, 204, 124, 0, 0]
+        'b' => [6, 192, 192, 248, 204, 204, 204, 248, 0, 0]
+        'c' => [6, 0, 0, 120, 204, 192, 204, 120, 0, 0]
+        'd' => [6, 12, 12, 124, 204, 204, 204, 124, 0, 0]
+        'e' => [6, 0, 0, 120, 204, 252, 192, 124, 0, 0]
+        'f' => [4, 112, 192, 240, 192, 192, 192, 192, 0, 0]
+        'g' => [6, 0, 0, 124, 204, 204, 204, 124, 12, 120]
+        'h' => [6, 192, 192, 248, 204, 204, 204, 204, 0, 0]
+        'i' => [2, 192, 0, 192, 192, 192, 192, 192, 0, 0]
+        'j' => [4, 48, 0, 48, 48, 48, 48, 48, 48, 224]
+        'k' => [6, 192, 192, 204, 216, 240, 216, 204, 0, 0]
+        'l' => [2, 192, 192, 192, 192, 192, 192, 192, 0, 0]
+        'm' => [8, 0, 0, 254, 219, 219, 219, 219, 0, 0]
+        'n' => [6, 0, 0, 248, 204, 204, 204, 204, 0, 0]
+        'o' => [6, 0, 0, 120, 204, 204, 204, 120, 0, 0]
+        'p' => [6, 0, 0, 248, 204, 204, 204, 248, 192, 192]
+        'q' => [6, 0, 0, 124, 204, 204, 204, 124, 12, 12]
+        'r' => [5, 0, 0, 216, 248, 192, 192, 192, 0, 0]
+        's' => [5, 0, 0, 120, 192, 112, 24, 240, 0, 0]
+        't' => [4, 192, 192, 240, 192, 192, 192, 112, 0, 0]
+        'u' => [6, 0, 0, 204, 204, 204, 204, 124, 0, 0]
+        'v' => [6, 0, 0, 204, 204, 204, 120, 48, 0, 0]
+        'w' => [8, 0, 0, 219, 219, 219, 219, 126, 0, 0]
+        'x' => [6, 0, 0, 204, 120, 48, 120, 204, 0, 0]
+        'y' => [6, 0, 0, 204, 204, 204, 204, 124, 12, 120]
+        'z' => [6, 0, 0, 252, 24, 48, 96, 252, 0, 0]
+        '0' => [6, 120, 204, 204, 204, 204, 204, 120, 0, 0]
+        '1' => [6, 48, 112, 240, 48, 48, 48, 252, 0, 0]
+        '2' => [6, 120, 204, 12, 24, 48, 96, 252, 0, 0]
+        '3' => [6, 120, 204, 12, 56, 12, 204, 120, 0, 0]
+        '4' => [6, 24, 56, 120, 216, 252, 24, 24, 0, 0]
+        '5' => [6, 252, 192, 248, 12, 12, 204, 120, 0, 0]
+        '6' => [6, 56, 96, 192, 248, 204, 204, 120, 0, 0]
+        '7' => [6, 252, 12, 24, 48, 48, 48, 48, 0, 0]
+        '8' => [6, 120, 204, 204, 120, 204, 204, 120, 0, 0]
+        '9' => [6, 120, 204, 204, 124, 12, 24, 112, 0, 0]
+        '.' => [2, 0, 0, 0, 0, 0, 192, 192, 0, 0]
+        ',' => [3, 0, 0, 0, 0, 0, 96, 96, 192, 0]
+        ':' => [2, 0, 0, 192, 192, 0, 192, 192, 0, 0]
+        ';' => [3, 0, 0, 96, 96, 0, 96, 96, 192, 0]
+        '\'' => [2, 192, 192, 128, 0, 0, 0, 0, 0, 0]
+        '-' => [5, 0, 0, 0, 248, 0, 0, 0, 0, 0]
+        '+' => [6, 0, 0, 48, 48, 252, 48, 48, 0, 0]
+        '/' => [6, 12, 12, 24, 48, 96, 192, 192, 0, 0]
+        '%' => [6, 196, 204, 24, 48, 96, 204, 140, 0, 0]
+        '#' => [7, 108, 108, 254, 108, 254, 108, 108, 0, 0]
+        '[' => [4, 240, 192, 192, 192, 192, 192, 240, 0, 0]
+        ']' => [4, 240, 48, 48, 48, 48, 48, 240, 0, 0]
+        '\\' => [6, 192, 192, 96, 48, 24, 12, 12, 0, 0]
+        '`' => [3, 192, 96, 0, 0, 0, 0, 0, 0, 0]
+        '<' => [5, 24, 48, 96, 192, 96, 48, 24, 0, 0]
+        '>' => [5, 192, 96, 48, 24, 48, 96, 192, 0, 0]
+        '=' => [6, 0, 0, 252, 0, 252, 0, 0, 0, 0]
+        '!' => [2, 192, 192, 192, 192, 192, 0, 192, 0, 0]
+        ' ' => [3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        _ => [3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    }
+}
+
+// ---- the case
+
+/// Slate with a light top, mixed with dots, in a thick edge.
+fn mod_body(mut fb: [u32], c: Canvas) {
+    let z = suit(MOD)
+    let deep = skin(MOD).dark
+    // a hard shadow on the table, half of it holes
+    paint(mut fb, c, 50.0, 46.0, 1174.0, 726.0) { x, y =>
+        let d = std.f32.max(std.f32.max(50.0 - x, x - 1174.0), std.f32.max(46.0 - y, y - 724.0))
+        (deep, if d < 0.0 && (d < -7.0 || bayer(c, x, y) < 0.5) { 0.55 } else { 0.0 })
+    }
+    mod_box(mut fb, c, 38.0, 28.0, 1124.0, 680.0, deep, 1.0)
+    mod_slab(mut fb, c, 39.0, 29.0, 1122.0, 678.0, SLATE, SLATE, shade(EDGE_HI, 0.3, deep), EDGE_LO, 2.0)
+    paint(mut fb, c, 41.0, 31.0, 1159.0, 705.0) { x, y =>
+        let t = (y - 31.0) / 674.0 * 0.86 + (x - 41.0) / 1118.0 * 0.14
+        (mix(z.body[0], z.body[1], steps_of(c, t, 7.0, x, y)), 1.0)
+    }
+    // a groove all around, as around a window
+    mod_frame(mut fb, c, 46.0, 36.0, 1108.0, 664.0, EDGE_LO, 0.5)
+    mod_frame(mut fb, c, 47.0, 37.0, 1108.0, 664.0, EDGE_HI, 0.5)
+}
+
+/// Four thin lines around a box.
+fn mod_frame(mut fb: [u32], c: Canvas, x: f32, y: f32, w: f32, h: f32, col: Rgb, a: f32) {
+    mod_box(mut fb, c, x, y, w, 1.0, col, a)
+    mod_box(mut fb, c, x, y + h - 1.0, w, 1.0, col, a)
+    mod_box(mut fb, c, x, y + 1.0, 1.0, h - 2.0, col, a)
+    mod_box(mut fb, c, x + w - 1.0, y + 1.0, 1.0, h - 2.0, col, a)
+}
+
+/// A dark room with a glow on the wall, and a chequered floor that runs away from you.
+fn mod_glass(mut fb: [u32], c: Canvas) {
+    let k = skin(MOD)
+    let floor = SCREEN_Y + 192.0
+    let far = if c.groove { SCREEN_X + SCREEN_W * 0.5 } else { MASCOT_X }
+    let wide = if c.groove { 380.0 } else { 190.0 }
+    paint(mut fb, c, SCREEN_X, SCREEN_Y, SCREEN_X + SCREEN_W, SCREEN_Y + SCREEN_H) { x, y =>
+        let col = k.glass[0]
+        if y < floor {
+            let sun = unit(1.0 - length((x - far) / wide, (y - floor) / 150.0))
+            col = mix(k.glass[1], k.glass[2], steps_of(c, sun * 0.92, 6.0, x, y))
+        } else {
+            let depth = 26.0 / (y - floor + 5.0)
+            let u = std.f32.floor((x - far) * depth / 24.0 + 0.5)
+            let v = std.f32.floor(depth * 5.0)
+            let odd = (u.to_i32() + v.to_i32() + 4096) & 1
+            let light = unit((y - floor) / 46.0) * unit(1.25 - (x - far).abs() / wide / 1.5)
+            col = mix(k.glass[1], if odd == 1 { rgb(84.0, 62.0, 168.0) } else { rgb(28.0, 24.0, 74.0) }, steps_of(c, light * 0.8, 6.0, x, y))
+        }
+        (col, if x > SCREEN_X && y > SCREEN_Y && x < SCREEN_X + SCREEN_W && y < SCREEN_Y + SCREEN_H { 1.0 } else { 0.0 })
+    }
+}
+
+/// Little squares that rise through the room.
+fn mod_air(mut fb: [u32], c: Canvas, time: f32) {
+    for i in 0..18 {
+        let k = i.to_f32()
+        let up = time * (0.03 + chance(k * 1.7) * 0.05) + chance(k * 3.1)
+        let v = up - std.f32.floor(up)
+        let x = 76.0 + chance(k * 5.3) * 524.0
+        let y = 274.0 - v * 204.0
+        let size = if i % 3 == 0 { 3.0 } else { 2.0 }
+        mod_box(mut fb, c, x, y, size, size, [VGA_CYAN, VGA_PINK, VGA_GREEN][i % 3], unit(v * 6.0) * unit((1.0 - v) * 3.0) * 0.55)
+    }
+}
+
+/// The lines of an old screen: every other row of big pixels is a little darker.
+fn draw_rows(mut fb: [u32], c: Canvas) {
+    let p = std.num.max(c.px, 1)
+    for y in c.y0..c.y1 {
+        if ((y - c.oy + 4096 * p) / p) & 1 == 0 { continue }
+        for x in c.x0..c.x1 {
+            let i = (y * c.w + x).to_u64()
+            let d = fb[i]
+            // an eighth less of each colour
+            fb[i] = 0xff000000u32 | ((d & 0xffffffu32) - ((d >> 3u32) & 0x1f1f1fu32))
+        }
+    }
+}
+
+/// The name and the speaker, which both machines share.
+fn mod_name(mut fb: [u32], c: Canvas) {
+    // the name, in the colours that bars of copper had on a screen
+    mod_text(mut fb, c, "drip", 644.0, 93.0, 19.0, 0.0, PITCH, 1.0)
+    for i in 0..12 {
+        let y = 55.0 + i.to_f32() * 4.0
+        let t = i.to_f32() / 9.0
+        let col = if t < 0.45 { mix(WHITE, VGA_CYAN, t / 0.45) } else { mix(VGA_YELLOW, VGA_PINK, unit((t - 0.45) / 0.5)) }
+        mod_text(mut fb, c.clip(630.0, y, 120.0, 4.0), "drip", 641.0, 90.0, 19.0, 0.0, col, 1.0)
+    }
+
+    // the speaker: square holes, each with a light corner
+    for row in 0..5 {
+        for i in 0..17 {
+            let x = 953.0 + i.to_f32() * 8.0
+            let y = 57.0 + row.to_f32() * 8.0
+            mod_box(mut fb, c, x + 1.0, y + 1.0, 4.0, 4.0, EDGE_HI, 0.9)
+            mod_box(mut fb, c, x, y, 4.0, 4.0, PITCH, 1.0)
+        }
+    }
+}
+
+fn mod_case(mut fb: [u32], c: Canvas) {
+    let z = skin(MOD).panel
+    mod_body(mut fb, c)
+    mod_well(mut fb, c, SCREEN_X - 3.0, SCREEN_Y - 3.0, SCREEN_W + 6.0, SCREEN_H + 6.0, PITCH)
+    draw_glass(mut fb, c)
+
+    mod_name(mut fb, c)
+    mod_well(mut fb, c, 638.0, 104.0, 500.0, 72.0, PITCH)
+    for box in [[64.0f32, 306.0, 474.0, 164.0], [548.0, 306.0, 588.0, 164.0]] {
+        mod_slab(mut fb, c, box[0], box[1], box[2], box[3], shade(SLATE, -0.16, PITCH), shade(SLATE, -0.26, PITCH), EDGE_LO, EDGE_HI, 2.0)
+        // the bar with the title of this window
+        mod_slab(mut fb, c, box[0] + 3.0, box[1] + 3.0, box[2] - 6.0, 18.0, rgb(40.0, 44.0, 104.0), rgb(28.0, 32.0, 78.0), rgb(92.0, 100.0, 184.0), rgb(14.0, 16.0, 44.0), 1.0)
+    }
+    mod_box(mut fb, c, 287.0, 328.0, 1.0, 138.0, EDGE_LO, 1.0)
+    mod_box(mut fb, c, 288.0, 328.0, 1.0, 138.0, EDGE_HI, 0.6)
+
+    mod_box(mut fb, c, 74.0, 314.0, 8.0, 8.0, VGA_CYAN, 1.0)
+    text(mut fb, c, either(c, "glass", "oscillators"), 90.0, 321.8, 7.6, 1.5, CREAM, 1.0)
+    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 321.8, 5.4, 1.1, z.soft, 1.0) }
+    mod_box(mut fb, c, 558.0, 314.0, 8.0, 8.0, VGA_PINK, 1.0)
+    text(mut fb, c, either(c, "velvet", "mixer"), 574.0, 321.8, 7.6, 1.5, CREAM, 1.0)
+    text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 321.8, 5.4, 1.1, z.soft, 1.0)
+    solo_words(mut fb, c, z.soft, 1.0, z.soft, 321.8)
+    step_words(mut fb, c, CREAM)
+
+    mod_well(mut fb, c, 171.0, 555.0, 970.0, 143.0, PITCH)
+    for i in 0..WIDGETS {
+        let w = c.thing(i, MOD)
+        let cx = w.x + w.w * 0.5
+        match w.kind {
+            .Knob => mod_words(mut fb, c, widget_name(i, c), cx, w.y + w.h + 15.0, 5.8, 0.5, CREAM)
+            .Slider => {
+                mod_well(mut fb, c, cx - 3.0, w.y, 6.0, w.h, PITCH)
+                // marks beside the slot, as on a ruler
+                for t in 0..9 {
+                    let y = w.y + 8.0 + t.to_f32() / 8.0 * (w.h - 16.0)
+                    let long = if t % 4 == 0 { 5.0 } else { 3.0 }
+                    mod_box(mut fb, c, cx - 8.0 - long, y, long, 1.0, EDGE_HI, 0.7)
+                    mod_box(mut fb, c, cx + 8.0, y, long, 1.0, EDGE_HI, 0.7)
+                }
+                mod_words(mut fb, c, widget_name(i, c), cx, 454.0, 5.6, 0.5, CREAM)
+            }
+            _ => {}
+        }
+    }
+    octave_words(mut fb, c, CREAM)
+}
+
+// ---- what moves
+
+fn mod_press(mut fb: [u32], c: Canvas, w: Widget, tone: Rgb, on: bool, k: Look) -> f32 {
+    let down = on || k.press > 0.4
+    mod_key(mut fb, c, w.x + 1.0, w.y + 1.0, w.w - 2.0, w.h - 2.0, if on { tone } else { STEEL }, down, k.hover)
+    if down { 1.0 } else { 0.0 }
+}
+
+fn mod_widget(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
+    let ink = skin(MOD).panel.ink
+    let cx = w.x + w.w * 0.5
+    let cy = w.y + w.h * 0.5
+    let on = k.lit > 0.5
+    match w.kind {
+        .Knob => mod_knob(mut fb, c, w, k)
+        .Slider => {
+            let y = w.y + 8.0 + (1.0 - k.value) * (w.h - 16.0)
+            // a column of little lamps below the handle
+            let at = w.y + w.h - 4.0
+            while at > y + 7.0 {
+                mod_box(mut fb, c, cx - 2.0, at, 4.0, 3.0, w.tone, 1.0)
+                at -= 4.0
+            }
+            mod_key(mut fb, c, cx - 11.0, y - 6.0, 22.0, 13.0, STEEL, false, k.hover)
+            mod_box(mut fb, c, cx - 7.0, y - 1.0, 14.0, 2.0, ink, 1.0)
+            mod_box(mut fb, c, cx - 7.0, y + 1.0, 14.0, 1.0, WHITE, 0.8)
+        }
+        .Harp => {}
+        .Morph => mod_morph(mut fb, c, w, k)
+        .Voice => {
+            let y = mod_press(mut fb, c, w, VGA_CYAN, on, k)
+            voice_icon(mut fb, c, w.index, cx, cy + y, ink)
+        }
+        .Chorus => {
+            let y = mod_press(mut fb, c, w, VGA_PINK, on, k)
+            chorus_mark(mut fb, c, cx, cy + y, w.index, ink)
+        }
+        .Play => {
+            let y = mod_press(mut fb, c, w, VGA_GREEN, on, k)
+            play_mark(mut fb, c, cx, cy + y, on, if on { ink } else { rgb(0.0, 96.0, 52.0) })
+        }
+        .Wave | .Range | .Toggle => {
+            let y = mod_press(mut fb, c, w, if w.h < 30.0 { VGA_PINK } else { VGA_CYAN }, on, k)
+            if w.h < 30.0 { return release_words(mut fb, c, w, on, y, ink, ink) }
+            solo_mark(mut fb, c, w, k, cx, cy + y, ink)
+        }
+        .Cycle => {
+            let n = choice(k.value, if w.param == 74 + C_RHYTHM { 8 } else { 4 })
+            let y = mod_press(mut fb, c, w, VGA_YELLOW, n > 0, k)
+            cycle_words(mut fb, c, w, n, y, ink, if n > 0 { rgb(180.0, 24.0, 120.0) } else { ink })
+        }
+        .Step => {
+            let pitch = choice(k.value, 26)
+            // every other four is a little darker
+            let calm = w
+            let y = if on || (w.index / 4) % 2 == 0 { mod_press(mut fb, c, calm, VGA_YELLOW, on, k) } else {
+                mod_key(mut fb, c, w.x + 1.0, w.y + 1.0, w.w - 2.0, w.h - 2.0, rgb(124.0, 140.0, 172.0), k.press > 0.4, k.hover)
+                0.0
+            }
+            if c.chords { return strum_mark(mut fb, c, cx, cy + y, choice(k.value, 5), ink, if on { rgb(180.0, 24.0, 120.0) } else { ink }) }
+            let low = w.y + w.h - 11.0 + y
+            if pitch > 0 {
+                let top = low - (pitch - 1).to_f32() / 24.0 * (w.h - 22.0)
+                mod_box(mut fb, c, cx - 1.0, top, 2.0, low - top + 2.0, ink, 0.45)
+                mod_box(mut fb, c, cx - 10.0, top - 2.0, 20.0, 5.0, if on { rgb(180.0, 24.0, 120.0) } else { ink }, 1.0)
+            } else { mod_box(mut fb, c, cx - 2.0, low - 2.0, 4.0, 4.0, ink, 0.5) }
+        }
+        .Grid => {
+            let y = cy + mod_press(mut fb, c, w, VGA_YELLOW, on, k)
+            grow_mark(mut fb, c, cx, y, ink)
+        }
+        .Menu => {
+            let y = cy + mod_press(mut fb, c, w, VGA_YELLOW, on, k)
+            menu_mark(mut fb, c, cx, y, ink, rgb(180.0, 24.0, 120.0))
+        }
+        .Octave => {
+            let y = cy + mod_press(mut fb, c, w, VGA_YELLOW, false, k)
+            mod_box(mut fb, c, cx - 6.0, y - 1.0, 12.0, 3.0, ink, 1.0)
+            if w.index > 0 { mod_box(mut fb, c, cx - 1.5, y - 5.5, 3.0, 12.0, ink, 1.0) }
+        }
+        .Key => mod_piano(mut fb, c, w, k)
+        _ => {}
+    }
+}
+
+/// A knob in a black hole: lamps around it show how far it is open, and its top is shaded in steps.
+fn mod_knob(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
+    mod_dial(mut fb, c, w.x + w.w * 0.5, w.y + w.h * 0.5, w.w * 0.5, k.value, w.tone, k.hover, k.press)
+}
+
+fn mod_dial(mut fb: [u32], c: Canvas, cx: f32, cy: f32, r: f32, value: f32, tone: Rgb, hover: f32, press: f32) {
+    let s = c.s
+    let turn = (value * 270.0 - 225.0) * 0.017453293
+    let ux = std.f32.cos(turn)
+    let uy = std.f32.sin(turn)
+    let cap = r - std.f32.max(r * 0.22, 5.6)
+    let lamps = std.f32.max(std.f32.floor(r * 0.5), 8.0)
+    let one = std.num.max(c.px, 1).to_f32() / s
+    paint(mut fb, c, cx - r - 1.0, cy - r - 1.0, cx + r + 1.0, cy + r + 1.0) { x, y =>
+        let dx = x - cx
+        let dy = y - cy
+        let d = length(dx, dy)
+        let way = (-dx * 0.55 - dy * 0.83) / (d + 0.01)
+        let col = PITCH
+        if d > r - one * 1.2 {
+            col = if way > 0.0 { EDGE_LO } else { EDGE_HI }
+        } else if d > cap + 0.6 {
+            // from the left end of the scale, clockwise
+            let a = std.f32.atan2(dy, dx) * 0.15915494 + 0.625
+            let t = (a - std.f32.floor(a)) / 0.75
+            let n = std.f32.floor(t * lamps)
+            let gap = t * lamps - n
+            if t < 1.0 && gap > 0.26 && d < r - one * 2.0 && d > cap + 1.2 {
+                col = if t < value || n < value * lamps && value > 0.005 { tone } else { rgb(44.0, 50.0, 78.0) }
+            }
+        } else if d > cap - one * 1.6 {
+            col = if way > 0.25 { mix(EDGE_HI, WHITE, 0.5) } else if way < -0.25 { EDGE_LO } else { STEEL }
+        } else {
+            let t = 0.5 + way * 0.42 * d / cap
+            col = mix(rgb(104.0, 118.0, 150.0), rgb(206.0, 218.0, 240.0), steps_of(c, t + hover * 0.16 - press * 0.06, 4.0, x, y))
+        }
+        (col, cover(d - r, s))
+    }
+    line(mut fb, c, cx + ux * cap * 0.3, cy + uy * cap * 0.3, cx + ux * cap * 0.8, cy + uy * cap * 0.8, std.f32.max(r * 0.17, 2.0), skin(MOD).panel.ink, 1.0)
+}
+
+/// The keys: flat and bright, with one light edge and one dark one.
+fn mod_piano(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
+    let cx = w.x + w.w * 0.5
+    let lit = unit(k.lit * 1.4)
+    let down = k.press > 0.3 || lit > 0.3
+    let y = w.y - 6.0
+    if is_black(w.index.to_u64()) {
+        let tone = mix(rgb(34.0 + k.hover * 18.0, 38.0 + k.hover * 18.0, 58.0 + k.hover * 20.0), VGA_PINK, lit * 0.9)
+        mod_box(mut fb, c, w.x - 1.0, y, w.w + 2.0, w.h + 7.0, PITCH, 1.0)
+        mod_slab(mut fb, c, w.x, y, w.w, w.h + 6.0, tone, tone, mix(tone, WHITE, 0.42), PITCH, 1.5)
+        // its front, which is hidden while it is down
+        let foot = if down { 3.0 } else { 9.0 }
+        mod_slab(mut fb, c, w.x + 2.0, w.y + w.h - foot, w.w - 4.0, foot - 2.0, mix(tone, WHITE, 0.16), mix(tone, WHITE, 0.1), mix(tone, WHITE, 0.55), PITCH, 1.0)
+        draw_code(mut fb, c, k.key, cx, w.y + w.h - (if down { 18.0 } else { 21.0 }), 5.8, 1.2, if lit > 0.3 { PITCH } else { CREAM }, 0.9)
+        return
+    }
+    let tone = mix(rgb(238.0, 242.0, 250.0), VGA_YELLOW, unit(lit + k.hover * 0.12))
+    mod_box(mut fb, c, w.x - 1.0, y, w.w + 2.0, w.h + 6.0, PITCH, 1.0)
+    let long = w.h + (if down { 4.0 } else { 0.0 })
+    mod_slab(mut fb, c, w.x, y, w.w, w.h + 6.0, rgb(112.0, 122.0, 152.0), rgb(112.0, 122.0, 152.0), EDGE_HI, EDGE_LO, 1.0)
+    mod_slab(mut fb, c, w.x, y, w.w, long, mix(tone, STEEL, 0.34), tone, WHITE, mix(tone, EDGE_LO, 0.42), 1.5)
+    let low = if down { 2.0 } else { -2.0 }
+    draw_code(mut fb, c, k.key, cx, w.y + w.h - 16.0 + low, 6.2, 1.3, skin(MOD).panel.ink, 0.75)
+    if w.index % 12 == 0 { mod_box(mut fb, c, cx - 3.0, w.y + w.h - 36.0 + low, 6.0, 6.0, rgb(214.0, 40.0, 150.0), 1.0) }
+}
+
+/// The long slider is a scope: the wave goes from clean to rough as the handle goes to the right.
+fn mod_morph(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
+    let cy = w.y + w.h * 0.5
+    let x = edge_near(c, w.x + 34.0 + k.value * (w.w - 68.0))
+    mod_box(mut fb, c, w.x, w.y, w.w, w.h, PITCH, 1.0)
+    // the raster
+    paint(mut fb, c, w.x, w.y, w.x + w.w, w.y + w.h) { px, py =>
+        let u = (px - w.x) / 24.0
+        let v = (py - cy) / 12.0
+        let on_x = u - std.f32.floor(u) < 0.045
+        let on_y = v - std.f32.floor(v) < 0.09
+        let mid = (py - cy).abs() < 0.9
+        (if mid { rgb(56.0, 72.0, 120.0) } else { rgb(28.0, 38.0, 74.0) }, if mid || on_x || on_y { 1.0 } else { 0.0 })
+    }
+    let rough = k.value
+    let tall = w.h * 0.5 - 9.0
+    let trace = mix(VGA_CYAN, VGA_PINK, steps_of(c, rough, 4.0, 0.0, 0.0))
+    if !c.solo {
+        plot(mut fb, c, w.x + 2.0, w.y + 1.0, w.x + w.w - 2.0, w.y + w.h - 1.0, 2.4, trace, 1.0, 0.0, cy) { px =>
+            let t = (px - w.x) / 84.0
+            let f = t - std.f32.floor(t)
+            // a pure tone with its little bell on top, and a saw
+            let pure = sin_turn(t) * 0.72 + sin_turn(t * 4.0) * 0.2
+            let saw = if f < 0.92 { f * 2.17 - 1.0 } else { 1.0 - (f - 0.92) * 25.0 }
+            cy - (pure * (1.0 - rough) + saw * rough) * tall
+        }
+    } else {
+        // what the filter lets through: bars up to the handle
+        for i in 0..40 {
+            let bx = w.x + 6.0 + i.to_f32() * 12.3
+            let fall = unit(1.0 - std.f32.max(bx - x, 0.0) / 70.0)
+            let h = std.f32.floor((0.42 + 0.34 * chance(i.to_f32() * 2.7) + 0.2 * unit(1.0 - (bx - x).abs() / 40.0)) * fall * fall * (w.h - 10.0) / 4.0)
+            for j in 0i32..h.to_i32() {
+                let t = j.to_f32() * 4.0 / w.h
+                mod_box(mut fb, c, bx, w.y + w.h - 8.0 - j.to_f32() * 4.0, 9.0, 3.0, if t > 0.66 { VGA_PINK } else if t > 0.4 { VGA_YELLOW } else { VGA_GREEN }, 0.9)
+            }
+        }
+        mod_box(mut fb, c, 1062.0, 113.0, 56.0, 18.0, PITCH, 0.9)
+        cutoff_word(mut fb, c, 126.0, CREAM)
+    }
+    draw_rows(mut fb, c.clip(w.x, w.y, w.w, w.h))
+    // the handle, with an arrow to each side
+    mod_box(mut fb, c, x - 27.0, w.y + 2.0, 54.0, w.h - 4.0, PITCH, 1.0)
+    mod_key(mut fb, c, x - 24.0, w.y + 4.0, 48.0, w.h - 8.0, STEEL, k.press > 0.4, k.hover)
+    let ink = skin(MOD).panel.ink
+    if c.solo && !c.chords { return cutoff_mark(mut fb, c, x, cy, ink) }
+    for i in 0..3 {
+        mod_box(mut fb, c, x - 5.0 + i.to_f32() * 4.0, cy - 11.0, 2.0, 22.0, EDGE_LO, 1.0)
+        mod_box(mut fb, c, x - 4.0 + i.to_f32() * 4.0, cy - 11.0, 1.0, 22.0, WHITE, 0.8)
+    }
+    mod_arrow(mut fb, c, x - 14.0, cy, -1.0, ink)
+    mod_arrow(mut fb, c, x + 14.0, cy, 1.0, ink)
+}
+
+/// A little triangle that points to one side.
+fn mod_arrow(mut fb: [u32], c: Canvas, x: f32, y: f32, way: f32, ink: Rgb) {
+    for i in 0..5 {
+        let tall = 9.0 - i.to_f32() * 2.0
+        mod_box(mut fb, c, x + (i.to_f32() - 2.0) * way - 0.5, y - tall * 0.5, 1.0, tall, ink, 1.0)
+    }
+}
+
+/// Whether a key has a colour that says that it is on.
+fn is_lit(tone: Rgb) -> bool { std.f32.max(tone.r, std.f32.max(tone.g, tone.b)) - std.f32.min(tone.r, std.f32.min(tone.g, tone.b)) > 110.0 }
