@@ -1,0 +1,612 @@
+/// Blocks that are kept for later: what one friend plays, out of its song. A block comes from the grooves,
+/// from the songs, or is one of yours, and wherever it goes it takes on the key and the chords of that place.
+namespace drip
+
+const KEPT_MAX: i32 = 64
+const KEPT_NAME: u64 = 20
+/// The next kind of field in a file, after the patterns.
+const A_KEPT: i32 = 4
+
+// where a block on the shelf is from, as a number: a groove, a melody, one of yours, a groove of yours, or a song
+const FROM_TUNE: i32 = 100
+const FROM_OWN: i32 = 200
+const FROM_RIFF: i32 = 300
+const FROM_SONG: i32 = 1000
+
+/// What one part plays in up to 64 rows, with the key and the chords it was made for.
+@repr(C)
+struct Kept {
+    part: i32,
+    rows: i32,
+    key: i32,
+    /// The chord in each half bar: its root, and the shape above it.
+    roots: [i32; 8],
+    name: Label,
+    /// The cells, track by track.
+    data: [i32; 192],
+}
+
+fn no_kept(part: i32) -> Kept { Kept { part: part, rows: 64, key: 0, roots: [0; 8], name: label(), data: [0; 192] } }
+
+fn jot_bits(s: Jot) -> i32 { s.note | s.vol << 7 | s.fx << 11 | s.num << 15 }
+fn bits_jot(k: i32) -> Jot { Jot { note: k & 127, vol: k >> 7 & 15, fx: k >> 11 & 15, num: k >> 15 & 255 } }
+
+fn kept_empty(b: Kept) -> bool {
+    for i in 0..192 { if b.data[i] & 127 > 1 { return false } }
+    true
+}
+
+/// Writes a note that lasts for so many rows. What comes later may cut it short.
+fn kept_note(mut b: Kept, track: u64, row: i32, long: i32, s: Jot) {
+    b.data[track * 64 + row.to_u64()] = jot_bits(s)
+    if b.part == 0 { return }
+    let end = row + long
+    for r in row + 1..std.num.min(end, b.rows) { b.data[track * 64 + r.to_u64()] = 0 }
+    if end < b.rows { b.data[track * 64 + end.to_u64()] = 1 }
+}
+
+/// The major key that has most of some notes.
+fn key_for(has: [f32; 12]) -> i32 {
+    let best = 0i32
+    let most = -1.0f32
+    for k in 0i32..12 {
+        let sum = if k == 0 { 0.01f32 } else { 0.0 }
+        for i in 0..7 { sum += has[((k + MAJOR[i]) % 12).to_u64()] }
+        if sum > most {
+            most = sum
+            best = k
+        }
+    }
+    best
+}
+
+/// The shape that is nearest to some notes over a root.
+fn shape_for(has: [f32; 12], root: i32) -> i32 {
+    let best = 3i32
+    let most = -100.0f32
+    for shape in 1i32..16 {
+        let out = [0i32; 4]
+        let n = shape_notes(0, shape << 4, mut out)
+        let sum = 0.0f32
+        for d in 0i32..12 {
+            let wants = false
+            for i in 0..n { if out[i] % 12 == d { wants = true } }
+            let is = has[((root + d) % 12).to_u64()] > 0.0
+            if wants && is { sum += 2.0 } else if wants { sum -= 1.6 } else if is { sum -= 1.0 }
+        }
+        if sum > most {
+            most = sum
+            best = shape
+        }
+    }
+    best
+}
+
+// ---- from a groove
+
+fn kept_from_beat(t: Riff) -> Kept {
+    let b = no_kept(0)
+    b.rows = t.bars * 16
+    for step in 0..b.rows.to_u64() {
+        for lane in [0u64, 1, 3, 2, 7, 5, 6, 4, 8, 9, 10] {
+            let k = riff_cell(t, lane, step)
+            if k.level < 1 { continue }
+            let home: u64 = if lane == 0 { 0 } else if lane < 4 { 1 } else { 2 }
+            let s = Jot { note: lane.to_i32() + 2, vol: std.num.min(k.level * 2 + 1, 15), fx: 0, num: 0 }
+            if k.again > 0 {
+                s.fx = FX_AGAIN
+                s.num = k.again + 1
+            } else if k.luck > 0 {
+                s.fx = FX_LUCK
+                s.num = 255 - k.luck * 64
+            } else if k.nudge > 0 {
+                s.fx = FX_LATE
+                s.num = k.nudge * 2
+            }
+            for i in 0..3 {
+                let at = (home + i) % 3 * 64 + step
+                if b.data[at] > 0 { continue }
+                b.data[at] = jot_bits(s)
+                break
+            }
+        }
+    }
+    b
+}
+
+fn kept_from_bass(t: Riff) -> Kept {
+    let b = no_kept(1)
+    b.rows = t.bars * 16
+    let has = [0.0f32; 12]
+    for half in 0..8 {
+        let code = t.roots[half % (t.bars * 2).to_u64()]
+        if code == 0 { code = root_code(0, false, false) }
+        let root = (code - 1) % 12
+        b.roots[half] = 48 + root | (if (code - 1) % 24 > 11 { 2 } else { 3 }) << 7
+        has[root.to_u64()] += 2.0
+        has[((root + 7) % 12).to_u64()] += 1.0
+        has[((root + (if (code - 1) % 24 > 11 { 4 } else { 3 })) % 12).to_u64()] += 2.0
+    }
+    for step in 0i32..b.rows {
+        let n = riff_note(t.data[step.to_u64()])
+        if n.level < 1 { continue }
+        let code = t.roots[(step / 8).to_u64()]
+        let note = std.num.clamp(bass_note(n.pitch, if code == 0 { 1 } else { code }), 12, 96)
+        has[(note % 12).to_u64()] += 0.5
+        kept_note(mut b, 0, step, n.len, Jot { note: note + 2, vol: std.num.min(n.level * 2 + 1, 15), fx: 0, num: 0 })
+    }
+    b.key = key_for(has)
+    b
+}
+
+fn kept_from_chords(t: Riff) -> Kept {
+    let b = no_kept(2)
+    b.rows = t.bars * 16
+    let all = [0.0f32; 12]
+    for half in 0..(t.bars * 2).to_u64() {
+        let has = [0.0f32; 12]
+        for i in half * 8 * CHORD_VOICES..(half + 1) * 8 * CHORD_VOICES {
+            let n = riff_note(t.data[i])
+            if n.level < 1 { continue }
+            has[(n.pitch % 12).to_u64()] = 1.0
+            all[(n.pitch % 12).to_u64()] += 1.0
+        }
+        let code = t.roots[half]
+        let root = if code > 0 { (code - 1) % 12 } else { 0 }
+        let any = 0.0f32
+        for i in 0..12 { any += has[i] }
+        let shape = if any >= 3.0 { shape_for(has, root) } else if (code - 1) % 24 > 11 { 2 } else { 3 }
+        b.roots[half] = (if root > 8 { 36 } else { 48 }) + root | shape << 7
+    }
+    for half in (t.bars * 2).to_u64()..8 { b.roots[half] = b.roots[half % (t.bars * 2).to_u64()] }
+    b.key = key_for(all)
+    for step in 0i32..b.rows {
+        let count = 0i32
+        let loud = 0i32
+        let long = 1i32
+        let top = 0i32
+        for v in 0..CHORD_VOICES {
+            let n = riff_note(t.data[step.to_u64() * CHORD_VOICES + v])
+            if n.level < 1 { continue }
+            count += 1
+            loud = std.num.max(loud, n.level)
+            long = std.num.max(long, n.len)
+            top = n.pitch
+        }
+        if count == 0 { continue }
+        let vol = std.num.min(loud * 2 + 1, 15)
+        if count < 3 {
+            kept_note(mut b, 2, step, std.num.min(long, 8), Jot { note: top + 2, vol: vol, fx: 0, num: 0 })
+            continue
+        }
+        // what comes just before a change already plays the next chord
+        let half = step / 8 + (if step % 8 > 5 && long > 2 { 1 } else { 0 })
+        let root = b.roots[(half % (b.rows / 8)).to_u64()]
+        kept_note(mut b, if long > 5 { 1 } else { 0 }, step, long, Jot { note: (root & 127) + 2, vol: vol, fx: FX_CHORD, num: root >> 7 << 4 })
+    }
+    b
+}
+
+fn kept_from_riff(t: Riff) -> Kept {
+    let b = if t.part == BEAT { kept_from_beat(t) } else if t.part == BASS { kept_from_bass(t) } else { kept_from_chords(t) }
+    b.name = t.name
+    b.seal()
+    b
+}
+
+/// Nothing from before goes on into it.
+fn Kept.seal(mut b: Kept) {
+    if b.part == 0 { return }
+    for t in 0..(PART_TO[b.part.to_u64()] - PART_FROM[b.part.to_u64()]) { if b.data[t * 64] == 0 { b.data[t * 64] = 1 } }
+}
+
+// ---- melodies
+
+/// Four bars over the chords vi, IV, I and V. A letter for each step: `1` to `9`, `0`, `a` and `b` go up the
+/// minor scale, `s` is the seventh below, `-` holds and `.` rests.
+struct Motif { name: str, rows: [str; 4] }
+
+const MOTIF_COUNT: i32 = 12
+const MOTIF_SIGNS: str = "s1234567890ab"
+const MOTIFS: [Motif; 12] = [
+    Motif { name: "window", rows: ["5---3---1-------", "6---5---3-------", "5---3---5---7---", "7-------4---2---"] },
+    Motif { name: "paper boat", rows: ["8..8..7..5......", "8..8..6..5......", "7..7..5..3......", "7..7..8..9......"] },
+    Motif { name: "stair hop", rows: ["1.2.3.5.3.2.1...", "1.2.3.6.5.3.1...", "3.4.5.7.5.4.3...", "2.3.4.7.4.3.2..."] },
+    Motif { name: "tiny train", rows: ["1.5.8.5.1.5.8.5.", "1.6.8.6.1.6.8.6.", "3.5.7.5.3.5.0.7.", "2.4.7.4.2.4.9.7."] },
+    Motif { name: "long wave", rows: ["5---------------", "3---------4-----", "5-----------7---", "9-------7-------"] },
+    Motif { name: "hopscotch", rows: ["5..5..5.3...1...", "6..6..6.5...3...", "5..5..5.7...5...", "4..4..4.2...s..."] },
+    Motif { name: "ask and answer", rows: ["..5.8---7-5-....", "..5.8---0-8-....", "..5.7---8-7-....", "..4.7---9-7-...."] },
+    Motif { name: "slow river", rows: ["1-----3-5-------", "6-----5-3-------", "3-----5-7-------", "7-----8-9-------"] },
+    Motif { name: "sunny steps", rows: ["8.8.5.8.0---8---", "8.8.6.8.0---8---", "0.0.7.0.b---0---", "9.9.7.9.a---9---"] },
+    Motif { name: "rain dots", rows: [".5.8..5.8..5.8..", ".6.8..6.8..6.8..", ".5.7..5.7..5.0..", ".4.7..4.7..4.9.."] },
+    Motif { name: "big finish", rows: ["8---....8-9-0---", "0---....9-8-6---", "7---....7-8-9-0-", "9-----------7---"] },
+    Motif { name: "sleepy whale", rows: ["5-3-5-3-5---1---", "6-5-6-5-6---3---", "7-5-7-5-7---3---", "4-3-2-3-2-------"] },
+]
+
+fn kept_from_motif(n: u64) -> Kept {
+    let b = no_kept(3)
+    b.name = words(MOTIFS[n].name)
+    for half in 0..8 { b.roots[half] = [45i32, 41, 48, 43][half / 2] | [3i32, 2, 2, 2][half / 2] << 7 }
+    let signs = MOTIF_SIGNS
+    for r in 0i32..64 {
+        let c = MOTIFS[n].rows[(r / 16).to_u64()].byte((r % 16).to_u64())
+        if c == '-' { continue }
+        if c == '.' {
+            b.data[r.to_u64()] = 1
+            continue
+        }
+        for k in 0..signs.len() {
+            if signs.byte(k) != c { continue }
+            b.data[r.to_u64()] = jot_bits(Jot { note: step_note(0, key_step(0, 69) + k.to_i32() - 1) + 2, vol: if r % 8 == 0 { 14 } else if r % 4 == 0 { 12 } else { 10 }, fx: 0, num: 0 })
+        }
+    }
+    b
+}
+
+// ---- from a song
+
+/// Which column a track of a song has in a pattern. The same number is the same notes, and 0 is none.
+fn tune_want(song: u64, page: u64, t: u64) -> i32 {
+    let at = page * TRACKS + t
+    if at >= TUNES[song].pages.len() / 2 { return 0 }
+    six_bits(TUNES[song].pages, at * 2) | six_bits(TUNES[song].pages, at * 2 + 1) << 6
+}
+
+fn tune_key(song: u64) -> i32 {
+    let has = [0.0f32; 12]
+    let seen = 0i32
+    for page in 0..TRACK_PATTERNS { for t in DRUM_TRACKS..TRACKS {
+        let want = tune_want(song, page, t)
+        // columns are numbered as they come
+        if want <= seen { continue }
+        seen = want
+        let rows = [0i32; 64]
+        tune_column(song, want, mut rows)
+        for r in 0..64 { chord_count(bits_jot(rows[r]), mut has) }
+    } }
+    key_for(has)
+}
+
+fn chord_count(s: Jot, mut has: [f32; 12]) {
+    if s.note < 2 { return }
+    let out = [0i32; 4]
+    let n = if s.fx == FX_CHORD { shape_notes(s.note - 2, s.num, mut out) } else { 0 }
+    if n == 0 {
+        out[0] = s.note - 2
+        n = 1
+    }
+    for i in 0..n { has[(out[i] % 12).to_u64()] += 1.0 }
+}
+
+/// The chord in each half bar of two tracks with chords, the pad first.
+fn chords_in(pad: [i32; 64], stab: [i32; 64], key: i32, mut roots: [i32; 8]) -> bool {
+    let any = false
+    for half in 0..8 {
+        let found = 0i32
+        for k in 0..2 {
+            let r = half.to_i32() * 8 + 1
+            while r >= 0 && found == 0 {
+                let s = bits_jot(if k == 0 { pad[r.to_u64()] } else { stab[r.to_u64()] })
+                if s.note > 1 { found = s.note - 2 | (if s.fx == FX_CHORD { s.num >> 4 & 15 } else { key_shape(key, s.note - 2) }) << 7 }
+                r -= 1
+            }
+        }
+        if found > 0 { any = true } else {
+            let root = 48 + key + [-3i32, 5, 0, 7][half / 2]
+            found = root | key_shape(key, root) << 7
+        }
+        roots[half] = found
+    }
+    any
+}
+
+fn kept_from_song(song: u64, page: u64, part: i32) -> Kept {
+    let b = no_kept(part)
+    b.name = words(TUNES[song].name)
+    b.name.add(" ")
+    b.name.number(page.to_i32() + 1)
+    let p = part.to_u64()
+    for t in PART_FROM[p]..PART_TO[p] {
+        let rows = [0i32; 64]
+        tune_column(song, tune_want(song, page, t), mut rows)
+        for r in 0..64 { b.data[(t - PART_FROM[p]) * 64 + r] = rows[r] }
+    }
+    if part > 0 {
+        b.key = tune_key(song)
+        let pad = [0i32; 64]
+        let stab = [0i32; 64]
+        tune_column(song, tune_want(song, page, 6), mut pad)
+        tune_column(song, tune_want(song, page, 5), mut stab)
+        chords_in(pad, stab, b.key, mut b.roots)
+    }
+    b.seal()
+    b
+}
+
+/// Whether a part has a block in a pattern of a song that no pattern before has.
+fn song_has(song: u64, page: u64, part: u64) -> bool {
+    let any = false
+    for t in PART_FROM[part]..PART_TO[part] { if tune_want(song, page, t) > 0 { any = true } }
+    if !any { return false }
+    for o in 0..page {
+        let same = true
+        for t in PART_FROM[part]..PART_TO[part] { if tune_want(song, page, t) != tune_want(song, o, t) { same = false } }
+        if same { return false }
+    }
+    true
+}
+
+// ---- out of the song on the sheet, and into it
+
+fn Panel.chords_at(p: Panel, place: i32, mut roots: [i32; 8]) {
+    for half in 0..8 {
+        let (root, shape) = p.chord_at(place, half.to_i32() * 8 + 1)
+        roots[half] = std.num.clamp(root, 0, 127) | shape << 7
+    }
+}
+
+/// Whether someone plays chords at a place.
+fn Panel.has_chords(p: Panel, place: i32) -> bool {
+    let page = lane_page(p.deep, place, PART_CHORDS)
+    page >= 0 && !p.part_blank(page, PART_CHORDS)
+}
+
+/// What a part plays at a place. What only says the same twice is kept once.
+fn Panel.kept_here(p: Panel, place: i32, part: u64) -> Kept {
+    let b = no_kept(part.to_i32())
+    let page = lane_page(p.deep, place, part)
+    if page < 0 { return b }
+    b.rows = p.place_rows(place)
+    b.key = if part == PART_BEAT { 0 } else { p.song_key() }
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..b.rows { b.data[(t - PART_FROM[part]) * 64 + r.to_u64()] = jot_bits(spot_at(p.deep, page, r, t)) } }
+    if part != PART_BEAT { p.chords_at(place, mut b.roots) }
+    while b.rows > 16 && b.rows % 32 == 0 {
+        let half = (b.rows / 2).to_u64()
+        let same = true
+        for t in 0..3 { for r in 0..half { if b.data[t * 64 + r] != b.data[t * 64 + half + r] { same = false } } }
+        for i in 0..half / 8 { if b.roots[i] != b.roots[i + half / 8] { same = false } }
+        if !same { break }
+        b.rows = b.rows / 2
+        for t in 0..3 { for r in half..64 { b.data[t * 64 + r] = 0 } }
+    }
+    for i in (b.rows / 8).to_u64()..8 { b.roots[i] = b.roots[i % (b.rows / 8).to_u64()] }
+    b
+}
+
+fn twelve(n: i32) -> i32 { (n % 12 + 12) % 12 }
+
+/// A note that was made for one chord in one key, for another chord in another key. A bass goes along with
+/// the root, and a melody stays where it is and only bends to the chord.
+fn carry(part: u64, note: i32, key: i32, chord: i32, to_key: i32, to: i32) -> i32 {
+    let shift = twelve(to_key - key + 5) - 5
+    let root = chord & 127
+    let shape = chord >> 7
+    let new = to & 127
+    let new_shape = to >> 7
+    let in_it = to_chord(note, root, shape) == note
+    if part == PART_CHORDS || twelve(new - root - shift) == 0 && shape == new_shape { return std.num.clamp(note + shift, 0, 124) }
+    let n = note + shift
+    if part == PART_BASS {
+        let near = root + shift + twelve(new - root - shift + 5) - 5
+        let step = key_step(key, note)
+        n = step_note(to_key, key_step(to_key, near) + step - key_step(key, root)) + note - step_note(key, step)
+    }
+    std.num.clamp(if in_it { to_chord(n, new, new_shape) } else { n }, 0, 124)
+}
+
+/// A cell with its note carried over.
+fn carry_cell(part: u64, v: i32, key: i32, chord: i32, to_key: i32, to: i32) -> i32 {
+    let s = bits_jot(v)
+    if part == PART_BEAT || s.note < 2 { return v }
+    s.note = carry(part, s.note - 2, key, chord, to_key, to) + 2
+    jot_bits(s)
+}
+
+/// Whether nobody but this part at this place has a note with a pitch.
+fn Panel.song_bare(p: Panel, place: i32, part: u64) -> bool {
+    for i in 0i32..order_len(p.deep) { for k in PART_BASS..CAST {
+        if i == place && k == part { continue }
+        let page = lane_page(p.deep, i, k)
+        if page >= 0 && !p.part_blank(page, k) { return false }
+    } }
+    true
+}
+
+/// The cells of a block as they have to be at a place, all 64 rows.
+fn Panel.kept_fit(mut p: Panel, b: Kept, place: i32, mut out: [i32; 192]) {
+    let part = b.part.to_u64()
+    if part != PART_BEAT { p.tk.blocks.key = if p.song_bare(place, part) { b.key } else { p.song_key() } }
+    let key = p.tk.blocks.key
+    let roots = [0i32; 8]
+    p.chords_at(place, mut roots)
+    let follows = p.has_chords(place)
+    for t in 0..(PART_TO[part] - PART_FROM[part]) { for r in 0i32..64 {
+        let from = r % b.rows
+        let chord = b.roots[(from / 8).to_u64()]
+        // with no chords here it keeps its own
+        let to = if follows { roots[(r / 8).to_u64()] } else { twelve((chord & 127) + key - b.key) + 48 | chord >> 7 << 7 }
+        out[t * 64 + r.to_u64()] = carry_cell(part, b.data[t * 64 + from.to_u64()], b.key, chord, key, to)
+    } }
+}
+
+/// Puts cells where a part plays at a place: in a pattern that has them already, in the one that is there when
+/// nothing else plays it, or in a free one. Returns false when there is no room.
+fn Panel.cells_put(mut p: Panel, place: i32, part: u64, cells: [i32; 192]) -> bool {
+    let page = lane_page(p.deep, place, part)
+    for o in 0i32..16 {
+        let same = o == page || p.part_plays(o, part) > 0
+        for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 { if same && jot_bits(spot_at(p.deep, o, r, t)) != cells[(t - PART_FROM[part]) * 64 + r.to_u64()] { same = false } } }
+        if !same { continue }
+        if o != page { p.part_set(place, part, o) }
+        return true
+    }
+    let to = if page >= 0 && p.part_plays(page, part) == 1 { page } else { p.part_free(part) }
+    if to < 0 { return false }
+    for t in PART_FROM[part]..PART_TO[part] { for r in 0i32..64 { p.track_set(spot_id(to, r, t), cells[(t - PART_FROM[part]) * 64 + r.to_u64()].to_f32() / CELL_SIZE) } }
+    if to != page { p.part_set(place, part, to) }
+    true
+}
+
+/// Puts a block at a place. When it has chords, the bass and the melody that are there go along with them.
+fn Panel.kept_put(mut p: Panel, b: Kept, place: i32) -> bool {
+    let part = b.part.to_u64()
+    let was = [0i32; 8]
+    let leads = part == PART_CHORDS && p.has_chords(place)
+    p.chords_at(place, mut was)
+    let cells = [0i32; 192]
+    p.kept_fit(b, place, mut cells)
+    if !p.cells_put(place, part, cells) { return false }
+    if !leads { return true }
+    let now = [0i32; 8]
+    p.chords_at(place, mut now)
+    let key = p.tk.blocks.key
+    for k in [PART_BASS, PART_YOU] {
+        let page = lane_page(p.deep, place, k)
+        if page < 0 || p.part_blank(page, k) { continue }
+        for r in 0i32..64 { cells[r.to_u64()] = carry_cell(k, jot_bits(spot_at(p.deep, page, r, PART_FROM[k])), key, was[(r / 8).to_u64()], key, now[(r / 8).to_u64()]) }
+        p.cells_put(place, k, cells)
+    }
+    true
+}
+
+// ---- yours, in the book
+
+fn same_kept(a: Kept, b: Kept) -> bool {
+    if a.part != b.part || a.rows != b.rows || a.key != b.key { return false }
+    for i in 0..192 { if a.data[i] != b.data[i] { return false } }
+    for i in 0..8 { if a.roots[i] != b.roots[i] { return false } }
+    true
+}
+
+/// A name nothing of yours has yet: bass 3.
+fn Panel.kept_name(p: Panel, part: i32) -> Label {
+    for n in 1i32..200 {
+        let l = words(["beat", "bass", "chords", "melody"][part.to_u64()])
+        l.add(" ")
+        l.number(n)
+        let free = true
+        for i in 0..p.tk.shelf.own_count.to_u64() { if same_name(p.tk.shelf.own[i].name, l) { free = false } }
+        if free { return l }
+    }
+    words("mine")
+}
+
+/// Keeps a block and says which one it is now, or -1 when the shelf is full. One that you have stays alone.
+fn Panel.kept_add(mut p: Panel, b: Kept) -> i32 {
+    let n = p.tk.shelf.own_count
+    for i in 0i32..n { if same_kept(p.tk.shelf.own[i.to_u64()], b) { return i } }
+    if n >= KEPT_MAX { return -1 }
+    let t = b.clone()
+    let used = t.name.n == 0
+    for i in 0..n.to_u64() { if same_name(p.tk.shelf.own[i].name, t.name) { used = true } }
+    if used { t.name = p.kept_name(t.part) }
+    p.tk.shelf.own[n.to_u64()] = t
+    p.tk.shelf.own_count += 1
+    p.tk.shelf.fresh = 1
+    p.changed()
+    n
+}
+
+fn Panel.kept_drop(mut p: Panel, n: i32) {
+    if n < 0 || n >= p.tk.shelf.own_count { return }
+    for i in n..p.tk.shelf.own_count - 1 { p.tk.shelf.own[i.to_u64()] = p.tk.shelf.own[(i + 1).to_u64()].clone() }
+    p.tk.shelf.own_count -= 1
+    p.tk.shelf.fresh = 1
+    p.changed()
+}
+
+/// Part, rows, key, eight chords, the name, and then each cell that has something in four bytes.
+const KEPT_HEAD: u64 = 19
+
+fn ink_kept(mut out: [u8], mut at: u64, b: Kept) {
+    let used = 0u64
+    for i in 0..192 { if b.data[i] != 0 { used += 1 } }
+    ink_field(mut out, mut at, A_KEPT, KEPT_HEAD + 1 + b.name.n + used * 4)
+    ink(mut out, mut at, b.part.to_u32())
+    ink(mut out, mut at, b.rows.to_u32())
+    ink(mut out, mut at, b.key.to_u32())
+    for i in 0..8 { ink2(mut out, mut at, b.roots[i].to_u32()) }
+    ink(mut out, mut at, b.name.n.to_u32())
+    for i in 0..b.name.n { ink(mut out, mut at, b.name.b[i].to_u32()) }
+    for i in 0..192 { if b.data[i] != 0 { ink4(mut out, mut at, i.to_u32() << 23u32 | b.data[i].to_u32()) } }
+}
+
+/// Reads a block, and whether it was a good one. Nothing in it can be out of its range.
+fn read_kept(b: [u8]) -> (Kept, bool) {
+    let t = no_kept(0)
+    if b.len() < KEPT_HEAD + 1 { return (t, false) }
+    let part = b[0].to_i32()
+    let rows = b[1].to_i32()
+    if part > 3 || rows < 16 || rows > 64 || rows % 16 != 0 { return (t, false) }
+    t.part = part
+    t.rows = rows
+    t.key = b[2].to_i32() % 12
+    for i in 0..8 { t.roots[i] = (read2(b, 3 + i * 2) & 2047u32).to_i32() }
+    let long = b[KEPT_HEAD].to_u64()
+    let at = KEPT_HEAD + 1 + long
+    if at > b.len() || (b.len() - at) % 4 != 0 { return (t, false) }
+    for i in 0..std.num.min(long, KEPT_NAME) {
+        let c = riff_letter(b[KEPT_HEAD + 1 + i].to_i32())
+        if c != 0u8 { t.name.letter(c) }
+    }
+    let tracks = PART_TO[part.to_u64()] - PART_FROM[part.to_u64()]
+    for k in 0..(b.len() - at) / 4 {
+        let v = read4(b, at + k * 4)
+        let i = (v >> 23u32).to_u64()
+        if i >= tracks * 64 || (i % 64).to_i32() >= rows { continue }
+        let s = bits_jot((v & 8388607u32).to_i32())
+        // a drum that there isn't
+        if part == 0 && s.note > 12 { continue }
+        t.data[i] = jot_bits(s)
+    }
+    (t, !kept_empty(t))
+}
+
+fn Panel.ink_all_kept(p: Panel, mut out: [u8], mut at: u64) { for i in 0..p.tk.shelf.own_count.to_u64() { ink_kept(mut out, mut at, p.tk.shelf.own[i]) } }
+
+/// Reads all blocks of a file that is whole, next to those you have. Returns how many are here now.
+fn Panel.read_all_kept(mut p: Panel, b: [u8]) -> i32 {
+    let count = 0i32
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { break }
+        at = to
+        if tag != A_KEPT { continue }
+        let (t, ok) = read_kept(b[from..to])
+        if ok && p.kept_add(t) >= 0 { count += 1 }
+    }
+    count
+}
+
+fn kept_in(b: [u8], t: Kept) -> bool {
+    if b.len() < 6 { return false }
+    let at = 6u64
+    while at < b.len() {
+        let (tag, from, to) = read_field(b, at)
+        if tag < 0 { return false }
+        at = to
+        if tag != A_KEPT { continue }
+        let (o, ok) = read_kept(b[from..to])
+        if ok && same_kept(o, t) { return true }
+    }
+    false
+}
+
+/// Another drip wrote the book: what it added comes in, and what it took out goes.
+fn Panel.merge_kept(mut p: Panel, base: [u8], theirs: [u8]) {
+    let i = 0i32
+    while i < p.tk.shelf.own_count {
+        let t = p.tk.shelf.own[i.to_u64()].clone()
+        if kept_in(base, t) && !kept_in(theirs, t) { p.kept_drop(i) } else { i += 1 }
+    }
+    let at = 6u64
+    while at < theirs.len() {
+        let (tag, from, to) = read_field(theirs, at)
+        if tag < 0 { break }
+        at = to
+        if tag != A_KEPT { continue }
+        let (t, ok) = read_kept(theirs[from..to])
+        if ok && !kept_in(base, t) { p.kept_add(t) }
+    }
+}

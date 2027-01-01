@@ -189,13 +189,13 @@ fn Panel.blocks_span(p: Panel) -> i32 { std.num.min(p.place_rows(p.tk.order), 32
 
 fn Panel.lens(p: Panel) -> Lens {
     let b = p.tk.blocks
-    let cw = FW / p.blocks_columns().to_f32()
+    let cw = p.field_w() / p.blocks_columns().to_f32()
     let ez = b.z * b.z * (3.0 - 2.0 * b.z)
     let share = p.blocks_span().to_f32() / p.place_rows(p.tk.order).to_f32()
     let w = (cw - 5.0) * share
     let x0 = FX0 + b.cam_i * cw + 2.5 + b.cam_h * w
     let y0 = FY0 + b.cam_c * FLANE + 5.0
-    let sx = FW / w
+    let sx = p.field_w() / w
     let sy = FH / (FLANE - 10.0)
     Lens {
         ax: 1.0 + (sx - 1.0) * ez,
@@ -506,7 +506,7 @@ fn Panel.blocks_move(mut p: Panel, x: f32, y: f32) {
         return p.say_bit(now)
     }
     let was = now
-    let cell = FW / p.blocks_span().to_f32()
+    let cell = p.field_w() / p.blocks_span().to_f32()
     let wide = FH / ROWS_OF[who].to_f32()
     if h == H_NEW || h == H_EDGE {
         now.long = std.num.clamp(if h == H_NEW { r - b.row + 1 } else { b.long + std.f32.floor(dx / cell + 0.5).to_i32() }, 1, p.tk.desk.rows - b.row)
@@ -907,7 +907,7 @@ fn Panel.draw_tile(p: Panel, mut fb: [u32], c: Canvas, q: Tints, l: Lens, place:
         let h = s.h / ROWS_OF[part].to_f32()
         for r in 0i32..rows {
             let x = s.x + r.to_f32() * w
-            if x > FX0 + FW + 8.0 || x + w < SHEET_X { continue }
+            if x > FX0 + p.field_w() + 8.0 || x + w < SHEET_X { continue }
             for n in 0i32..ROWS_OF[part] { fill_box(mut fb, c, x + 2.0, s.y + n.to_f32() * h + 2.0, w - 4.0, h - 4.0, 6.0, q.cells[(r / 4 % 2).to_u64()], big) }
         }
     }
@@ -984,7 +984,7 @@ fn Panel.draw_blocks(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) 
     }
     // where it plays
     let x = p.blocks_line(l)
-    if x > FX0 - 2.0 && x < FX0 + FW + 4.0 {
+    if x > FX0 - 2.0 && x < FX0 + p.field_w() + 4.0 {
         fill_box(mut fb, field, x - 1.0, VIEW_Y + 2.0, 2.0, VIEW_H, 0.0, q.now, if going { 1.0 } else { 0.4 })
         fill_circle(mut fb, field, x, VIEW_Y + 4.0, 4.6, q.now, 1.0)
     }

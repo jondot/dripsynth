@@ -5,6 +5,8 @@ pub const F_SOUND: i32 = 1
 pub const F_BOOK: i32 = 2
 pub const F_MIDI: i32 = 3
 pub const F_RIFF: i32 = 4
+/// A block from the shelf of a song.
+pub const F_KEPT: i32 = 11
 
 /// Takes in a file of any kind drip knows. Returns how many sounds or patterns it held.
 pub fn Panel.take_file(mut p: Panel, bytes: [u8]) -> i32 {
@@ -19,13 +21,13 @@ pub fn Panel.take_file(mut p: Panel, bytes: [u8]) -> i32 {
 pub fn Panel.give_file(p: Panel, kind: i32, mut out: [u8]) -> u32 {
     if kind == F_MIDI && drumming(p.deep) { return p.drum_file(mut out) }
     if kind == F_MIDI { return p.pattern_file(mut out) }
-    if kind == F_SOUND || kind == F_BOOK || kind == F_RIFF { return p.sounds_file(kind, mut out) }
+    if kind == F_SOUND || kind == F_BOOK || kind == F_RIFF || kind == F_KEPT { return p.sounds_file(kind, mut out) }
     0u32
 }
 
 /// What to call a file: the sound's name, and an ending for its kind.
 pub fn Panel.file_name(p: Panel, kind: i32, mut l: Label) {
-    if kind == F_MIDI && drumming(p.deep) { p.drum_title(mut l) } else if kind == F_BOOK { l.add("my sounds") } else if kind == F_RIFF { p.riff_title(mut l) } else { p.sound_label(choice(p.params[P_PRESET], SOUND_SLOTS), mut l) }
+    if kind == F_MIDI && drumming(p.deep) { p.drum_title(mut l) } else if kind == F_BOOK { l.add("my sounds") } else if kind == F_RIFF { p.riff_title(mut l) } else if kind == F_KEPT { l = p.tk.shelf.own[p.tk.shelf.send.to_u64() % 64].name } else { p.sound_label(choice(p.params[P_PRESET], SOUND_SLOTS), mut l) }
     if l.n > 18 { l.n = 18 }
     l.add(if kind == F_MIDI { ".mid" } else { ".drip" })
 }

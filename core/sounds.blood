@@ -373,6 +373,10 @@ fn Panel.ink_file(p: Panel, kind: i32, mut out: [u8]) -> u64 {
         ink_riff(mut out, mut at, t)
         return at
     }
+    if kind == F_KEPT {
+        if p.tk.shelf.send < p.tk.shelf.own_count { ink_kept(mut out, mut at, p.tk.shelf.own[p.tk.shelf.send.to_u64()]) }
+        return at
+    }
     for k in 0..256 {
         if p.book.kinds[k] == 0 { continue }
         let n = OWN_FIRST + k.to_i32()
@@ -383,6 +387,7 @@ fn Panel.ink_file(p: Panel, kind: i32, mut out: [u8]) -> u64 {
     ink_field(mut out, mut at, A_LIKED, count * 2)
     for n in 0..PRESET_COUNT { if p.likes(n) { ink2(mut out, mut at, n.to_u32()) } }
     for i in 0..p.band.count.to_u64() { ink_riff(mut out, mut at, p.band.own[i]) }
+    p.ink_all_kept(mut out, mut at)
     at
 }
 
@@ -458,13 +463,14 @@ fn whole_file(b: [u8]) -> bool {
     let magic = "drip"
     for i in 0..4 { if b[i] != magic.byte(i) { return false } }
     let kind = b[5].to_i32()
-    if b[4] == 0u8 || (kind != F_SOUND && kind != F_BOOK && kind != F_RIFF) { return false }
+    if b[4] == 0u8 || (kind != F_SOUND && kind != F_BOOK && kind != F_RIFF && kind != F_KEPT) { return false }
     let at = 6u64
     while at < b.len() {
         let (tag, from, to) = read_field(b, at)
         if tag < 0 || (tag == A_LIKED && (to - from) % 2 != 0) { return false }
         if tag == A_SOUND && !read_sound(b[from..to]).ok { return false }
         if tag == A_RIFF && kind == F_RIFF && !read_riff(b[from..to]).1 { return false }
+        if tag == A_KEPT && kind == F_KEPT && !read_kept(b[from..to]).1 { return false }
         at = to
     }
     true
@@ -510,6 +516,15 @@ fn Panel.take_sounds(mut p: Panel, bytes: [u8]) -> i32 {
     }
     let (riffs, riff) = p.read_riffs(bytes)
     if riffs > 0 { p.riffs_came(riffs, riff) }
+    let kept = p.read_all_kept(bytes)
+    if kept > 0 {
+        p.changed()
+        p.tk.shelf.fresh = 1
+    }
+    if bytes[5].to_i32() == F_KEPT {
+        p.say(if kept == 0 { N_FULL } else { N_CAME }, kept)
+        return kept
+    }
     if bytes[5].to_i32() == F_RIFF {
         p.say(if riff < 0 { N_FULL } else { N_CAME }, riffs)
         return riffs
@@ -529,6 +544,8 @@ pub fn Panel.restore_book(mut p: Panel, bytes: [u8]) -> i32 {
     for i in 0..32 { p.book.liked[i] = 0u32 }
     p.band.count = 0
     p.read_riffs(bytes)
+    p.tk.shelf.own_count = 0
+    p.read_all_kept(bytes)
     let (count, last) = p.read_sounds(bytes, true)
     p.changed()
     p.book.told = 0
@@ -616,6 +633,7 @@ pub fn Panel.merge_book(mut p: Panel, base: [u8], theirs: [u8]) -> i32 {
         if now != liked_in(base, n) { p.like(n, now) }
     }
     p.merge_riffs(base, theirs)
+    p.merge_kept(base, theirs)
     p.changed()
     p.book.told = told
     p.book.name_of = 0

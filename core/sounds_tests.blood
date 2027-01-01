@@ -68,6 +68,11 @@ fn test_room(mut p: Panel, which: i32, seed: u64) {
         46 => track_wild(mut p, seed)
         47 => blocks_change(mut p)
         48 => blocks_song(mut p)
+        72 => shelf_places(mut p)
+        73 => shelf_keeps(mut p)
+        74 => shelf_files(mut p)
+        75 => shelf_wild(mut p, seed)
+        76 => shelf_every(mut p)
         _ => { assert false }
     }
 }

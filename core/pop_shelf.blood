@@ -1,15 +1,505 @@
-/// What opens from "shelf": blocks that are kept, to mix and match.
-/// What can be pressed has a number from `SG_SONGS` on.
+/// The shelf: blocks for each of the four, ready ones and your own. The song moves aside for it, and the
+/// place you chose goes round while you try one after the other.
 namespace drip
 
+const SH_X: f32 = 700.0
+const SH_W: f32 = 446.0
+const SH_Y: f32 = 122.0
+const SH_STEP: f32 = 78.0
+const SHELF_SIDE: f32 = 454.0
+
+const S_NONE: i32 = 0
+const S_SONG: i32 = 1
+const S_CARD: i32 = 2
+
+// what you can press, counted from `SG_SONGS`
+const SK_READY: i32 = 10
+const SK_MINE: i32 = 11
+const SK_LESS: i32 = 12
+const SK_MORE: i32 = 13
+const SK_KEEP: i32 = 14
+const SK_SEND: i32 = 15
+const SK_DROP: i32 = 16
+const SK_REST: i32 = 60
+
+const SAY_NOTHING: i32 = 0
+const SAY_KEPT: i32 = 1
+const SAY_EMPTY: i32 = 2
+const SAY_FULL: i32 = 3
+const SAY_ROOM: i32 = 4
+const SHELF_SAYS: [str; 5] = ["keep this one", "kept", "nothing in there yet", "the shelf is full", "no room in the song"]
+
 @repr(C)
-struct Shelf { over: i32 }
+struct Shelf {
+    /// 1 while it is open, and how far it came in.
+    on: i32,
+    z: f32,
+    /// 0 what is ready, 1 what is yours.
+    tab: i32,
+    page: i32,
+    who: i32,
+    list: [i32; 160],
+    count: i32,
+    /// The blocks you see.
+    face: [Kept; 8],
+    fresh: i32,
+    // what the pointer holds
+    hold: i32,
+    card: i32,
+    x: f32,
+    y: f32,
+    px: f32,
+    py: f32,
+    far: bool,
+    to: i32,
+    /// The block that went into the song last, where to, and how far back that was.
+    sel: i32,
+    put_place: i32,
+    put_part: i32,
+    put_at: i32,
+    sure_until: f32,
+    note: i32,
+    note_until: f32,
+    /// The one that a file is made of.
+    send: i32,
+    own: [Kept; 64],
+    own_count: i32,
+}
+
+/// How wide the song is: it makes room for the shelf.
+fn Panel.field_w(p: Panel) -> f32 {
+    let z = p.tk.shelf.z
+    FW - SHELF_SIDE * z * z * (3.0 - 2.0 * z)
+}
+
+// ---- what is on it
+
+/// Any block by its number.
+fn Panel.kept_of(p: Panel, part: i32, id: i32) -> Kept {
+    if id >= FROM_SONG { return kept_from_song(((id - FROM_SONG) / 16).to_u64(), ((id - FROM_SONG) % 16).to_u64(), part) }
+    if id >= FROM_RIFF { return kept_from_riff(p.band.own[(id - FROM_RIFF).to_u64()]) }
+    if id >= FROM_OWN { return p.tk.shelf.own[(id - FROM_OWN).to_u64()].clone() }
+    if id >= FROM_TUNE { return kept_from_motif((id - FROM_TUNE).to_u64()) }
+    let t = no_riff(part)
+    factory_riff(part, id, mut t)
+    kept_from_riff(t)
+}
+
+fn Panel.shelf_add(mut p: Panel, id: i32) {
+    if p.tk.shelf.count >= 160 { return }
+    p.tk.shelf.list[p.tk.shelf.count.to_u64()] = id
+    p.tk.shelf.count += 1
+}
+
+fn Panel.shelf_pages(p: Panel) -> i32 { std.num.max((p.tk.shelf.count + 7) / 8, 1) }
+
+/// Looks up what the chosen one has, and the blocks of the page you see.
+fn Panel.shelf_fill(mut p: Panel) {
+    let who = p.tk.who
+    p.tk.shelf.fresh = 0
+    if p.tk.shelf.who != who { p.tk.shelf.page = 0 }
+    p.tk.shelf.who = who
+    p.tk.shelf.count = 0
+    if p.tk.shelf.tab == 0 {
+        if who == 3 { for n in 0i32..MOTIF_COUNT { p.shelf_add(FROM_TUNE + n) } } else { for n in 0i32..factory_count(who) { p.shelf_add(n) } }
+        for s in 0i32..TRACK_SONGS { for k in 0i32..16 { if song_has(s.to_u64(), k.to_u64(), who.to_u64()) { p.shelf_add(FROM_SONG + s * 16 + k) } } }
+    } else {
+        for n in 0i32..p.tk.shelf.own_count { if p.tk.shelf.own[n.to_u64()].part == who { p.shelf_add(FROM_OWN + n) } }
+        for n in 0i32..p.band.count { if p.band.own[n.to_u64()].part == who { p.shelf_add(FROM_RIFF + n) } }
+    }
+    p.tk.shelf.page = std.num.clamp(p.tk.shelf.page, 0, p.shelf_pages() - 1)
+    for i in 0i32..8 {
+        let at = p.tk.shelf.page * 8 + i
+        if at < p.tk.shelf.count { p.tk.shelf.face[i.to_u64()] = p.kept_of(who, p.tk.shelf.list[at.to_u64()]) }
+    }
+    p.stale = 1
+}
+
+/// The block on a card, or -1.
+fn Panel.shelf_id(p: Panel, i: i32) -> i32 {
+    let at = p.tk.shelf.page * 8 + i
+    if i < 0 || i > 7 || at >= p.tk.shelf.count { -1 } else { p.tk.shelf.list[at.to_u64()] }
+}
+
+// ---- open and shut
+
+fn Panel.shelf_open(mut p: Panel) {
+    if p.tk.view != V_BLOCKS { p.song_view(V_BLOCKS) }
+    p.blocks_rise()
+    p.tk.pop = 3
+    p.tk.shelf.on = 1
+    p.tk.shelf.hold = S_NONE
+    p.tk.shelf.sel = -1
+    p.tk.shelf.put_place = -1
+    p.tk.shelf.note_until = 0.0
+    p.tk.shelf.sure_until = 0.0
+    p.track_visit(p.tk.order)
+    p.track_put(TK_LOOP, choice_value(1, 4))
+    p.shelf_fill()
+}
+
+fn Panel.shelf_shut(mut p: Panel) {
+    if p.tk.pop == 3 { p.tk.pop = 0 }
+    if p.tk.shelf.on == 0 { return }
+    p.tk.shelf.on = 0
+    p.tk.shelf.hold = S_NONE
+    p.tk.blocks.hold = H_NONE
+    p.track_put(TK_LOOP, 0.0)
+    p.stale = 1
+}
+
+fn Panel.shelf_watch(mut p: Panel, step: f32) {
+    let to = if p.tk.pop == 3 { 1.0f32 } else { 0.0 }
+    let z = p.tk.shelf.z
+    if p.tk.view != V_BLOCKS { z = to } else if z != to {
+        z += (to - z) * std.f32.min(1.0, step * 9.0)
+        if (to - z).abs() < 0.004 { z = to }
+        p.tk.moving = 1
+        p.stale = 1
+    }
+    p.tk.shelf.z = z
+    if p.tk.pop != 3 { return }
+    if p.tk.shelf.who != p.tk.who || p.tk.shelf.fresh == 1 { p.shelf_fill() }
+    if p.tk.shelf.note_until > 0.0 && p.time > p.tk.shelf.note_until {
+        p.tk.shelf.note_until = 0.0
+        p.stale = 1
+    }
+    if p.tk.shelf.sure_until > 0.0 && p.time > p.tk.shelf.sure_until {
+        p.tk.shelf.sure_until = 0.0
+        p.stale = 1
+    }
+}
+
+fn Panel.shelf_say(mut p: Panel, note: i32) {
+    p.tk.shelf.note = note
+    p.tk.shelf.note_until = p.time + 1.8
+    p.stale = 1
+}
+
+// ---- where things are
+
+fn shelf_card(i: i32) -> Place { at_spot(SH_X + 8.0 + (i % 2).to_f32() * 220.0, SH_Y + (i / 2).to_f32() * SH_STEP, 212.0, 52.0) }
+
+/// Whether the block you chose is one that you kept here.
+fn Panel.shelf_owned(p: Panel) -> bool { p.tk.shelf.tab == 1 && p.tk.shelf.sel >= FROM_OWN && p.tk.shelf.sel < FROM_RIFF && p.tk.shelf.sel - FROM_OWN < p.tk.shelf.own_count }
+
+fn Panel.shelf_key(p: Panel, k: i32) -> Place {
+    match k {
+        SK_READY => at_spot(SH_X + 50.0, 89.0, 70.0, 26.0)
+        SK_MINE => at_spot(SH_X + 123.0, 89.0, 66.0, 26.0)
+        SK_LESS => if p.shelf_pages() > 1 { at_spot(SH_X + 340.0, 89.0, 30.0, 26.0) } else { NO_SPOT }
+        SK_MORE => if p.shelf_pages() > 1 { at_spot(SH_X + 410.0, 89.0, 30.0, 26.0) } else { NO_SPOT }
+        SK_KEEP => at_spot(SH_X + 8.0, 436.0, if p.shelf_owned() { 212.0 } else { 432.0 }, 27.0)
+        SK_SEND => if p.shelf_owned() { at_spot(SH_X + 228.0, 436.0, 102.0, 27.0) } else { NO_SPOT }
+        SK_DROP => if p.shelf_owned() { at_spot(SH_X + 338.0, 436.0, 102.0, 27.0) } else { NO_SPOT }
+        _ => NO_SPOT
+    }
+}
 
 /// What of it lies under the pointer, or 0.
-fn Panel.shelf_over(p: Panel, x: f32, y: f32) -> i32 { 0 }
+fn Panel.shelf_over(p: Panel, x: f32, y: f32) -> i32 {
+    if x < SH_X || y < VIEW_Y { return 0 }
+    for i in 0i32..8 { if p.shelf_id(i) >= 0 {
+        let s = shelf_card(i)
+        if at_spot(s.x, s.y, s.w, s.h + 18.0).has(x, y) { return SG_SONGS + i }
+    } }
+    for k in SK_READY..SK_DROP + 1 { if p.shelf_key(k).has(x, y) { return SG_SONGS + k } }
+    SG_SONGS + SK_REST
+}
 
-fn Panel.shelf_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {}
+// ---- doing
 
-fn Panel.shelf_press(mut p: Panel, i: i32) {}
+/// Chooses a tile of the song: blocks go there now.
+fn Panel.shelf_pick(mut p: Panel, place: i32, part: i32) {
+    let going = p.track_going()
+    if p.tk.who != part { p.song_who(part) }
+    p.track_visit(place)
+    if going && p.tk.place != place { p.track_from(place, p.tk.row.to_i32() % 16) }
+    p.tk.shelf.sel = -1
+    p.tk.shelf.put_place = -1
+    p.shelf_fill()
+}
 
-fn Panel.draw_shelf(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {}
+/// Puts a block into the song. The one you tried just before makes way for it.
+fn Panel.shelf_place(mut p: Panel, id: i32, place: i32) {
+    let part = p.tk.who
+    let b = p.kept_of(part, id)
+    if p.tk.shelf.put_place == place && p.tk.shelf.put_part == part && p.tk.shelf.put_at == p.tk.undo_at && p.tk.undo_at > 0 { p.track_undo() }
+    p.track_step()
+    if place >= order_len(p.deep) { p.place_add(false) }
+    let to = std.num.clamp(place, 0, std.num.max(order_len(p.deep) - 1, 0))
+    let ok = p.kept_put(b, to)
+    p.track_step()
+    p.tk.shelf.put_place = -1
+    if !ok { return p.shelf_say(SAY_ROOM) }
+    p.tk.shelf.sel = id
+    p.tk.shelf.put_place = place
+    p.tk.shelf.put_part = part
+    p.tk.shelf.put_at = p.tk.undo_at
+    p.tk.shelf.sure_until = 0.0
+    p.track_visit(to)
+    p.blocks_wobble(lane_page(p.deep, to, part.to_u64()), part.to_u64())
+    p.track_put(TK_LOOP, choice_value(1, 4))
+    if !p.track_going() { p.track_start(to, 0) } else if p.tk.place != to { p.track_from(to, p.tk.row.to_i32() % 16) }
+}
+
+/// Keeps what a part plays at a place.
+fn Panel.shelf_keep(mut p: Panel, place: i32, part: u64) {
+    let b = p.kept_here(place, part)
+    if kept_empty(b) { return p.shelf_say(SAY_EMPTY) }
+    let n = p.kept_add(b)
+    if n < 0 { return p.shelf_say(SAY_FULL) }
+    if p.tk.who != part.to_i32() { p.song_who(part.to_i32()) }
+    p.tk.shelf.tab = 1
+    p.shelf_fill()
+    for i in 0i32..p.tk.shelf.count { if p.tk.shelf.list[i.to_u64()] == FROM_OWN + n { p.tk.shelf.page = i / 8 } }
+    p.tk.shelf.sel = FROM_OWN + n
+    p.shelf_fill()
+    p.shelf_say(SAY_KEPT)
+}
+
+fn Panel.shelf_press(mut p: Panel, i: i32) {
+    let k = i - SG_SONGS
+    p.stale = 1
+    if k < 8 {
+        p.tk.shelf.hold = S_CARD
+        p.tk.shelf.card = k
+        p.tk.shelf.far = false
+        p.tk.shelf.to = -1
+        return
+    }
+    match k {
+        SK_READY | SK_MINE => {
+            p.tk.shelf.tab = k - SK_READY
+            p.tk.shelf.page = 0
+            p.tk.shelf.sel = -1
+            p.shelf_fill()
+        }
+        SK_LESS | SK_MORE => {
+            let n = p.shelf_pages()
+            p.tk.shelf.page = (p.tk.shelf.page + (if k == SK_MORE { 1 } else { n - 1 })) % n
+            p.shelf_fill()
+        }
+        SK_KEEP => p.shelf_keep(p.tk.order, p.tk.who.to_u64())
+        SK_SEND => {
+            p.tk.shelf.send = p.tk.shelf.sel - FROM_OWN
+            p.send(EV_SAVE, F_KEPT, 0.0)
+        }
+        SK_DROP => {
+            if p.tk.shelf.sure_until > p.time {
+                p.kept_drop(p.tk.shelf.sel - FROM_OWN)
+                p.tk.shelf.sel = -1
+                p.tk.shelf.sure_until = 0.0
+                p.shelf_fill()
+            } else { p.tk.shelf.sure_until = p.time + 2.5 }
+        }
+        _ => {}
+    }
+}
+
+fn Panel.shelf_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32) {
+    if kind == WHEEL {
+        if x < SH_X || delta.abs() < 0.5 || p.shelf_pages() < 2 { return }
+        let to = std.num.clamp(p.tk.shelf.page + (if delta < 0.0 { 1 } else { -1 }), 0, p.shelf_pages() - 1)
+        if to != p.tk.shelf.page {
+            p.tk.shelf.page = to
+            p.shelf_fill()
+        }
+        return
+    }
+    if kind == DOWN || kind == DOUBLE {
+        if x >= SH_X { return }
+        p.tk.shelf.hold = S_SONG
+        p.tk.shelf.to = -1
+        return p.blocks_down(x, y)
+    }
+    let hold = p.tk.shelf.hold
+    if kind == MOVE {
+        p.tk.shelf.px = x
+        p.tk.shelf.py = y
+        if hold == S_SONG {
+            if p.tk.blocks.hold != H_TILE { return p.blocks_move(x, y) }
+            let over = x > SH_X - 12.0
+            p.tk.shelf.to = if over { 1 } else { -1 }
+            if !over { return p.blocks_move(x, y) }
+            p.tk.blocks.dx = 0.0
+            p.tk.blocks.dy = 0.0
+            p.tk.blocks.to = p.tk.blocks.place
+            p.stale = 1
+        }
+        if hold == S_CARD {
+            if (x - p.tk.shelf.x).abs() + (y - p.tk.shelf.y).abs() > 9.0 { p.tk.shelf.far = true }
+            if !p.tk.shelf.far { return }
+            let n = order_len(p.deep)
+            let i = ((x - FX0) / p.lens().cw).to_i32()
+            p.tk.shelf.to = if x > FX0 && x < SH_X - 6.0 && y > VIEW_Y && y < VIEW_Y + VIEW_H && i < std.num.min(n + 1, 32) { i } else { -1 }
+            p.stale = 1
+        }
+        return
+    }
+    if kind != UP { return }
+    p.tk.shelf.hold = S_NONE
+    p.stale = 1
+    let to = p.tk.shelf.to
+    p.tk.shelf.to = -1
+    if hold == S_CARD {
+        let id = p.shelf_id(p.tk.shelf.card)
+        if id < 0 { return }
+        if !p.tk.shelf.far { return p.shelf_place(id, p.tk.order) }
+        if to >= 0 { p.shelf_place(id, to) }
+        return
+    }
+    if hold != S_SONG { return }
+    if p.tk.blocks.hold != H_TILE { return p.blocks_up() }
+    let place = p.tk.blocks.place
+    let part = p.tk.blocks.part
+    if to > 0 {
+        p.tk.blocks.hold = H_NONE
+        return p.shelf_keep(place, part.to_u64())
+    }
+    if p.tk.blocks.dx.abs() + p.tk.blocks.dy.abs() < 10.0 {
+        p.tk.blocks.hold = H_NONE
+        return p.shelf_pick(place, part)
+    }
+    p.blocks_up()
+}
+
+// ---- pictures
+
+/// The notes of a block as its tile shows them. Gives how many there are.
+fn kept_bricks(b: Kept, mut out: [Brick; 192]) -> u64 {
+    let part = b.part.to_u64()
+    let from = 0u64
+    let to = if part == PART_BEAT { 3u64 } else { 1u64 }
+    if part == PART_CHORDS {
+        let found = false
+        for t in [1u64, 0, 2] { for r in 0..64 { if !found && b.data[t * 64 + r] & 127 > 1 {
+            found = true
+            from = t
+        } } }
+        to = from + 1
+    }
+    let lo = 1000i32
+    let hi = -1000i32
+    for i in from * 64..to * 64 {
+        let note = b.data[i] & 127
+        if note < 2 { continue }
+        let n = key_step(b.key, note - 2)
+        lo = std.num.min(lo, n)
+        hi = std.num.max(hi, n)
+    }
+    let base = if part == PART_BEAT || lo > hi { 0 } else if hi - lo >= ROWS_OF[part] { lo } else { lo - (ROWS_OF[part] - 1 - (hi - lo)) / 2 }
+    let n = 0u64
+    for t in from..to {
+        let open = -1i32
+        for r in 0i32..b.rows {
+            let s = bits_jot(b.data[t * 64 + r.to_u64()])
+            if s.note == 0 { continue }
+            if open >= 0 {
+                out[open.to_u64()].long = r - out[open.to_u64()].row
+                open = -1
+            }
+            if s.note < 2 || n >= 192 { continue }
+            out[n] = Brick { row: r, n: line_of(b.key, base, part, s.note - 2), long: if part == PART_BEAT { 1 } else { b.rows - r }, track: t, s: s }
+            if part != PART_BEAT { open = n.to_i32() }
+            n += 1
+        }
+    }
+    n
+}
+
+fn draw_kept(mut fb: [u32], c: Canvas, q: Tints, b: Kept, s: Place, a: f32) {
+    let part = b.part.to_u64()
+    fill_box(mut fb, c, s.x, s.y + 2.0, s.w, s.h, 9.0, q.shadow, a * 0.15)
+    fill_box(mut fb, c, s.x, s.y, s.w, s.h, 9.0, q.beds[part], a)
+    let list = [NO_BRICK; 192]
+    let n = kept_bricks(b, mut list)
+    let in_it = at_spot(s.x + 6.0, s.y + 4.0, s.w - 12.0, s.h - 8.0)
+    for i in 0..n { draw_bit(mut fb, c, q, part, bit_spot(list[i], part, b.rows, in_it), bit_loud(list[i]), 0.0, 0.0, a) }
+}
+
+/// The block under the pointer, lifted off.
+fn Panel.draw_carried(p: Panel, mut fb: [u32], c: Canvas, q: Tints, b: Kept) {
+    let s = at_spot(p.tk.shelf.px - 64.0, p.tk.shelf.py - 28.0, 128.0, 48.0)
+    soft_box(mut fb, c, s.x, s.y + 6.0, s.w, s.h, 10.0, 12.0, q.shadow, 0.5)
+    draw_kept(mut fb, c, q, b, s, 1.0)
+    frame_box(mut fb, c, s.x - 1.5, s.y - 1.5, s.w + 3.0, s.h + 3.0, 10.5, 1.8, q.ink, 0.9)
+}
+
+/// Whether nothing of a place can be seen through the clip.
+fn unseen(c: Canvas, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let r = c.clip(x, y, w, h)
+    r.x1 <= r.x0 || r.y1 <= r.y0
+}
+
+fn Panel.draw_shelf_key(p: Panel, mut fb: [u32], c: Canvas, q: Tints, k: i32, x: f32, word: str, on: bool) {
+    let s = p.shelf_key(k)
+    if s.w < 1.0 { return }
+    let over = p.tk.over == SG_SONGS + k
+    fill_box(mut fb, c, s.x + x, s.y, s.w, s.h, 9.0, if on { q.ink } else if over { q.cells[0] } else { q.card }, 1.0)
+    text_mid(mut fb, c, word, s.x + x + s.w * 0.5, s.y + s.h * 0.5 + 3.2, 8.8, 2.1, if on { q.bg } else { q.ink }, 1.0)
+}
+
+fn Panel.draw_shelf(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) {
+    let sh = p.tk.shelf
+    let l = p.lens()
+    let who = p.tk.who.to_u64()
+    // the tile you chose, or the one that it would fall into
+    let aim = if sh.hold == S_CARD && sh.far { sh.to } else { p.tk.order }
+    if aim >= 0 && !(sh.hold == S_SONG && p.tk.blocks.hold == H_TILE) {
+        let s = tile_spot(l, aim, who)
+        frame_box(mut fb, c.clip(FX0 - 4.0, VIEW_Y, SHEET_X + SHEET_W - FX0, VIEW_H), s.x - 2.0, s.y - 2.0, s.w + 4.0, s.h + 4.0, std.f32.min(11.0, l.cw * 0.26), 2.2, q.ink, 1.0)
+    }
+    let x = (1.0 - sh.z) * (SH_W + 10.0)
+    if !unseen(c, SH_X + x - 14.0, VIEW_Y, SH_W + 20.0, VIEW_H) {
+        let r = c.clip(SHEET_X, VIEW_Y, SHEET_W, VIEW_H + 4.0)
+        soft_box(mut fb, r, SH_X + x - 2.0, VIEW_Y + 2.0, SH_W, VIEW_H - 4.0, 14.0, 10.0, q.shadow, 0.2)
+        fill_box(mut fb, r, SH_X + x, VIEW_Y + 1.0, SH_W, VIEW_H - 3.0, 14.0, q.bg, 1.0)
+        let drop = sh.hold == S_SONG && sh.to == 1
+        fill_box(mut fb, r, SH_X + x, VIEW_Y + 1.0, SH_W, VIEW_H - 3.0, 14.0, if drop { q.tones[p.tk.blocks.part.to_u64()] } else { q.cells[1] }, if drop { 0.3 } else { 0.6 })
+        p.draw_friend(mut fb, r, who, SH_X + x + 27.0, 115.0, 34.0, 0.0, true)
+        p.draw_shelf_key(mut fb, r, q, SK_READY, x, "ready", sh.tab == 0)
+        p.draw_shelf_key(mut fb, r, q, SK_MINE, x, "mine", sh.tab == 1)
+        if p.shelf_pages() > 1 {
+            p.draw_shelf_key(mut fb, r, q, SK_LESS, x, "", false)
+            p.draw_shelf_key(mut fb, r, q, SK_MORE, x, "", false)
+            for side in 0i32..2 {
+                let s = p.shelf_key(SK_LESS + side)
+                let m = s.x + x + s.w * 0.5
+                let d = if side == 0 { -2.4f32 } else { 2.4 }
+                line(mut fb, r, m - d, 97.2, m + d, 102.0, 2.0, q.ink, 1.0)
+                line(mut fb, r, m + d, 102.0, m - d, 106.8, 2.0, q.ink, 1.0)
+            }
+            let at = label()
+            at.number(sh.page + 1)
+            at.add("/")
+            at.number(p.shelf_pages())
+            at.draw(mut fb, r, SH_X + x + 390.0 - at.width(8.6) * 0.5, 105.2, 8.6, 2.0, q.ink, 0.8)
+        }
+        for i in 0i32..8 {
+            let id = p.shelf_id(i)
+            if id < 0 { continue }
+            let s = shelf_card(i)
+            s.x += x
+            if unseen(r, s.x - 4.0, s.y - 4.0, s.w + 8.0, s.h + 24.0) { continue }
+            let held = sh.hold == S_CARD && sh.card == i
+            draw_kept(mut fb, r, q, sh.face[i.to_u64()], s, if held && sh.far { 0.35 } else { 1.0 })
+            if id == sh.sel { frame_box(mut fb, r, s.x - 2.0, s.y - 2.0, s.w + 4.0, s.h + 4.0, 11.0, 2.2, q.ink, 1.0) } else if p.tk.over == SG_SONGS + i || held { frame_box(mut fb, r, s.x - 1.0, s.y - 1.0, s.w + 2.0, s.h + 2.0, 10.0, 1.4, q.ink, 0.4) }
+            sh.face[i.to_u64()].name.draw(mut fb, r, s.x + 4.0, s.y + s.h + 14.6, 7.7, 1.8, q.ink, if id == sh.sel { 1.0 } else { 0.74 })
+        }
+        if sh.count == 0 {
+            text_mid(mut fb, r, "nothing here yet", SH_X + x + SH_W * 0.5, 236.0, 12.0, 2.8, q.ink, 1.0)
+            text_mid(mut fb, r, "pull a tile from your song over here", SH_X + x + SH_W * 0.5, 256.0, 9.0, 2.0, q.ink, 0.7)
+        }
+        let told = p.time < sh.note_until
+        p.draw_shelf_key(mut fb, r, q, SK_KEEP, x, SHELF_SAYS[(if told { sh.note } else { 0 }).to_u64()], told && sh.note == SAY_KEPT)
+        p.draw_shelf_key(mut fb, r, q, SK_SEND, x, "send", false)
+        p.draw_shelf_key(mut fb, r, q, SK_DROP, x, if p.time < sh.sure_until { "sure?" } else { "remove" }, p.time < sh.sure_until)
+    }
+    // what you carry
+    if sh.hold == S_CARD && sh.far { p.draw_carried(mut fb, c, q, sh.face[sh.card.to_u64()]) }
+    if sh.hold == S_SONG && sh.to == 1 && p.tk.blocks.hold == H_TILE {
+        let b = p.kept_here(p.tk.blocks.place, p.tk.blocks.part.to_u64())
+        p.draw_carried(mut fb, c, q, b)
+    }
+}

@@ -1,0 +1,220 @@
+/// The shelf: blocks go into the song and out of it, stay in the book, and travel in files.
+namespace drip
+
+fn chance_of(mut s: u64) -> f32 { (next(mut s) % 10000).to_f32() / 10000.0 }
+
+fn shelf_song(mut p: Panel, song: u64) {
+    open_track(mut p)
+    p.track_load(song.to_i32())
+    tap_song(mut p, SG_SHELF)
+    wait_shelf(mut p)
+}
+
+fn wait_shelf(mut p: Panel) { for i in 0..90 {
+    p.time += 0.02
+    p.shelf_watch(0.02)
+} }
+
+fn tap_card(mut p: Panel, i: i32) {
+    let (x, y) = spot_middle(shelf_card(i))
+    click(mut p, x, y)
+}
+
+fn tap_shelf(mut p: Panel, k: i32) {
+    let (x, y) = spot_middle(p.shelf_key(k))
+    click(mut p, x, y)
+    wait_shelf(mut p)
+}
+
+fn tap_tile(mut p: Panel, place: i32, part: u64) {
+    let (x, y) = spot_middle(tile_spot(p.lens(), place, part))
+    click(mut p, x, y)
+}
+
+/// What a part plays at a place, whichever pattern that is in.
+fn heard(p: Panel, place: i32, part: u64) -> [i32; 192] { p.kept_here(place, part).data }
+
+fn same_cells(a: [i32; 192], b: [i32; 192]) -> bool {
+    for i in 0..192 { if a[i] != b[i] { return false } }
+    true
+}
+
+fn shelf_places(mut p: Panel) {
+    shelf_song(mut p, 0)
+    assert p.tk.pop == 3 && p.tk.shelf.z == 1.0 && p.field_w() < 560.0
+    for who in 0i32..4 {
+        tap_tile(mut p, 5, who.to_u64())
+        wait_shelf(mut p)
+        assert p.tk.pop == 3 && p.tk.blocks.zoom == 0 && p.tk.order == 5 && p.tk.who == who && p.tk.shelf.who == who
+        let before = p.deep
+        let was = heard(p, 5, who.to_u64())
+        let next = heard(p, 7, who.to_u64())
+        let steps = p.tk.undo_at
+        tap_card(mut p, 0)
+        assert !same_cells(was, heard(p, 5, who.to_u64()))
+        assert p.track_going()
+        // the next one takes the place of the first, and nothing else changes
+        tap_card(mut p, 3)
+        tap_card(mut p, 1)
+        assert !same_cells(was, heard(p, 5, who.to_u64()))
+        assert same_cells(next, heard(p, 7, who.to_u64()))
+        tap_song(mut p, SG_UNDO)
+        assert p.tk.undo_at == steps
+        for i in TK_ORDER..TK_LANES + 128 { if i < TK_PAT || i >= TK_CELL { assert p.deep[i] == before[i] } }
+    }
+    // pulled onto a place, and onto the end of the song
+    let n = order_len(p.deep)
+    let (x, y) = spot_middle(shelf_card(2))
+    let (tx, ty) = spot_middle(tile_spot(p.lens(), 2, 3))
+    pull(mut p, x, y, tx, ty)
+    assert p.tk.order == 2
+    let s = tile_spot(p.lens(), n, 3)
+    pull(mut p, x, y, s.x + s.w * 0.5, ty)
+    assert order_len(p.deep) == n + 1
+    assert p.part_plays(lane_page(p.deep, n, 3), 3) > 0
+    assert lane_page(p.deep, n, 0) < 0
+    tap_song(mut p, SG_UNDO)
+    assert order_len(p.deep) == n
+    // dropped beside the song: nothing
+    let before = p.deep
+    pull(mut p, x, y, 110.0, 300.0)
+    for i in TK_ORDER..TK_LANES { assert p.deep[i] == before[i] }
+    p.track_type(27)
+    wait_shelf(mut p)
+    assert p.tk.pop == 0 && p.tk.shelf.z == 0.0 && p.field_w() == FW && p.deep[TK_LOOP] == 0.0
+}
+
+fn shelf_keeps(mut p: Panel) {
+    shelf_song(mut p, 1)
+    count_events(mut p, 0)
+    tap_shelf(mut p, SK_MINE)
+    assert p.tk.shelf.count == 0
+    // what rests can't be kept
+    let empty = -1i32
+    for i in 0i32..order_len(p.deep) { if empty < 0 && p.kept_here(i, 1).data[0] == 0 && kept_empty(p.kept_here(i, 1)) { empty = i } }
+    if empty >= 0 {
+        tap_tile(mut p, empty, 1)
+        tap_shelf(mut p, SK_KEEP)
+        assert p.tk.shelf.own_count == 0
+    }
+    let place = 0i32
+    while kept_empty(p.kept_here(place, 1)) { place += 1 }
+    tap_tile(mut p, place, 1)
+    tap_shelf(mut p, SK_KEEP)
+    assert p.tk.shelf.own_count == 1 && p.tk.shelf.count == 1 && p.shelf_owned()
+    assert count_events(mut p, EV_BOOK) >= 1
+    let was = heard(p, place, 1)
+    // twice is once
+    tap_shelf(mut p, SK_KEEP)
+    assert p.tk.shelf.own_count == 1
+    // it goes back into the same chords as it was
+    tap_shelf(mut p, SK_READY)
+    tap_card(mut p, 2)
+    assert !same_cells(was, heard(p, place, 1))
+    tap_shelf(mut p, SK_MINE)
+    tap_card(mut p, 0)
+    assert same_cells(was, heard(p, place, 1))
+    // a tile is pulled over
+    let top = 0i32
+    while kept_empty(p.kept_here(top, 2)) { top += 1 }
+    let (x, y) = spot_middle(tile_spot(p.lens(), top, 2))
+    pull(mut p, x, y, 900.0, 300.0)
+    wait_shelf(mut p)
+    assert p.tk.shelf.own_count == 2 && p.tk.shelf.own[1].part == 2 && p.tk.who == 2
+    // gone only after a second press
+    tap_card(mut p, 0)
+    let (dx, dy) = spot_middle(p.shelf_key(SK_DROP))
+    click(mut p, dx, dy)
+    assert p.tk.shelf.own_count == 2
+    p.time += 5.0
+    click(mut p, dx, dy)
+    assert p.tk.shelf.own_count == 2
+    click(mut p, dx, dy)
+    assert p.tk.shelf.own_count == 1 && p.tk.shelf.own[0].part == 1
+}
+
+fn shelf_files(mut p: Panel) {
+    shelf_song(mut p, 2)
+    for part in 0u64..4 {
+        let at = 0i32
+        while kept_empty(p.kept_here(at, part)) { at += 1 }
+        assert p.kept_add(p.kept_here(at, part)) == part.to_i32()
+    }
+    // all of them stay in the book
+    let bytes = kind_file(p, F_BOOK)
+    let all = p.tk.shelf.own.clone()
+    p.tk.shelf.own_count = 0
+    assert p.restore_book(bytes[..]) >= 0
+    assert p.tk.shelf.own_count == 4
+    for i in 0..4 { assert same_kept(all[i], p.tk.shelf.own[i]) && same_name(all[i].name, p.tk.shelf.own[i].name) }
+    // one goes to a friend, who loses nothing
+    tap_shelf(mut p, SK_MINE)
+    tap_card(mut p, 0)
+    count_events(mut p, 0)
+    let (x, y) = spot_middle(p.shelf_key(SK_SEND))
+    click(mut p, x, y)
+    assert count_events(mut p, EV_SAVE) == 1
+    let one = kind_file(p, F_KEPT)
+    let long = one.len()
+    let sent = p.tk.shelf.own[p.tk.shelf.send.to_u64()].clone()
+    p.kept_drop(p.tk.shelf.send)
+    assert p.tk.shelf.own_count == 3
+    assert p.take_file(one[0..long]) == 1
+    assert p.tk.shelf.own_count == 4 && same_kept(p.tk.shelf.own[3], sent)
+    assert p.take_file(one[0..long]) == 1 && p.tk.shelf.own_count == 4
+    // broken ones do no harm
+    for cut in 0..long { p.take_file(one[0..cut]) }
+    assert p.tk.shelf.own_count == 4
+    for i in 6..long {
+        let was = one[i]
+        one[i] = ((was.to_i32() * 7 + 91) & 255).to_u8()
+        p.take_file(one[0..long])
+        one[i] = was
+        assert p.tk.shelf.own_count <= KEPT_MAX
+    }
+}
+
+fn shelf_wild(mut p: Panel, seed: u64) {
+    let dice = seed.wrapping_mul(0x9E3779B97F4A7C15u64) | 1u64
+    shelf_song(mut p, (chance_of(mut dice) * 5.99).to_u64())
+    for i in 0..220 {
+        let a = chance_of(mut dice)
+        let x = SHEET_X + chance_of(mut dice) * SHEET_W
+        let y = VIEW_Y - 4.0 + chance_of(mut dice) * (VIEW_H + 8.0)
+        if a < 0.5 { click(mut p, x, y) } else if a < 0.8 { pull(mut p, x, y, SHEET_X + chance_of(mut dice) * SHEET_W, VIEW_Y + chance_of(mut dice) * VIEW_H) } else if a < 0.9 { tap_song(mut p, if chance_of(mut dice) < 0.7 { SG_UNDO } else { SG_REDO }) } else if p.tk.pop != 3 { tap_song(mut p, SG_SHELF) }
+        p.time += 0.1
+        p.shelf_watch(0.1)
+        let n = order_len(p.deep)
+        assert n >= 1 && n <= 32 && p.tk.order >= 0 && p.tk.order < n
+        assert p.tk.shelf.own_count >= 0 && p.tk.shelf.own_count <= KEPT_MAX
+        for t in TK_ORDER..TK_LANES + 128 { assert p.deep[t] >= 0.0 && p.deep[t] <= 1.0 }
+    }
+}
+
+/// Every block that comes with drip has something in it and a name, and goes into every song.
+fn shelf_every(mut p: Panel) {
+    open_track(mut p)
+    for who in 0i32..4 {
+        p.tk.who = who
+        p.tk.shelf.tab = 0
+        p.shelf_fill()
+        assert p.tk.shelf.count >= 16 && p.tk.shelf.count < 160
+        for i in 0..p.tk.shelf.count.to_u64() {
+            let b = p.kept_of(who, p.tk.shelf.list[i])
+            assert !kept_empty(b) && b.name.n > 0 && b.part == who
+            let list = [NO_BRICK; 192]
+            assert kept_bricks(b, mut list) > 0
+            if i % 6 == 0 {
+                p.track_load((i / 6 % 6).to_i32())
+                p.kept_put(b, 4)
+                assert p.part_plays(lane_page(p.deep, 4, who.to_u64()), who.to_u64()) > 0
+            }
+        }
+    }
+}
+
+test "blocks from the shelf go into the song, one after the other" { provide { std.Unsafe } { provide { Room } { with_panel(72, 0u64) } } }
+test "a block is kept for later and comes back the same" { provide { std.Unsafe } { provide { Room } { with_panel(73, 0u64) } } }
+test "blocks travel in the book and in files of their own" { provide { std.Unsafe } { provide { Room } { with_panel(74, 0u64) } } }
+test "no hand on the shelf can break a song" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(75, seed) } } }
+test "every ready block sounds" { provide { std.Unsafe } { provide { Room } { with_panel(76, 0u64) } } }
