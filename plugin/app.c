@@ -40,7 +40,7 @@ static struct {
     struct { unsigned char status, data[2]; int have; } ears[APP_INPUTS];
 
     atomic_bool changed;
-    double looked, kept, started;
+    double looked, kept, stepped;
     int stage, verdict;
 } A = {.busy = ATOMIC_FLAG_INIT, .posting = ATOMIC_FLAG_INIT, .rate = 48000, .verdict = -1};
 
@@ -247,7 +247,7 @@ bool app_open(void *run_loop, bool check) {
     drip_alone(A.in.component, on_picked, NULL);
     A.in.run_loop = run_loop;
     recall();
-    A.started = A.looked = A.kept = A.seen_at = A.filled = window_seconds();
+    A.stepped = A.looked = A.kept = A.seen_at = A.filled = window_seconds();
     if (!inner_start(&A.in, A.rate, MOST) || !inner_view_open(&A.in)) return false;
     drip_inputs(A.in.component, (const char (*)[INNER_NAME])A.names, 0, 0);
     return true;
@@ -300,11 +300,17 @@ void app_undo(bool redo) { drip_undo(A.in.component, redo); }
 void app_blur(void) { if (A.in.view) A.in.view->lpVtbl->onFocus(A.in.view, 0); }
 
 // Plays a key, and sees whether it sounds and whether all that drip keeps comes back.
+// Each step counts from when the one before it happened: on a slow computer the first
+// picture can take seconds, and then the key would go down and up in the same instant.
 static void check(double now) {
-    double since = now - A.started;
-    if (A.stage == 0 && since > 0.7) app_key('a', 'a', true, false), A.stage = 1;
-    if (A.stage == 1 && since > 1.5) app_key('a', 'a', false, false), A.stage = 2;
-    if (A.stage != 2 || since < 2) return;
+    static const double WAITS[] = {0.7, 0.8, 0.5};
+    if (A.stage > 2 || now - A.stepped < WAITS[A.stage]) return;
+    A.stepped = now;
+    if (A.stage < 2) {
+        app_key('a', 'a', A.stage == 0, false);
+        A.stage++;
+        return;
+    }
     A.stage = 3;
     size_t one = 0, two = 0;
     take_over();
