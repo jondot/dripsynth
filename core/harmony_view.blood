@@ -172,8 +172,8 @@ fn Panel.draw_chord_name(p: Panel, mut fb: [u32], c: Canvas, tele: [f32], a: f32
     let code = tele[T_CHORD + 1].to_i32() - 1
     let bits = tele[T_CHORD + 6].to_i32()
     if bits == 0 || code >= SUFFIXES.len().to_i32() {
-        text(mut fb, c, "one key,", VIEW_X, 172.0, 14.0, 2.7, z.light, 0.5 * a)
-        return text(mut fb, c, "a whole chord", VIEW_X, 196.0, 14.0, 2.7, z.light, 0.5 * a)
+        text(mut fb, c, "one key,", VIEW_X, 166.0, 14.0, 2.7, z.light, 0.5 * a)
+        return text(mut fb, c, "a whole chord", VIEW_X, 198.0, 14.0, 2.7, z.light, 0.5 * a)
     }
     let on = code >= 0
     let root = (tele[T_CHORD].to_i32() % 12 + 12) % 12

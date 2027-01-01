@@ -1,7 +1,7 @@
 <h1 align="center">drip</h1>
 
 <p align="center"><b>A small synthesizer with four big engines and a drop who sings along.</b><br>
-754 sounds · a fat mono synth · a drum machine with 12 kits · a groove box with 108 patterns · 5 skins · MIDI · a desktop app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
+754 sounds · a fat mono synth · a drum machine with 12 kits · a chord machine · a groove box with 108 patterns · whole songs, written with blocks · 9 skins · MIDI · a desktop app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
 
 <p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in four of its skins, then opening its library of sounds"></a></p>
 
@@ -26,9 +26,9 @@ Two more take over the same knobs when you pick one of their sounds:
 
 Around them are a sequencer, an arpeggiator, chords, echo and reverb. What you see first stays small and simple, and everything deeper is behind two buttons on the case: the one in the top right corner, and the small arrows at the end of the pattern.
 
-<p align="center"><img src="media/menu.jpg" width="720" alt="The menu: synth, mono or drums, five skins, and buttons for sounds, advanced, and keyboard and midi"></p>
+<p align="center"><img src="media/menu.jpg" width="720" alt="The menu: synth, mono, chords or drums, a row of skins, and buttons for sounds, advanced, and keyboard and midi"></p>
 
-The corner button opens the menu. Choose **synth**, **mono** or **drums**, pick a skin, or go on to the sounds, the advanced pages, or the keyboard and MIDI settings.
+The corner button opens the menu. Choose **synth**, **mono**, **chords** or **drums**, pick a skin, or go on to the sounds, the advanced pages, or the keyboard and MIDI settings.
 
 ## Listen
 
@@ -85,13 +85,15 @@ If a Mac won't load a copy you put there by hand, run `xattr -cr` on it, such as
 
 ## Play
 
-The keys `a` to `'` play notes, with the sharps on the row above. `z` and `x` change octave, and the space bar starts the pattern.
+The keys `a` to `'` play notes, with the sharps on the row above. `z` and `x` change octave, and the space bar starts the pattern. On a touch screen, play with as many fingers as you have.
+
+The switch on the case has three places: **solo** is you and one sound, **groove** brings the band, and **song** is where you write a whole song.
 
 ## The library
 
 <p align="center"><img src="media/library.jpg" width="720" alt="The library: banks along the top, kinds of sound below, and 72 sounds on a page"></p>
 
-Press **sounds** in the menu, or the three lines next to the name on the screen, to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **more knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
+Press **sounds** in the menu, or the three lines next to the name on the screen, to open it. Click a sound to load it and hear it, and pick a bank or a kind of sound at the top. **knobs** holds the settings that have no knob on the panel, such as wave shape, trills, pitch bends and bit crushing.
 
 | Bank | Sounds | What is in it |
 |---|---|---|
@@ -107,6 +109,8 @@ Press **sounds** in the menu, or the three lines next to the name on the screen,
 | **wave 88** | 100 | Layered waves in the manner of the late eighties: house piano, club organ, glassy pads, choirs, strings, flutes and basses, all made for drip |
 
 The fm and poly sounds use the settings of the original factory sounds, and have their own voices inside drip that follow the originals: whole-number envelopes and levels for fm, and a filter, envelope and chorus with the right curves for poly. They were tuned against open source versions of both keyboards, not against the keyboards themselves. The mono sounds set the knobs as the old patch sheets do, on an engine written for drip from published descriptions and measurements of the original. Six of them were adjusted by hand. The wave sounds copy nobody's: every wave is worked out by drip while it starts, and nothing is sampled. The hiss of the old hardware is left out, and sounds that would ring for ever fade after you let go.
+
+**songs** holds 36 short ones that are ready to go: a beat, a bass line and chords, and a sound for you on top. Pick one and the band starts.
 
 A sound keeps its place in the list for good, so songs you save keep working.
 
@@ -158,6 +162,12 @@ Choose **drums** in the menu. The whole panel turns into a drum machine, and the
 
 There are 12 kits and a set of ready beats on the screen. In the plugin the beat follows your song, and every drum can still have its own output.
 
+## The chord machine
+
+<p align="center"><img src="media/chords.jpg" width="720" alt="The chord machine: an octopus on the screen, kinds of chord, rhythms and a harp of sixteen strings"></p>
+
+Choose **chords** in the menu. One key plays a whole chord, and the octopus strums it in one of eight rhythms, from a slow hand to bossa and disco. Leave the kind on **key** and every chord fits, or pick major, minor, a seventh and so on. Next to it is a harp: slide over its sixteen strings and they are always in tune with the chord you hold.
+
 ## The groove box
 
 <p align="center"><img src="media/groove.jpg" width="720" alt="drip as a groove box: a bunny, a whale and an octopus play a beat, a bass line and chords while the drop sings along, above a row of twelve pattern keys"></p>
@@ -169,6 +179,47 @@ Press **groove** on the case and the drop gets a band: a bunny on the beat, a wh
 - **More patterns.** The arrows at the end of each four open the whole list: 36 for each player. Pick one and it goes on the key. There you also change the sound, how loud it is, and the tune.
 - **Your own.** **record** loops while you play a bass line or chords on the keys, and every note stays. **make a beat** takes you to the drum machine, and **done** brings your beat back to its key.
 - **Keep and share.** What you make is kept under **yours**, in every song. **share** gives you a small `.drip` file, and **open a file** brings one in. You can drop one on drip too.
+
+## Write a song
+
+<p align="center"><img src="media/song-blocks.jpg" width="720" alt="A whole song on one sheet: four players on the left, and a row of coloured blocks for each of them"></p>
+
+Turn the switch to **song**. The bunny, the whale, the octopus and the drop each have a row, and every block in it is a few bars that they play. Six songs are there to play, take apart and change, and **an empty song** starts from nothing.
+
+It is always the same song. You choose how to look at it:
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="media/song-dive.jpg" alt="Inside one block, with its notes as coloured bars"><br><b>blocks</b><br>The whole song. Pull a block to move it, pull its edge to repeat it, tap it to go inside and change the notes. Every note fits the chord or the scale.</td>
+<td align="center" width="50%"><img src="media/song-roll.jpg" alt="The roll view"><br><b>roll</b><br>A paper roll that comes out of the keys. Every hole is a note above the key that plays it. Play, and your notes go on the paper. Tap to add one or take it away, pull its end to make it longer.</td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="media/song-line.jpg" alt="The line view"><br><b>line</b><br>Draw a tune with your finger. The line finds notes that fit the chord. Draw slowly for louder, wiggle for a tremble, jump for a slide, and choose whether it goes long, even, skipping or busy.</td>
+<td align="center" width="50%"><img src="media/song-keep.jpg" alt="The keep view"><br><b>keep</b><br>Just play. When something was good, press <b>keep</b> and the last bars go round and round, with a ring on the disc for each player. <b>tidy</b> straightens the timing, <b>busy</b> sets how much is going on.</td>
+</tr>
+<tr>
+<td align="center" width="50%"><img src="media/song-stage.jpg" alt="The stage view"><br><b>stage</b><br>The song as hills: how much each player does, from intro to end. Pull a hill up for more and down for less, or start from a shape: one drop, two drops, a slow climb, calm.</td>
+<td align="center" width="50%"><img src="media/song-mix.jpg" alt="The mixer"><br><b>mix</b><br>A channel for every track, each with its level, left and right, tone, echo and room, and a light that shows how loud it is. <b>mute</b> one, or hear it alone with <b>solo</b>. Tap its name to choose another sound.</td>
+</tr>
+</table>
+
+Notes can do more than sound: fade, slide, shake, repeat, come late, or play only sometimes. **surprise** writes something new that fits. Undo goes a long way back.
+
+### The shelf
+
+<p align="center"><img src="media/song-shelf.jpg" width="720" alt="The song on the left and a shelf of blocks on the right, with a name under each"></p>
+
+**shelf** holds blocks to mix and match: beats, bass lines, chords and melodies, and every block of the six songs. Choose a place in the song and tap one after the other while it goes round. Each takes the key and the chords of your song. Pull a block over from your song, or press **keep this one**, and it is under **mine** for later, in any song. **send** makes a small file of it for a friend.
+
+### Keep it and share it
+
+Tap the name of the song for the list. **keep it** puts your song there under its own name, and when you open another one, what you changed is kept first.
+
+**share** sends it on:
+
+- **send the song** makes a small file. A friend opens it in their drip, and the sounds you made yourself are inside. Nothing of theirs is replaced.
+- **copy a link** puts the whole song in a link that opens in any browser.
+- **save as sound** makes a WAV file to play anywhere, and **4 parts** makes one for each player, to go on with in another program.
 
 ## The advanced panel
 
@@ -217,7 +268,7 @@ Some hosts keep program changes and a few controllers to themselves.
 
 The row from `a` plays the white keys and the row above it the black ones. To change that, press **keyboard + midi** in the menu, then **computer**. Start from **piano**, **two rows**, **white keys** or **azerty**, or press any note and then the key you want for it. The drum pads and the buttons for octave, sound and play can move too. drip remembers it.
 
-## Make a whole song
+## A song in your music program
 
 Put one drip on each track and give each its own sound. A start: a kit from **beats**, a bass from **neon**, strings from **poly 84**, an electric piano from **fm 83**, and a lead from **chip**.
 
@@ -247,6 +298,10 @@ Pick one in the menu. It changes how drip looks, never how it sounds, and both t
 - **poly 84** is charcoal with red and blue strips, white sliders and bright buttons.
 - **drip** is glossy, red and dripping.
 - **walnut** has wooden sides, metal knobs, a long piano keyboard, and wheels for pitch and vibrato. They work with every sound.
+- **anime** glows in a night sky. The four of them power up when the music does.
+- **washi** is paper and light wood, with ink, a wave and a headband for everyone.
+- **gold** is black with gold edges.
+- **mod 94** is made of big pixels, in the grey and blue of a computer from back then.
 
 ## Build
 

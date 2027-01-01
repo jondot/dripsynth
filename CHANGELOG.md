@@ -1,5 +1,18 @@
 # What changed
 
+## 2.0.0
+
+- **Write whole songs.** Turn the switch on the case to **song**: the bunny, the whale, the octopus and the drop each get a row of blocks. Move them, repeat them, or go inside and change the notes, and everything stays in tune. Six songs are there to take apart
+- **One song, five ways to see it**: blocks, roll, line, keep and stage. Use the one you like, or all of them
+- **A mixer** with a channel for every track: level, left and right, tone, echo and room, mute and solo, and meters that show who is loud
+- **A shelf of blocks**: try beats, bass lines, chords and melodies in your song while it plays, keep your own for later, and send one to a friend
+- **Keep your songs and share them.** Your own songs have a list, and a song you changed is kept when you open another one. Send a song to a friend as a small file or a link, with the sounds you made for it inside, or save it as a sound file, whole or in four parts
+- **A chord machine**: one key plays a whole chord, strummed in eight rhythms, with a harp beside it. Choose **chords** in the menu
+- 36 songs in the library, each a beat, a bass line and chords to play along with
+- Four new skins: **anime**, **washi**, **gold** and **mod 94**. That makes nine, and the menu shows them bigger, in pages
+- The groove box keeps tempo, swing, arpeggio and chord at hand while you play
+- Play with many fingers at once on a touch screen
+
 ## 1.5.0
 
 - drip is a desktop app now, for Mac, Windows and Linux. Open it and play: no music program and no browser needed

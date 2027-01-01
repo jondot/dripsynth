@@ -49,7 +49,7 @@ fn line_draws(mut p: Panel) {
         }
         let first = p.deep
         // only the stretch under the finger is new
-        stroke(mut p, 16, 32) { t => 0.8 }
+        stroke(mut p, 16, 32) { _ => 0.8 }
         for r in 0i32..14 { assert spot_value(spot_at(p.deep, 0, r, track)) == spot_value(spot_at(first, 0, r, track)) }
         for r in 36i32..64 { assert spot_value(spot_at(p.deep, 0, r, track)) == spot_value(spot_at(first, 0, r, track)) }
         assert !same_page(p, first)
@@ -93,8 +93,8 @@ fn line_bends(mut p: Panel) {
     // drums: low is the kick, and the hat goes on top of it
     tap_tray(mut p, 0)
     song_rest(mut p, tele)
-    stroke(mut p, 0, 63) { t => 0.0 }
-    stroke(mut p, 0, 63) { t => 3.0 / 7.0 }
+    stroke(mut p, 0, 63) { _ => 0.0 }
+    stroke(mut p, 0, 63) { _ => 3.0 / 7.0 }
     let kicks = 0i32
     let hats = 0i32
     for r in 0i32..64 { for t in 0..3 {

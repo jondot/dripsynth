@@ -82,7 +82,8 @@ done
 : > "$out"
 W
     chmod +x "$dir/bin/clang"
-    cp "$dir/bin/clang" "$dir/bin/clang-18"
+    # Blood takes the newest one it finds
+    for v in 18 19 20 21 22; do cp "$dir/bin/clang" "$dir/bin/clang-$v"; done
     DRIP_CLANG=$(command -v clang-18) DRIP_OBJECTS=$dir/objects PATH=$dir/bin:$PATH \
         blood_build --target "$1" --emit cdylib -o "$dir/unlinked" || true
     ls "$dir"/objects/*.o > /dev/null

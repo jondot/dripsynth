@@ -115,7 +115,6 @@ fn gold_case(mut fb: [u32], c: Canvas) {
     let k = skin(GILT)
     let z = k.panel
     let ink = IVORY
-    let s = c.s
     gold_body(mut fb, c)
     onyx(mut fb, c, SCREEN_X - 5.0, SCREEN_Y - 5.0, SCREEN_W + 10.0, SCREEN_H + 10.0, k.corner + 5.0)
     draw_glass(mut fb, c)
@@ -331,7 +330,6 @@ fn gold_knob(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
 
 /// Ivory for the white keys, onyx with a thread of gold for the black ones.
 fn gold_piano(mut fb: [u32], c: Canvas, w: Widget, k: Look) {
-    let z = skin(GILT).panel
     if is_black(w.index.to_u64()) {
         let black = w
         black.tone = ONYX

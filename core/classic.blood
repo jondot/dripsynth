@@ -204,7 +204,6 @@ fn Slow.key(mut s: Slow, c: Classic) {
 
 /// Moves the slow oscillator on by `dt` seconds.
 fn Slow.step(mut s: Slow, c: Classic, dt: f32) {
-    let was = s.phase
     // the table is measured, and msfa turns a little faster than it says
     s.phase += LFO_HZ[std.num.clamp(c.lfo_rate, 0, 99).to_u64()] * dt * 1.0331855
     let turned = s.phase >= 1.0

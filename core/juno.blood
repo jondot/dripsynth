@@ -18,8 +18,7 @@ fn juno_case(mut fb: [u32], c: Canvas) {
 
     // the morph's slot
     fill_box(mut fb, c, 640.0, 106.0, 496.0, 68.0, 4.0, z.deep, 1.0)
-    let s = c.s
-    paint(mut fb, c, 640.0, 106.0, 1136.0, 112.0) { x, y => (if x < 888.0 { z.cool } else { z.hot }, 1.0) }
+    paint(mut fb, c, 640.0, 106.0, 1136.0, 112.0) { x, _ => (if x < 888.0 { z.cool } else { z.hot }, 1.0) }
     for i in 0..11 {
         let x = 674.0 + i.to_f32() * 42.8
         line(mut fb, c, x, 119.0, x, 128.0, 1.3, z.light, 0.85)
