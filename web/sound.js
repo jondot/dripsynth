@@ -1,7 +1,7 @@
 // The sound side of the page. It runs in an AudioWorklet, or in the page itself where the browser
 // has none. All the sound comes from drip.wasm; this only passes bytes and messages.
 // What a message is about. Each is four numbers: one of these, and three that go with it.
-const T_PARAM = 1, T_NOTE = 2, T_MIDI = 3, T_DEEP = 4, T_BEND = 5;
+const T_PARAM = 1, T_NOTE = 2, T_MIDI = 3, T_DEEP = 4, T_BEND = 5, SAY_MOST = 168000;
 
 class DripSound {
   constructor(bytes, rate) {
@@ -22,6 +22,7 @@ class DripSound {
   }
   take(all) {
     const { w, engine } = this;
+    if (all.say) return this.learn(all.say);
     for (let i = 0; i < all.length; i += 4) {
       const kind = all[i], a = all[i + 1], b = all[i + 2], c = all[i + 3];
       if (kind === T_PARAM) w.drip_param(engine, a, b);
@@ -30,6 +31,13 @@ class DripSound {
       if (kind === T_DEEP) w.drip_deep(engine, a, b);
       if (kind === T_BEND) w.drip_bend(engine, a);
     }
+  }
+  // what the parrot says on the keys; nothing, when it is empty
+  learn({ rate, pitch, loud, data }) {
+    const { w } = this, n = Math.min(data.length, SAY_MOST);
+    this.said ??= w.blood_alloc(SAY_MOST * 4, 16) >>> 0;
+    new Float32Array(w.memory.buffer, this.said, n).set(data.subarray(0, n));
+    w.drip_say(this.engine, rate, pitch, loud, this.said, n);
   }
   render(left, right) {
     const { w } = this, n = left.length;
@@ -46,7 +54,7 @@ class DripSound {
 // Makes the song in `values`, all of the panel and then all that lies deeper, into WAV files: one for
 // each of `parts`, which are 0 to 3, or -1 for all at once. A generator, so that whoever runs it can
 // breathe in between: it gives how far it is, from 0 to 1, and at the end the files, as lists of bytes.
-function* dripBounce(bytes, rate, values, parts) {
+function* dripBounce(bytes, rate, values, parts, said) {
   const w = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
   w.__wasm_call_ctors?.();
   const size = w.drip_bounce_size(), room = 1 << 15, files = [];
@@ -55,6 +63,12 @@ function* dripBounce(bytes, rate, values, parts) {
   for (const [i, part] of parts.entries()) {
     new Uint8Array(w.memory.buffer, song, size).fill(0);
     if (!w.drip_bounce_begin(song, rate, all, values.length, part)) throw new Error('nothing to play');
+    if (said) {
+      const n = Math.min(said.data.length, SAY_MOST), at = w.blood_alloc(n * 4 + 16, 16) >>> 0;
+      new Float32Array(w.memory.buffer, at, n).set(said.data.subarray(0, n));
+      w.drip_bounce_say(song, said.rate, said.pitch, said.loud, at, n);
+      w.blood_free(at, n * 4 + 16, 16);
+    }
     const file = [new Uint8Array(44)];
     let long = 0;
     for (let n; (n = w.drip_bounce_step(song, out, room)) > 0; long += n) {

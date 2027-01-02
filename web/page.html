@@ -49,7 +49,7 @@ const F_BOOK = 2, F_SONG = 5, F_WAVE = 6, BIGGEST = 4 << 20;
 // the song that was here before a friend's, and where drip lives for everyone
 const BEFORE = 'drip.song.before', HOME = 'https://jondot.github.io/dripsynth/', WEEK = 7 * 24 * 3600e3;
 // a setting and the answers of the MIDI side, to match core/midi.blood
-const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11, M_DEEP = 14;
+const S_FOUND = 9, M_PARAM = 1, M_LOAD = 10, M_SET = 11, M_DEEP = 14, SAYS = 2218;
 // the table and the ink of each skin, to match core/skins.blood
 const TABLES = [['#dee1e0', '#1a1e22'], ['#a6bebb', '#080707'], ['#bac4d0', '#060709'], ['#f7cdc5', '#5a0f18'], ['#d6c4ac', '#160c07'], ['#ffd6e4', '#281e5c'], ['#cbcdbe', '#2c1c14'], ['#1c1714', '#f0d9a0'], ['#464e70', '#dfe6f8']];
 
@@ -240,6 +240,7 @@ const start = async () => {
       send = give;
       postAll();
       flush();
+      tapes.teach();
       // Notes played while the sound was starting. Let each ring for a moment.
       for (const m of waiting) if (m[2] > 0) send(Float32Array.from(m)); else setTimeout(() => send?.(Float32Array.from(m)), 180);
       waiting = [];
@@ -252,7 +253,6 @@ const start = async () => {
     for (let kind; (kind = w.drip_panel_poll(panel, out, 2)) !== 0;) {
       const [id, value] = new Float32Array(w.memory.buffer, out, 2);
       if (kind === 1) { values[id] = value; w.drip_midi_param(midi, id, value); post(T_PARAM, id, value); save(); }
-      if ((kind === 2 || kind === 3) && tapes.note(id, kind === 2 ? value : 0)) continue;
       if (kind === 2) post(T_NOTE, id, value);
       if (kind === 3) post(T_NOTE, id, 0);
       if (kind === 40) tapes.hear(Math.floor(id / 100), id % 100, value);
@@ -260,7 +260,7 @@ const start = async () => {
       if (kind === 8) w.drip_midi_learn(midi, id);
       if (kind === 9) connect(id);
       if (kind === 6) { dress(id); try { localStorage.setItem(SKIN, id); } catch {} }
-      if (kind === 10) { deep[id] = value; post(T_DEEP, id, value); save(); }
+      if (kind === 10) { deep[id] = value; post(T_DEEP, id, value); save(); if (id === SAYS) tapes.turned(); }
       if (kind === 11) wish(0);
       if (kind === 18) wish(LINK);
       if (kind === 19) bounce(id);
@@ -275,6 +275,8 @@ const start = async () => {
   const tapes = makeTapes({
     w, panel, block, mail, values, deep, drain, flush, wake, tell, bytes, tele, teleSize, rests,
     get audio() { return audio; }, get ready() { return !!send; }, get latest() { return latest; },
+    say: said => { if (send) { flush(); send({ say: said }); } },
+    put: (id, v) => { if (deep[id] === v) return; deep[id] = v; w.drip_panel_deep(panel, id, v); post(T_DEEP, id, v); flush(); save(); },
     at(t, run) { flush(); hold = t; try { run(); drain(); } finally { hold = 0; } },
     wish: kind => wish(kind), song: () => giveBytes(F_SONG), takeSong: data => takeSong(data), deliver: (n, d) => deliver(n, d), tellAll: () => { postAll(); deep.forEach((v, i) => { if (v === rests[i]) post(T_DEEP, i, v); }); flush(); save(); }, fileName: () => fileName(F_SONG),
   });
@@ -418,7 +420,7 @@ const start = async () => {
     worker?.terminate();
     worker = null;
     if (!PARTS[what - 1]) return;
-    const song = Float32Array.from([...values, ...deep]), parts = PARTS[what - 1];
+    const song = Float32Array.from([...values, ...deep]), parts = PARTS[what - 1], said = tapes.said();
     const names = parts.map(k => fileName(F_WAVE + 1 + k));
     const far = value => { if (mine === turn) w.drip_panel_told(panel, 1, value); };
     const ready = async made => {
@@ -441,7 +443,7 @@ const start = async () => {
       const go = () => {
         if (mine !== turn) return;
         try {
-          run ??= dripBounce(bytes, RATE, song, parts);
+          run ??= dripBounce(bytes, RATE, song, parts, said);
           for (const t = performance.now(); performance.now() - t < 10;) {
             const { done, value } = run.next();
             if (done) return ready(value);
@@ -454,8 +456,8 @@ const start = async () => {
     };
     try {
       const code = $('sound').textContent + `
-onmessage = ({ data: [bytes, rate, song, parts] }) => {
-  const run = dripBounce(bytes, rate, song, parts);
+onmessage = ({ data: [bytes, rate, song, parts, said] }) => {
+  const run = dripBounce(bytes, rate, song, parts, said);
   let told = 0;
   for (;;) {
     const { done, value } = run.next();
@@ -467,7 +469,7 @@ onmessage = ({ data: [bytes, rate, song, parts] }) => {
       worker = new Worker(url);
       worker.onmessage = ({ data }) => { if (typeof data === 'number') far(data); else ready(data); };
       worker.onerror = e => { e.preventDefault?.(); worker?.terminate(); worker = null; here(); };
-      worker.postMessage([bytes, RATE, song, parts]);
+      worker.postMessage([bytes, RATE, song, parts, said]);
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch { here(); }
   };
@@ -679,10 +681,9 @@ onmessage = ({ data: [bytes, rate, song, parts] }) => {
       if (kind === M_SET) { rule(id, value); continue; }
       if (kind === M_PARAM || kind === M_LOAD) { values[id] = value; w.drip_panel_param(panel, id, value); save(); }
       if (kind === M_DEEP) {
-        if (deep[id] !== value) { deep[id] = value; w.drip_panel_deep(panel, id, value); post(T_DEEP, id, value); save(); }
+        if (deep[id] !== value) { deep[id] = value; w.drip_panel_deep(panel, id, value); post(T_DEEP, id, value); save(); if (id === SAYS) tapes.turned(); }
         continue;
       }
-      if ((kind === 2 || kind === 3) && tapes.note(id, kind === 2 ? value : 0)) continue;
       post(T_MIDI, kind, id, value);
     }
     flush();

@@ -401,6 +401,10 @@ pub fn c_bounce_size() -> u32 { std.mem.size_of<Bounce>().to_u32() }
 @export("drip_bounce_begin")
 pub fn c_bounce_begin(mut b: Bounce, sample_rate: f32, values: [f32], only: i32) -> i32 { if b.begin(sample_rate, values, only) { 1i32 } else { 0 } }
 
+/// What the parrot says in it, between the beginning and the first step.
+@export("drip_bounce_say")
+pub fn c_bounce_say(mut b: Bounce, rate: f32, pitch: f32, loud: f32, data: [f32]) { b.crew.lead.teach(rate, pitch, loud, data) }
+
 /// Writes as much as fits of the next sound, 16 bit stereo, and returns how many bytes. 0 is the end.
 @export("drip_bounce_step")
 pub fn c_bounce_step(mut b: Bounce, mut out: [u8]) -> u32 { b.step(mut out) }
