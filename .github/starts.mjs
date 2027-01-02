@@ -1,14 +1,22 @@
-// Opens the app in Chrome and waits until the synth is on the screen: node starts.mjs chrome drip.html
+// Opens the app in Chrome, waits until the synth is on the screen, and optionally saves a 1200x630 PNG preview:
+// node starts.mjs chrome drip.html [preview.png]
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [chrome, file] = process.argv.slice(2);
+const [chrome, file, preview] = process.argv.slice(2);
+if (!chrome || !file) {
+  console.error('Usage: node starts.mjs <chrome> <drip.html> [preview.png]');
+  process.exit(1);
+}
+const WIDTH = 1200, HEIGHT = 630, SCALE = 2;
+const PNG_SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
 const home = mkdtempSync(join(tmpdir(), 'drip-')), began = Date.now();
 const browser = spawn(chrome, ['--headless', '--no-sandbox', '--remote-debugging-port=0', `--user-data-dir=${home}`,
-  '--window-size=1280,860', 'about:blank'], { stdio: 'ignore' });
+  `--window-size=${preview ? `${WIDTH},${HEIGHT}` : '1280,860'}`, 'about:blank'], { stdio: 'ignore' });
 const done = (code, text) => { console.log(text); browser.kill(); process.exit(code); };
 browser.on('error', e => done(1, `Chrome did not start: ${e.message}`));
 const sleep = ms => new Promise(go => setTimeout(go, ms));
@@ -30,7 +38,11 @@ const ask = (method, params = {}) => new Promise(go => {
 });
 socket.onmessage = ({ data }) => {
   const m = JSON.parse(data);
-  if (m.id) { waiting.get(m.id)(m.result); waiting.delete(m.id); }
+  if (m.id) {
+    if (m.error) done(1, `Chrome failed: ${m.error.message}`);
+    waiting.get(m.id)(m.result);
+    waiting.delete(m.id);
+  }
   if (m.method === 'Runtime.exceptionThrown') {
     const e = m.params.exceptionDetails;
     done(1, `The page failed: ${e.exception?.description ?? e.text}`);
@@ -38,6 +50,11 @@ socket.onmessage = ({ data }) => {
 };
 await ask('Runtime.enable');
 await ask('Page.enable');
+if (preview) {
+  await ask('Emulation.setDeviceMetricsOverride', {
+    width: WIDTH, height: HEIGHT, deviceScaleFactor: SCALE, mobile: false,
+  });
+}
 await ask('Page.navigate', { url: pathToFileURL(resolve(file)).href });
 
 // The canvas is one flat color until the sound code has run and drawn the panel.
@@ -50,7 +67,25 @@ const look = `(() => {
 })()`;
 for (;;) {
   seen = (await ask('Runtime.evaluate', { expression: look })).result.value;
-  if (seen === 'drawn') done(0, `The synth was on the screen after ${((Date.now() - began) / 1000).toFixed(1)} s.`);
+  if (seen === 'drawn') {
+    const took = ((Date.now() - began) / 1000).toFixed(1);
+    if (!preview) done(0, `The synth was on the screen after ${took} s.`);
+    await ask('Runtime.evaluate', {
+      expression: `new Promise(go => { document.getElementById('say')?.remove(); requestAnimationFrame(() => requestAnimationFrame(go)); })`,
+      awaitPromise: true,
+    });
+    const { data } = await ask('Page.captureScreenshot', {
+      format: 'png',
+      clip: { x: 0, y: 0, width: WIDTH, height: HEIGHT, scale: 1 / SCALE },
+    });
+    const png = Buffer.from(data, 'base64');
+    if (png.length < 24 || !png.subarray(0, 8).equals(PNG_SIG)) done(1, 'Preview is not a valid PNG.');
+    const w = png.readUInt32BE(16), h = png.readUInt32BE(20);
+    if (w !== WIDTH || h !== HEIGHT) done(1, `Preview was ${w}x${h}, expected ${WIDTH}x${HEIGHT}.`);
+    mkdirSync(dirname(resolve(preview)), { recursive: true });
+    writeFileSync(preview, png);
+    done(0, `The synth was on the screen after ${took} s; wrote ${w}x${h} preview to ${preview}.`);
+  }
   if (seen?.includes('needs a browser')) done(1, seen);
   await sleep(200);
 }

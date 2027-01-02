@@ -84,7 +84,10 @@ jobs:
         run: ./build.sh ${{ matrix.make }}
       - name: The app must start in a browser
         if: matrix.part == 'app'
-        run: node .github/starts.mjs google-chrome out/drip.html
+        run: node .github/starts.mjs google-chrome out/drip.html out/preview.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'app'
+        with: { name: preview, path: out/preview.png, retention-days: 3 }
       - name: Systems from 2021 on must be able to load it
         if: matrix.make == 'linux'
         run: |
