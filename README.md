@@ -1,7 +1,7 @@
 <h1 align="center">drip</h1>
 
 <p align="center"><b>A small synthesizer with four big engines and a drop who sings along.</b><br>
-754 sounds · a fat mono synth · a drum machine with 12 kits · a chord machine · a groove box with 108 patterns · whole songs, written with blocks · 9 skins · MIDI · a desktop app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
+754 sounds · a fat mono synth · a drum machine with 12 kits · a chord machine · a groove box with 108 patterns · whole songs, written with blocks · a parrot who sings what you say · 9 skins · MIDI · a desktop app and a plugin (VST3, Audio Unit, CLAP), written in <a href="https://blood-lang.org">Blood</a></p>
 
 <p align="center"><a href="https://github.com/jondot/dripsynth/raw/main/media/drip.mp4"><img src="media/drip.webp" width="800" alt="drip playing a tune in four of its skins, then opening its library of sounds"></a></p>
 
@@ -205,6 +205,12 @@ It is always the same song. You choose how to look at it:
 
 Notes can do more than sound: fade, slide, shake, repeat, come late, or play only sometimes. **surprise** writes something new that fits. Undo goes a long way back.
 
+### The parrot's row
+
+<p align="center"><img src="media/song-parrot.jpg" width="720" alt="A song with a fifth row at the bottom, where the parrot plays a tape in two places"></p>
+
+In the browser there is a fifth row, for the tapes of [the parrot](#the-parrot). Tap a place to put a tape there, and pull to make it go on for longer. It stays in time with the band. Tap the parrot to let it rest.
+
 ### The shelf
 
 <p align="center"><img src="media/song-shelf.jpg" width="720" alt="The song on the left and a shelf of blocks on the right, with a name under each"></p>
@@ -218,8 +224,21 @@ Tap the name of the song for the list. **keep it** puts your song there under it
 **share** sends it on:
 
 - **send the song** makes a small file. A friend opens it in their drip, and the sounds you made yourself are inside. Nothing of theirs is replaced.
-- **copy a link** puts the whole song in a link that opens in any browser.
+- **copy a link** puts the whole song in a link that opens in any browser. The parrot's tapes are too big for a link, so send the song for those.
 - **save as sound** makes a WAV file to play anywhere, and **4 parts** makes one for each player, to go on with in another program.
+
+## The parrot
+
+<p align="center"><img src="media/parrot.jpg" width="720" alt="The parrot on the screen says hello, with its page below: how it listens and how it speaks"></p>
+
+Choose **parrot** in the menu, in [the browser](https://jondot.github.io/dripsynth/). It repeats what it hears, and it keeps four things at once:
+
+- **Say something** and it is on your keys right away, high and low. Hold the key, let it run to the end, or send it round and round. Play it backwards, or make the parrot tiny, giant or a robot.
+- **Bring a song** from your computer, whole or in parts such as voice, drums and bass. The parrot finds the beat and the band follows. If it can't find it, tap along. Let it play the drums while you play the lead, or the other way round.
+
+It listens with the band or right away, for as long as you talk or for one, two or four bars. What you record and bring stays in your browser until you send it to somebody, and it is there when you come back.
+
+The desktop app and the plugins don't have the parrot yet.
 
 ## The advanced panel
 
@@ -287,7 +306,7 @@ On Linux, opening and saving files needs `zenity` or `kdialog`.
 
 ## Who lives in the screen
 
-A drop in the synth, a whale in the mono synth and a bunny in the drum machine. In the groove box all of them play together, with an octopus on the chords. They sing when you play, nod to the beat, doze off when nothing happens, and do not like to be poked. Turn knobs while nothing plays, and they take out a phone and set something up too.
+A drop in the synth, a whale in the mono synth and a bunny in the drum machine. In the groove box all of them play together, with an octopus on the chords. In the browser a parrot sits with them and repeats what you say. They sing when you play, nod to the beat, doze off when nothing happens, and do not like to be poked. Turn knobs while nothing plays, and they take out a phone and set something up too.
 
 ## Skins
 

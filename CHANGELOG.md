@@ -1,5 +1,14 @@
 # What changed
 
+## 2.1.0
+
+- **A new friend: the parrot.** It repeats what it hears. Say a word and play it on the keys, or bring a song and play along with it. Choose **parrot** in the menu
+- **It has its own page**: how it listens (with the band or right away, for as long as you talk or for a few bars) and how it speaks (while you hold the key, to the end or round and round, backwards, and as itself, tiny, giant or a robot)
+- **The band follows your song.** The parrot listens for the beat and the key. When it can't find the beat, tap along and it learns it from you
+- **A row for the parrot in song**: choose where in your song its tapes play, and they stay in time
+- **Send the song** and **save as sound** take the parrot's tapes along. A link is too small for them
+- The parrot lives in the browser for now. It is not in the desktop app and the plugins yet
+
 ## 2.0.1
 
 - **The wave 88 sounds are closer to the real thing.** Piano, organ, flutes, slap bass, brass and choir were tuned by measuring recordings of a wave synth of the late eighties, and comparing. Nothing of those recordings is in drip
