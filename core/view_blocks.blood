@@ -7,6 +7,8 @@ const FY0: f32 = 94.0
 const FW: f32 = 1000.0
 const FH: f32 = 372.0
 const FLANE: f32 = 93.0
+/// Where the parrot sings along, the lanes make room for its own.
+const FLANE_LOW: f32 = 80.0
 
 const KEY_NAMES: [str; 12] = ["c", "c#", "d", "eb", "e", "f", "f#", "g", "ab", "a", "bb", "b"]
 /// The drums from below: the lane, the track it goes to, and its name.
@@ -23,6 +25,7 @@ const H_OLD: i32 = 3
 const H_EDGE: i32 = 4
 const H_PAINT: i32 = 5
 const H_SEEK: i32 = 6
+const H_BIRD: i32 = 7
 
 /// One note as the view sees it: where it starts, which line it is on, how long and how loud it is.
 @repr(C)
@@ -178,7 +181,7 @@ fn Panel.line_moved(p: Panel, part: u64, b: Brick, n: i32) -> Jot {
 
 /// The song as it is, or flown into one tile: what to multiply and what to add.
 @derive(Copy)
-struct Lens { ax: f32, bx: f32, ay: f32, by: f32, ez: f32, cw: f32 }
+struct Lens { ax: f32, bx: f32, ay: f32, by: f32, ez: f32, cw: f32, lh: f32 }
 
 fn Panel.blocks_columns(p: Panel) -> i32 {
     let n = order_len(p.deep)
@@ -187,16 +190,19 @@ fn Panel.blocks_columns(p: Panel) -> i32 {
 
 fn Panel.blocks_span(p: Panel) -> i32 { std.num.min(p.place_rows(p.tk.order), 32) }
 
+fn Panel.lane_h(p: Panel) -> f32 { if p.parrot.able > 0 { FLANE_LOW } else { FLANE } }
+
 fn Panel.lens(p: Panel) -> Lens {
+    let lh = p.lane_h()
     let b = p.tk.blocks
     let cw = p.field_w() / p.blocks_columns().to_f32()
     let ez = b.z * b.z * (3.0 - 2.0 * b.z)
     let share = p.blocks_span().to_f32() / p.place_rows(p.tk.order).to_f32()
     let w = (cw - 5.0) * share
     let x0 = FX0 + b.cam_i * cw + 2.5 + b.cam_h * w
-    let y0 = FY0 + b.cam_c * FLANE + 5.0
+    let y0 = FY0 + b.cam_c * lh + 5.0
     let sx = p.field_w() / w
-    let sy = FH / (FLANE - 10.0)
+    let sy = FH / (lh - 10.0)
     Lens {
         ax: 1.0 + (sx - 1.0) * ez,
         bx: (FX0 - x0 * sx) * ez,
@@ -204,13 +210,14 @@ fn Panel.lens(p: Panel) -> Lens {
         by: (FY0 - y0 * sy) * ez,
         ez: ez,
         cw: cw,
+        lh: lh,
     }
 }
 
 fn tile_spot(l: Lens, place: i32, part: u64) -> Place {
     let x = (FX0 + place.to_f32() * l.cw + 2.5) * l.ax + l.bx
-    let y = (FY0 + part.to_f32() * FLANE + 5.0) * l.ay + l.by
-    at_spot(x, y, (l.cw - 5.0) * l.ax, (FLANE - 10.0) * l.ay)
+    let y = (FY0 + part.to_f32() * l.lh + 5.0) * l.ay + l.by
+    at_spot(x, y, (l.cw - 5.0) * l.ax, (l.lh - 10.0) * l.ay)
 }
 
 fn bit_spot(b: Brick, part: u64, rows: i32, s: Place) -> Place {
@@ -382,7 +389,7 @@ fn Panel.blocks_pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fin
         if delta < -0.5 && p.tk.blocks.zoom == 1 { p.blocks_rise() } else if delta > 0.5 && p.tk.blocks.zoom == 0 {
             let l = p.lens()
             let i = ((x - FX0) / l.cw).to_i32()
-            if x > FX0 && y > FY0 && i < order_len(p.deep) { p.blocks_dive(i, std.num.clamp(((y - FY0) / FLANE).to_i32(), 0, 3)) }
+            if x > FX0 && y > FY0 && i < order_len(p.deep) { p.blocks_dive(i, std.num.clamp(((y - FY0) / p.lane_h()).to_i32(), 0, 3)) }
         }
         return
     }
@@ -403,7 +410,8 @@ fn Panel.blocks_down(mut p: Panel, x: f32, y: f32) {
     p.tk.blocks.at = p.time
     let n = order_len(p.deep)
     if p.tk.blocks.zoom == 0 {
-        let c = std.num.clamp(((y - FY0) / FLANE).to_i32(), 0, 3)
+        if p.parrot.able > 0 && y > FY0 + 4.0 * FLANE_LOW { return p.bird_down(x) }
+        let c = std.num.clamp(((y - FY0) / p.lane_h()).to_i32(), 0, 3)
         if x < FX0 - 4.0 {
             p.part_rest(c.to_u64(), !p.part_asleep(c.to_u64()))
             return
@@ -481,6 +489,11 @@ fn Panel.blocks_move(mut p: Panel, x: f32, y: f32) {
         if p.track_going() { p.track_from(i, 0) }
         return
     }
+    if h == H_BIRD {
+        let i = std.num.clamp(((x - FX0) / p.lens().cw).to_i32(), 0, n - 1)
+        if i != p.tk.blocks.last { p.bird_lay(i) }
+        return
+    }
     if h == H_TILE {
         p.tk.blocks.dx = dx
         p.tk.blocks.dy = dy
@@ -532,7 +545,7 @@ fn Panel.blocks_up(mut p: Panel) {
     let h = p.tk.blocks.hold
     p.tk.blocks.hold = H_NONE
     p.stale = 1
-    if h == H_NONE || h == H_SEEK { return }
+    if h == H_NONE || h == H_SEEK || h == H_BIRD { return }
     if h != H_TILE {
         if h == H_OLD || h == H_EDGE {
             if !p.tk.blocks.far && !p.tk.blocks.grew {
@@ -573,6 +586,7 @@ fn Panel.blocks_up(mut p: Panel) {
             let n = order_len(p.deep) - 1
             let used = false
             for k in 0..CAST { if lane_page(p.deep, n, k) >= 0 { used = true } }
+            if place_tape(p.deep, n) > 0 { used = true }
             if used { break }
             p.place_cut(n)
         }
@@ -719,6 +733,12 @@ fn Panel.blocks_watch(mut p: Panel, tele: [f32], step: f32) {
     let to = b.zoom.to_f32()
     b.z += (to - b.z) * std.f32.min(1.0, step * 7.0)
     if (to - b.z).abs() < 0.003 { b.z = to }
+    // another tape is on the keys, or its wave came
+    if p.tape.stale == 1 && p.parrot.able > 0 {
+        let sign = p.bird_sign()
+        if sign != p.parrot.row_seen { p.stale = 1 }
+        p.parrot.row_seen = sign
+    }
     if b.z < 0.02 && b.zoom == 0 { b.cam_i = place }
     let k = std.f32.min(1.0, step * 9.0)
     b.cam_i += (place - b.cam_i) * k
@@ -971,6 +991,7 @@ fn Panel.draw_blocks(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) 
         }
     }
     p.draw_tile(mut fb, field, q, l, p.tk.order, who, going)
+    if p.parrot.able > 0 && l.ez < 1.0 { p.draw_bird_row(mut fb, field, q, l, n, going) }
     // a tile that you pull along its lane
     if b.hold == H_TILE && b.to != b.place && lane_page(p.deep, b.place, b.part.to_u64()) >= 0 {
         let k = b.part.to_u64()
@@ -1005,12 +1026,13 @@ fn Panel.draw_blocks(p: Panel, mut fb: [u32], c: Canvas, q: Tints, tele: [f32]) 
     if l.ez < 1.0 {
         let slide = 112.0 * l.ez
         for k in 0..CAST {
-            let y = FY0 + k.to_f32() * FLANE
+            let y = FY0 + k.to_f32() * l.lh
             let asleep = p.part_asleep(k)
-            p.draw_friend(mut fb, side, k, 94.0 - slide, y + 70.0, 58.0, if asleep { 0.0 } else { p.part_bounce(k) }, !asleep)
-            text_mid(mut fb, side, if asleep { "resting" } else { SEAT_NAMES[k] }, 94.0 - slide, y + 85.0, 7.6, 1.75, if k == who { q.ink } else { q.soft }, 1.0)
+            p.draw_friend(mut fb, side, k, 94.0 - slide, y + l.lh - 23.0, l.lh - 35.0, if asleep { 0.0 } else { p.part_bounce(k) }, !asleep)
+            text_mid(mut fb, side, if asleep { "resting" } else { SEAT_NAMES[k] }, 94.0 - slide, y + l.lh - 8.0, 7.6, 1.75, if k == who { q.ink } else { q.soft }, 1.0)
         }
     }
+    if p.parrot.able > 0 && l.ez < 1.0 { p.draw_bird_seat(mut fb, side, q, 94.0 - 112.0 * l.ez, tele) }
     if l.ez > 0.5 {
         let a = (l.ez - 0.5) * 2.0
         let h = FH / ROWS_OF[who].to_f32()
@@ -1054,7 +1076,8 @@ fn Panel.blocks_frame(mut p: Panel, mut fb: [u32], c: Canvas, tele: [f32], mut r
             count = p.song_patch(mut fb, c, at_spot(e.x - 8.0, VIEW_Y, e.w + 16.0, VIEW_H), tele, mut rects, count)
         }
         count = p.song_patch(mut fb, c, at_spot(s.x - 8.0, VIEW_Y, s.w + 16.0, VIEW_H), tele, mut rects, count)
-        for k in 0..CAST { if !p.part_asleep(k) { count = p.song_patch(mut fb, c, at_spot(SHEET_X + 4.0, FY0 + k.to_f32() * FLANE - 6.0, FX0 - SHEET_X - 4.0, FLANE - 1.0), tele, mut rects, count) } }
+        if p.bird_sings() { count = p.song_patch(mut fb, c, at_spot(SHEET_X + 4.0, FY0 + 4.0 * FLANE_LOW - 7.0, FX0 - SHEET_X - 4.0, FH + 20.0 - 4.0 * FLANE_LOW), tele, mut rects, count) }
+        for k in 0..CAST { if !p.part_asleep(k) { count = p.song_patch(mut fb, c, at_spot(SHEET_X + 4.0, FY0 + k.to_f32() * l.lh - 6.0, FX0 - SHEET_X - 4.0, l.lh - 1.0), tele, mut rects, count) } }
         return count
     }
     let who = p.tk.who.to_u64()

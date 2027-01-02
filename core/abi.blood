@@ -40,6 +40,9 @@ pub fn c_telemetry_size() -> u32 { TELEMETRY.to_u32() }
 @export("drip_telemetry")
 pub fn c_telemetry(e: Crew, mut out: [f32]) { e.telemetry(mut out) }
 
+@export("drip_song_clock")
+pub fn c_song_clock(e: Crew, mut out: [f32]) { e.lead.song_clock(mut out) }
+
 @export("drip_param_count")
 pub fn c_param_count() -> u32 { P_COUNT.to_u32() }
 

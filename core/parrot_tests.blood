@@ -1,0 +1,109 @@
+/// Tests for the parrot: its own page, and its row in the song.
+namespace drip
+
+test "the parrot's page does what it shows" { provide { std.Unsafe } { provide { Room } { with_panel(82, 0u64) } } }
+test "the parrot's row in the song: lay, rest, move along, one step back for each" { provide { std.Unsafe } { provide { Room } { with_panel(83, 0u64) } } }
+test "wild hands do the parrot no harm" (seed: u64) { provide { std.Unsafe } { provide { Room } { with_panel(84, seed) } } }
+
+/// A song on the first key and a word on the second.
+fn bring_tapes(mut p: Panel) {
+    p.tape_set(0, TV_ABLE, 1.0)
+    for i in 0i32..2 {
+        p.tape_set(i, TV_LANES, 1.0)
+        p.tape_set(i, TV_KIND, i.to_f32())
+        p.tape_set(i, TV_TO, 1.0)
+        p.tape_set(i, TV_STATE, 1.0)
+    }
+}
+
+fn parrot_touch(mut p: Panel) {
+    // without a microphone there is no parrot to pick
+    assert p.faces() == 4
+    bring_tapes(mut p)
+    assert p.faces() == 5
+    p.solo_step(0.02)
+    click(mut p, 1118.0, 75.0)
+    assert p.open == MENU
+    let (left, wide) = p.face_place(FACE_PARROT)
+    click(mut p, left + wide * 0.5, FACE_Y + 40.0)
+    assert p.open == 0 && p.parroting()
+    for look in 0..SKIN_COUNT {
+        p.wear(look)
+        p.put(Y_ON, choice_value(2, 5))
+        wait_frames(mut p, 2)
+        assert p.parroting() && p.talker() == 1
+        for i in 0i32..3 {
+            let (x, y) = spot_middle(say_spot(PF_PLAYS + i, look))
+            click(mut p, x, y)
+            assert choice(p.deep[Y_PLAYS], 3) == i
+        }
+        let back = p.deep[Y_BACK]
+        let (x, y) = spot_middle(say_spot(PF_BACK, look))
+        click(mut p, x, y)
+        assert p.deep[Y_BACK] != back
+        for i in 0i32..4 {
+            let (x, y) = spot_middle(say_spot(PF_LONG + i, look))
+            click(mut p, x, y)
+            assert choice(p.deep[Y_LONG], 4) == i
+        }
+    }
+}
+
+fn bird_song(mut p: Panel) {
+    open_track(mut p)
+    // where there is no parrot, the friends keep the whole sheet
+    let tall = p.lens().lh
+    bring_tapes(mut p)
+    assert p.lens().lh < tall
+    wait_frames(mut p, 2)
+    let n = order_len(p.deep)
+    let (x, y) = spot_middle(bird_spot(p.lens(), 1, 1))
+    let (x4, _) = spot_middle(bird_spot(p.lens(), 4, 1))
+    pull(mut p, x, y, x4, y)
+    for i in 0i32..n { assert place_tape(p.deep, i) == (if i >= 1 && i <= 4 { 1i32 } else { 0i32 }) }
+    assert p.song_sings()
+    tap_song(mut p, SG_UNDO)
+    for i in 0i32..n { assert place_tape(p.deep, i) == 0 }
+    // one tap brings the tape, the next takes it away: the word is not one for the row
+    p.time += 0.5
+    click(mut p, x, y)
+    assert place_tape(p.deep, 1) == 1
+    p.time += 0.5
+    click(mut p, x, y)
+    assert place_tape(p.deep, 1) == 0
+    p.tape_put(1, 1)
+    // the parrot rests, and sings again
+    click(mut p, 94.0, y)
+    assert p.bird_rests() && !p.song_sings()
+    click(mut p, 94.0, y)
+    assert !p.bird_rests()
+    // four places share a number, and none disturbs another
+    for i in 0i32..32 { p.tape_put(i, i * 7 % 5) }
+    for i in 0i32..32 { assert place_tape(p.deep, i) == i * 7 % 5 }
+    // a place that goes takes its tape along, and the rest move up
+    let was = place_tape(p.deep, 2)
+    p.place_cut(1)
+    assert place_tape(p.deep, 1) == was && order_len(p.deep) == n - 1
+}
+
+fn bird_wild(mut p: Panel, seed: u64) {
+    bring_tapes(mut p)
+    open_track(mut p)
+    let s = seed
+    let tele = [0.0f32; 480]
+    tele[T_BAND] = 2.0
+    for i in 0..160 {
+        p.pointer((next(mut s) % 5).to_i32(), 50.0 + (next(mut s) % 1100).to_f32(), 400.0 + (next(mut s) % 130).to_f32(), 0.0, 0)
+        p.tape_set((next(mut s) % 4).to_i32(), (next(mut s) % 60).to_i32(), (next(mut s) % 9).to_f32() - 2.0)
+        tele[4] = (next(mut s) % 2).to_f32()
+        for k in 1..4 { tele[T_BAND + k] = (next(mut s) % 60).to_f32() - 3.0 }
+        p.track_watch(tele, 0.02)
+        wait_frames(mut p, 1)
+        count_events(mut p, 0)
+        if p.open != TRACKER && i % 20 == 0 {
+            p.track_mode(true)
+            p.open_tracker()
+        }
+    }
+    for i in TK_MODE..DEEP { assert p.deep[i] >= 0.0 && p.deep[i] <= 1.0 }
+}

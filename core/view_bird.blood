@@ -1,0 +1,150 @@
+/// The parrot in the song: a row under the friends that says which of its tapes plays at each place.
+/// A tap goes on to the next tape, and a pull lays the same one along the row.
+namespace drip
+
+const BIRD_Y: f32 = FY0 + 4.0 * FLANE_LOW + 2.0
+const BIRD_H: f32 = FH - 4.0 * FLANE_LOW - 6.0
+
+fn Panel.is_tape(p: Panel, tape: i32) -> bool {
+    if tape < 1 || tape > TAPES { return false }
+    let t = p.tape.keys[tape.to_u64() - 1]
+    t.kind == 0 && t.state != TS_EMPTY && t.state != TS_LOADS
+}
+
+fn Panel.has_tapes(p: Panel) -> bool {
+    for i in 1i32..TAPES + 1 { if p.is_tape(i) { return true } }
+    false
+}
+
+fn Panel.bird_rests(p: Panel) -> bool { p.deep[TK_BIRD] >= 0.5 }
+
+/// Whether the parrot has a tape to sing right where the song is.
+fn Panel.bird_sings(p: Panel) -> bool { p.parrot.able > 0 && p.track_going() && !p.bird_rests() && p.is_tape(place_tape(p.deep, p.tk.place)) }
+
+/// Changes when the row would look different.
+fn Panel.bird_sign(p: Panel) -> i32 {
+    let sign = 0i32
+    for i in 0..4 {
+        let t = p.tape.keys[i]
+        sign = sign.wrapping_mul(7).wrapping_add(if p.is_tape(i.to_i32() + 1) { 1 + t.lanes } else { 0 })
+        for k in 0..6 { sign = sign.wrapping_mul(31).wrapping_add((p.tape.wave[i * 960 + 20 + k * 30] * 99.0).to_i32()) }
+    }
+    sign
+}
+
+/// The next tape after this one, and none after the last.
+fn Panel.tape_after(p: Panel, tape: i32) -> i32 {
+    for i in tape + 1..TAPES + 1 { if p.is_tape(i) { return i } }
+    0
+}
+
+fn Panel.bird_down(mut p: Panel, x: f32) {
+    if x < FX0 - 4.0 {
+        p.track_step()
+        return p.track_set(TK_BIRD, if p.bird_rests() { 0.0 } else { 1.0 })
+    }
+    if !p.has_tapes() {
+        // nothing to sing yet: the first empty key asks for a song
+        for i in 0i32..TAPES { if p.tape.keys[i.to_u64()].state == TS_EMPTY { return p.tape_says(i, TI_OPEN, 1.0) } }
+        return
+    }
+    let i = ((x - FX0) / p.lens().cw).to_i32()
+    if i >= order_len(p.deep) { return }
+    p.track_step()
+    p.tk.blocks.hold = H_BIRD
+    p.tk.blocks.last = -1
+    p.parrot.laid = p.tape_after(place_tape(p.deep, i))
+    p.bird_lay(i)
+}
+
+/// Lays the tape that you hold on every place up to here.
+fn Panel.bird_lay(mut p: Panel, place: i32) {
+    let from = if p.tk.blocks.last < 0 { place } else { p.tk.blocks.last }
+    for i in std.num.min(from, place)..std.num.max(from, place) + 1 { p.tape_put(i, p.parrot.laid) }
+    p.tk.blocks.last = place
+    p.stale = 1
+}
+
+fn bird_spot(l: Lens, place: i32, many: i32) -> Place {
+    let s = tile_spot(l, place, 0)
+    at_spot(s.x, BIRD_Y * l.ay + l.by, (many.to_f32() * l.cw - 5.0) * l.ax, BIRD_H * l.ay)
+}
+
+fn Panel.draw_bird_row(p: Panel, mut fb: [u32], c: Canvas, q: Tints, l: Lens, n: i32, going: bool) {
+    let a = 1.0 - l.ez
+    if !p.has_tapes() {
+        let s = bird_spot(l, 0, n)
+        fill_box(mut fb, c, s.x, s.y, s.w, s.h, 9.0, q.bare, a)
+        let wide = std.f32.max(s.w, 190.0)
+        return text_mid(mut fb, c, "bring the parrot a song", s.x + wide * 0.5, s.y + s.h * 0.5 + 3.4, 9.4, 2.1, q.soft, a)
+    }
+    let tone = tape_tone(p.skin)
+    let round = std.f32.min(9.0, l.cw * 0.22)
+    let rests = p.bird_rests()
+    let i = 0i32
+    while i < n {
+        let tape = place_tape(p.deep, i)
+        if !p.is_tape(tape) {
+            let s = bird_spot(l, i, 1)
+            fill_box(mut fb, c, s.x, s.y, s.w, s.h, round, q.bare, a)
+            fill_circle(mut fb, c, s.x + s.w * 0.5, s.y + s.h * 0.5, 2.2, q.soft, a * 0.4)
+            i += 1
+            continue
+        }
+        // a tape runs on over the places that follow each other
+        let many = 1i32
+        while i + many < n && place_tape(p.deep, i + many) == tape { many += 1 }
+        let s = bird_spot(l, i, many)
+        let here = going && p.tk.place >= i && p.tk.place < i + many
+        let b = a * (if rests { 0.34 } else { 1.0 })
+        let bed = mix(q.card, tone, if here { 0.62 } else { 0.42 })
+        fill_box(mut fb, c, s.x, s.y + 2.0, s.w, s.h, round, q.shadow, b * 0.15)
+        fill_box(mut fb, c, s.x, s.y, s.w, s.h, round, bed, b)
+        let ink = ink_on(bed)
+        let t = p.tape.keys[tape.to_u64() - 1]
+        let lane = 0i32
+        for k in 0i32..t.lanes { if t.off[k.to_u64()] == 0 { lane = k; break } }
+        let wide = s.w - 14.0
+        if wide > 6.0 { p.draw_tape(mut fb, c, tape - 1, lane, s.x + 7.0, s.y + 6.0, wide, s.h - 23.0, std.num.clamp((wide / 5.2).to_i32(), 2, 160), ink, b * 0.85, -1.0) }
+        let name = t.name
+        let size = std.f32.min(8.4, 8.4 * (s.w - 10.0) / std.f32.max(name.width(8.4), 1.0))
+        if size < 5.6 {
+            name = label()
+            name.number(tape)
+            size = 8.4
+        }
+        name.draw(mut fb, c, s.x + 8.0, s.y + s.h - 6.0, size, size * 0.21, ink, b)
+        i += many
+    }
+}
+
+/// The parrot at the head of its row.
+fn Panel.draw_bird_seat(p: Panel, mut fb: [u32], c: Canvas, q: Tints, x: f32, tele: [f32]) {
+    let sings = p.bird_sings()
+    let rests = p.bird_rests()
+    let m = p.parrot_mood(tele)
+    m.phone = 0.0
+    let wing = 0.0f32
+    if sings {
+        let beat = sin_turn(p.tk.row / 8.0)
+        m.hop = beat.abs() * 8.0
+        m.squash = (0.5 - beat.abs()) * 0.3
+        wing = beat.abs()
+    }
+    if rests {
+        m.eyes = 0.0
+        m.sleepy = 1.0
+    }
+    let k = 44.0f32 / 210.0
+    let y = BIRD_Y + BIRD_H - 8.0
+    let r = c.clip(x - 36.0, BIRD_Y - 8.0, 72.0, BIRD_H + 6.0)
+    if r.x1 > r.x0 && r.y1 > r.y0 { draw_parrot(mut fb, r.inset(x - MASCOT_X * k, y - (MASCOT_Y + 52.0) * k, k), m, [wing, wing], 0.0, 0.0) }
+    text_mid(mut fb, c, if rests { "resting" } else { "parrot" }, x, BIRD_Y + BIRD_H + 4.0, 7.6, 1.75, q.soft, 1.0)
+}
+
+/// Whether the song has a tape in it that the parrot sings.
+fn Panel.song_sings(p: Panel) -> bool {
+    if p.parrot.able == 0 || p.bird_rests() { return false }
+    for i in 0i32..order_len(p.deep) { if p.is_tape(place_tape(p.deep, i)) { return true } }
+    false
+}

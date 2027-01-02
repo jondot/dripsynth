@@ -454,3 +454,17 @@ fn Engine.track_tell(e: Engine, mut out: [f32]) {
     out[T_BAND + 12] = e.track.count.to_f32()
     for i in 0..8 { out[T_BAND + 13 + i] = e.track.played[i].to_f32() }
 }
+
+/// Where the song is, for the tapes that follow it: how far into the row, which place comes next, the
+/// row that it starts from, and how many rows are left until then.
+pub fn Engine.song_clock(e: Engine, mut out: [f32]) {
+    if out.len() < 4 { return }
+    let round = choice(e.deep[TK_LOOP], 4)
+    let rows = if e.track.pattern >= 0 { track_rows(e.deep, e.track.pattern) } else { 16 }
+    if round == 2 { rows = std.num.min(rows, e.track.row / 32 * 32 + 32) }
+    let orders = std.num.max(order_len(e.deep), 1)
+    out[0] = std.f64.clamp(e.beat - (e.track.next - 1).to_f64(), 0.0, 1.0).to_f32()
+    out[1] = if round > 0 { e.track.order } else { (e.track.order + 1) % orders }.to_f32()
+    out[2] = if round == 2 { (e.track.row / 32 * 32).to_f32() } else { 0.0 }
+    out[3] = (rows - e.track.row).to_f32()
+}

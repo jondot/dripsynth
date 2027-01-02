@@ -99,9 +99,15 @@ const makeTapes = h => {
 
   // ---- the clock of the band: where its bar was, and when
   let now = { t: 0, phase: 0, bpm: 0, runs: false }, ahead = 0;
+  let song = null, sung = false, until = 0; // where the song is, whether it plays the tapes, and a change that is on its way
   const clock = (tele, t) => {
     if (t < ahead) return; // from before what is already on its way
     now = { t, phase: tele[458], bpm: tele[5], runs: tele[4] > 0.5 && tele[448] > 0.5 };
+    song = null;
+    if (tele[448] < 1.5) return;
+    const [part, next, from, rows] = tele.subarray(-4), row = tele[451] + part;
+    now.phase = row / 16 % 1;
+    if (now.runs && tele[449] >= 0) song = { place: tele[449], bars: row / 16, next, from: from / 16, left: (rows - part) / 16 };
   };
   const barOf = bpm => 240 / bpm;
   const phaseAt = t => { const p = now.phase + (t - now.t) / barOf(now.bpm); return p - Math.floor(p); };
@@ -180,6 +186,73 @@ const makeTapes = h => {
       ahead = when + 0.004;
     }
     show(key);
+  };
+  // ---- in the song: the parrot's row says which tape plays at each place
+  const PAT = 5448, ORDER = 5464, BIRD = 5503, ROW = 5504;
+  const many = () => { let n = 0; while (n < 32 && Math.round(deep[ORDER + n] * 16) > 0) n++; return n; };
+  const barsOf = i => 4 - Math.round(deep[PAT + Math.max(0, Math.round(deep[ORDER + i] * 16) - 1)] * 3);
+  const tapeAt = i => {
+    const k = Math.floor(Math.round(deep[ROW + (i >> 2)] * 624) / 5 ** (i % 4)) % 5 - 1;
+    return deep[BIRD] < 0.5 && keys[k]?.kind === 0 ? k : -1;
+  };
+  const singing = () => { for (let i = many() - 1; i >= 0; i--) if (tapeAt(i) >= 0) return true; return false; };
+  // A tape runs on over the places that follow each other, so where it is depends only on where the song is.
+  const spotAt = (key, place, bars, bpm) => {
+    for (let i = place - 1; i >= 0 && tapeAt(i) === key; i--) bars += barsOf(i);
+    const t = keys[key], [zero, end] = span(t), s = bars * barOf(sync(t) ? t.bpm : bpm);
+    return zero + (s + 1e-6) % (end - zero);
+  };
+  const turnTo = (key, when, place, bars) => {
+    live.forEach((v, k) => { if (v && k !== key) { hush(v, when); live[k] = null; show(k); } });
+    if (key >= 0) roll(key, when, spotAt(key, place, Math.max(0, bars), now.bpm), sync(keys[key]) ? now.bpm / keys[key].bpm : 1);
+    sung = key >= 0;
+  };
+  const sing = t => {
+    if (!song) { if (sung) turnTo(-1, t); until = 0; return; }
+    if (!bus) { ready().catch(() => {}); return; }
+    if (t < until) return;
+    const bar = barOf(now.bpm), edge = now.t + song.left * bar, at = grid(t + 0.05), on = live.findIndex(Boolean);
+    // how far a tape is from where it would be, the short way round
+    const off = (key, place, bars, when) => { const v = live[key], n = v.end - v.zero, d = Math.abs(where(v, when) - spotAt(key, place, bars, now.bpm)) % n; return Math.min(d, n - d); };
+    const over = at >= edge, place = over ? song.next : song.place, bars = over ? song.from + (at - edge) / bar : song.bars + (at - now.t) / bar;
+    const want = tapeAt(place);
+    if (want !== on || (on >= 0 && off(on, place, bars, at) > 0.3)) { turnTo(want, at, place, bars); until = at + 0.05; return; }
+    if (over || edge - t > 0.3) return;
+    const next = tapeAt(song.next);
+    if (next === on && (on < 0 || off(on, song.next, song.from, edge) < 0.15)) return;
+    turnTo(next, grid(edge), song.next, song.from);
+    until = edge + 0.06;
+  };
+  // The tapes along the whole song, for a file of it: two channels, or null where the parrot rests.
+  const along = async () => {
+    if (!singing()) return null;
+    const bpm = 60 + values[35] * 120, n = many(), runs = [];
+    let bar = 0;
+    for (let i = 0; i < n; bar += barsOf(i++)) { const k = tapeAt(i), last = runs.at(-1); if (k >= 0 && k === last?.k && last.to === bar) last.to += barsOf(i); else if (k >= 0) runs.push({ k, from: bar, to: bar + barsOf(i) }); }
+    const o = new OfflineAudioContext(2, Math.ceil(bar * barOf(bpm) * RATE), RATE);
+    for (const { k, from, to } of runs) {
+      const t = keys[k], [zero, end] = span(t), g = o.createGain(), a = from * barOf(bpm), b = to * barOf(bpm);
+      g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(t.loud ** 1.6 * 1.25 * 0.766, a + 0.002);
+      g.gain.setTargetAtTime(0, Math.max(a, b - 0.03), 0.008);
+      g.connect(o.destination);
+      for (const l of t.lanes) if (!l.off) {
+        const s = o.createBufferSource(), d = l.styled ?? l.data, x = o.createBuffer(d.length, d[0].length, RATE);
+        d.forEach((c, i) => x.copyToChannel(c, i));
+        s.buffer = x; s.loop = true; s.loopStart = zero; s.loopEnd = end; s.playbackRate.value = sync(t) ? bpm / t.bpm : 1;
+        s.connect(g); s.start(a, zero); s.stop(b);
+      }
+    }
+    const made = await o.startRendering();
+    return [made.getChannelData(0), made.getChannelData(1)];
+  };
+  // Lays them over a wave file, or makes one of them alone, like the head of the one given.
+  const blend = async (pieces, tape, alone = false) => {
+    const file = new Uint8Array(await new Blob(pieces).arrayBuffer()), x = new Int16Array(file.buffer, 44, (file.length - 44) >> 1), sum = new Float32Array(x.length);
+    let top = 0;
+    for (let i = 0; i < x.length; i++) { sum[i] = (alone ? 0 : x[i] / 32768) + (tape[i & 1][i >> 1] ?? 0); top = Math.max(top, Math.abs(sum[i])); }
+    const by = Math.min(1, 0.98 / top) * 32767;
+    for (let i = 0; i < x.length; i++) x[i] = Math.round(sum[i] * by);
+    return [file];
   };
   const stop = (key, seats = true) => {
     const v = live[key];
@@ -513,7 +586,7 @@ const makeTapes = h => {
   const wrapped = async (song = new Uint8Array(), more = {}) => {
     const parts = [], put = b => { parts.push(b); return b.length; };
     const head = { ...more, song: put(song), on, tapes: keys.map((t, k) => t && {
-      ...Object.fromEntries(NAMES.map(n => [n, t[n]])), plays: !!live[k],
+      ...Object.fromEntries(NAMES.map(n => [n, t[n]])), plays: !!live[k] && !sung,
       lanes: t.lanes.map(l => t.demo ? { what: l.what, off: l.off } : l.from ? { what: l.what, off: l.off, files: l.from.map(([n, b]) => [n, put(b)]) } : { what: l.what, off: l.off, raw: l.data.map(c => put(to16(c))) }),
     }) };
     const text = new TextEncoder().encode(JSON.stringify(head)), top = new Uint8Array(12);
@@ -526,7 +599,7 @@ const makeTapes = h => {
     const all = await wrapped(same(h.song(), blank) ? undefined : h.song() ?? undefined, { values: [...values].map((v, i) => i === 34 ? 0 : v), deep: moved });
     tell('The song, the tapes and your voice, all in one file.');
     share.last = all;
-    await h.deliver((keys.find(Boolean)?.name ?? 'drip').replace(/[^\p{L}\p{N} -]/gu, '') + '.dripall', all);
+    await h.deliver(((singing() && h.songName()) || (keys.find(Boolean)?.name ?? 'drip')).replace(/[^\p{L}\p{N} -]/gu, '') + '.dripall', all);
   };
   const unwrap = data => {
     const n = new DataView(data.buffer, data.byteOffset).getUint32(8, true), head = JSON.parse(new TextDecoder().decode(data.subarray(12, 12 + n)));
@@ -680,6 +753,7 @@ const makeTapes = h => {
     const a = h.audio;
     if (!a) return;
     const t = a.currentTime;
+    sing(t);
     for (let k = 0; k < 4; k++) {
       const v = live[k], tape = keys[k];
       if (!v) continue;
@@ -737,5 +811,5 @@ const makeTapes = h => {
     keeps = true;
     changed(-1);
   };
-  return { hear, teach, turned, said: () => on >= 0 && keys[on]?.kind ? said() : null, clock, tick, take, share, begin, open, get state() { return { keys, live, now, on, rec, share: share.last, top: demo.top }; } };
+  return { hear, teach, turned, said: () => on >= 0 && keys[on]?.kind ? said() : null, clock, tick, take, share, singing, along, blend, begin, open, get state() { return { keys, live, now, song, on, rec, share: share.last, top: demo.top }; } };
 };

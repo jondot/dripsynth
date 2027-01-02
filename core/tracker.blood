@@ -37,6 +37,10 @@ pub const TK_LENGTH: u64 = 5448
 pub const TK_ORDER: u64 = 5464
 /// The pattern that goes round when only one does.
 pub const TK_PAT: u64 = 5496
+/// 1 when the parrot rests, and the tape that it plays at each place: four places in one value, 0 for none.
+pub const TK_BIRD: u64 = 5503
+pub const TK_TAPES: u64 = 5504
+const TAPE_CODES: i32 = 625
 pub const TK_CELL: u64 = 5512
 /// What each of the four lanes plays at each place of the song: 0 goes along with `TK_ORDER`, up to
 /// 16 is a pattern of its own, and 17 is a rest.
@@ -140,6 +144,15 @@ pub fn track_rows(deep: [f32; 13848], pattern: i32) -> i32 {
 /// How many rows a pattern has on paper.
 pub fn written_rows(deep: [f32; 13848], pattern: i32) -> i32 { (4 - choice(deep[TK_LENGTH + pattern.to_u64()], 4)) * 16 }
 
+const FIVES: [i32; 4] = [1, 5, 25, 125]
+
+/// The tape that the parrot plays at a place, from 1, or 0 for none.
+pub fn place_tape(deep: [f32; 13848], place: i32) -> i32 {
+    if place < 0 || place >= 32 { return 0 }
+    let i = place.to_u64()
+    choice(deep[TK_TAPES + i / 4], TAPE_CODES) / FIVES[i % 4] % 5
+}
+
 pub fn order_len(deep: [f32; 13848]) -> i32 {
     for i in 0..TRACK_ORDERS { if choice(deep[TK_ORDER + i], 17) == 0 { return i.to_i32() } }
     TRACK_ORDERS.to_i32()
@@ -188,6 +201,8 @@ pub fn track_choices(id: u64) -> i32 {
     if id >= TK_LENGTH && id < TK_ORDER { return 4 }
     if id >= TK_ORDER && id < TK_PAT { return 17 }
     if id == TK_PAT { return 16 }
+    if id == TK_BIRD { return 2 }
+    if id >= TK_TAPES && id < TK_CELL { return TAPE_CODES }
     0
 }
 

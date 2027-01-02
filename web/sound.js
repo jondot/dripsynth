@@ -17,7 +17,7 @@ class DripSound {
     this.engine = block(w.drip_engine_size());
     this.left = block(4096 * 4);
     this.right = block(4096 * 4);
-    this.tele = block(this.size * 4);
+    this.tele = block(this.size * 4 + 16);
     w.drip_engine_init(this.engine, rate);
   }
   take(all) {
@@ -47,7 +47,8 @@ class DripSound {
   }
   telemetry() {
     this.w.drip_telemetry(this.engine, this.tele, this.size);
-    return new Float32Array(this.w.memory.buffer, this.tele, this.size).slice();
+    this.w.drip_song_clock(this.engine, this.tele + this.size * 4, 4); // the tapes follow the song
+    return new Float32Array(this.w.memory.buffer, this.tele, this.size + 4).slice();
   }
 }
 

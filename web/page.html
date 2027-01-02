@@ -278,7 +278,7 @@ const start = async () => {
     say: said => { if (send) { flush(); send({ say: said }); } },
     put: (id, v) => { if (deep[id] === v) return; deep[id] = v; w.drip_panel_deep(panel, id, v); post(T_DEEP, id, v); flush(); save(); },
     at(t, run) { flush(); hold = t; try { run(); drain(); } finally { hold = 0; } },
-    wish: kind => wish(kind), song: () => giveBytes(F_SONG), takeSong: data => takeSong(data), deliver: (n, d) => deliver(n, d), tellAll: () => { postAll(); deep.forEach((v, i) => { if (v === rests[i]) post(T_DEEP, i, v); }); flush(); save(); }, fileName: () => fileName(F_SONG),
+    wish: kind => wish(kind), song: () => giveBytes(F_SONG), songName: () => fileName(F_SONG).replace(/\.\w+$/, ''), takeSong: data => takeSong(data), deliver: (n, d) => deliver(n, d), tellAll: () => { postAll(); deep.forEach((v, i) => { if (v === rests[i]) post(T_DEEP, i, v); }); flush(); save(); }, fileName: () => fileName(F_SONG),
   });
 
   // ---- files
@@ -349,6 +349,7 @@ const start = async () => {
   };
   const phone = matchMedia('(pointer:coarse)').matches;
   const saveFile = async kind => {
+    if (kind === F_SONG && tapes.singing()) return tapes.share(); // the tapes go along
     const data = giveBytes(kind);
     if (!data) return tell('There is nothing to save yet.');
     const name = fileName(kind);
@@ -420,7 +421,7 @@ const start = async () => {
     worker?.terminate();
     worker = null;
     if (!PARTS[what - 1]) return;
-    const song = Float32Array.from([...values, ...deep]), parts = PARTS[what - 1], said = tapes.said();
+    const song = Float32Array.from([...values, ...deep]), parts = PARTS[what - 1], said = tapes.said(), tape = tapes.along().catch(() => null);
     const names = parts.map(k => fileName(F_WAVE + 1 + k));
     const far = value => { if (mine === turn) w.drip_panel_told(panel, 1, value); };
     const ready = async made => {
@@ -428,6 +429,9 @@ const start = async () => {
       worker?.terminate();
       worker = null;
       try {
+        const sung = await tape;
+        if (sung && made.length === 1) made[0] = await tapes.blend(made[0], sung);
+        else if (sung) { made.push(await tapes.blend(made[0], sung, true)); names.push(fileName(F_WAVE).replace(/\.wav$/, ' parrot.wav')); }
         if (made.length === 1) await deliver(names[0], made[0]);
         else { // four files at once make a browser ask, so the parts travel in one
           const files = [];
@@ -516,7 +520,7 @@ onmessage = ({ data: [bytes, rate, song, parts, said] }) => {
     requestAnimationFrame(frame);
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
-    if (latest) new Float32Array(w.memory.buffer, tele, teleSize).set(latest);
+    if (latest) new Float32Array(w.memory.buffer, tele, teleSize).set(latest.subarray(0, teleSize));
     tapes.tick();
     const t = performance.now();
     const n = w.drip_panel_frame(panel, fb, W * H, back, W * H, W, H, dt, tele, teleSize, rects, 512);

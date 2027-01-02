@@ -270,7 +270,16 @@ pub fn Panel.place_add(mut p: Panel, same: bool) -> i32 {
     if n >= 32 { return -1 }
     p.track_set(TK_ORDER + n.to_u64(), p.deep[TK_ORDER + n.to_u64() - 1])
     for c in 0..CAST { p.part_set(n, c, if same { lane_page(p.deep, n - 1, c) } else { -1 }) }
+    p.tape_put(n, if same { place_tape(p.deep, n - 1) } else { 0 })
     n
+}
+
+/// Gives the parrot a tape for a place, from 1, or 0 for none.
+pub fn Panel.tape_put(mut p: Panel, place: i32, tape: i32) {
+    if place < 0 || place >= 32 { return }
+    let i = place.to_u64()
+    let was = choice(p.deep[TK_TAPES + i / 4], TAPE_CODES)
+    p.track_set(TK_TAPES + i / 4, choice_value(was + (tape - place_tape(p.deep, place)) * FIVES[i % 4], TAPE_CODES))
 }
 
 /// Takes a place out of the song.
@@ -279,6 +288,7 @@ pub fn Panel.place_cut(mut p: Panel, place: i32) {
     if n < 2 || place < 0 || place >= n { return }
     for i in place.to_u64()..n.to_u64() {
         p.track_set(TK_ORDER + i, if i + 1 < n.to_u64() { p.deep[TK_ORDER + i + 1] } else { 0.0 })
+        p.tape_put(i.to_i32(), if i + 1 < n.to_u64() { place_tape(p.deep, i.to_i32() + 1) } else { 0 })
         for c in 0..CAST { p.track_set(TK_LANES + i * CAST + c, if i + 1 < n.to_u64() { p.deep[TK_LANES + (i + 1) * CAST + c] } else { 0.0 }) }
     }
     if p.tk.order >= n - 1 { p.track_visit(n - 2) }

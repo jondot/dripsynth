@@ -41,6 +41,9 @@ pub struct ParrotPage {
     /// How far each bird is out of its egg, and how fast it grows.
     grown: [f32; 5],
     grown_v: [f32; 5],
+    /// In the song: the tape that a pull lays along the row, and what the row showed last.
+    laid: i32,
+    row_seen: i32,
 }
 
 /// Whether the keys play what you said, and the panel is about that.
