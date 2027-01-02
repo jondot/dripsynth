@@ -61,6 +61,7 @@ pub struct Voice {
     code: f32,
     mono: MonoVoice,
     waves: WaveVoice,
+    say: SayVoice,
 }
 
 /// What every voice needs to know for one block.
@@ -221,6 +222,8 @@ fn start_voice(mut v: Voice, note: i32, vel: f32, source: i32, age: u32, from: f
     let own = (v.seed ^ 1540483477u32) | 1u32
     wake_mono(mut v.mono, mut own, v.env, fresh)
     wake_waves(mut v.waves, own, fresh)
+    v.say.fresh = 1
+    v.say.rest = if fresh { 0.0 } else { v.say.last }
     v.tick = TICK
     v.time = 0.0
     v.slide = 1.0
@@ -296,7 +299,7 @@ fn step_op(mut v: Voice, i: u64, op: Op, b: Block) {
 }
 
 /// Adds one block of this voice to `left` and `right`.
-fn render_voice(mut v: Voice, c: Classic, slow: Slow, b: Block, poly: Poly, q: PolyBlock, m: MonoBlock, w: Waves, t: Tables, single: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
+fn render_voice(mut v: Voice, c: Classic, slow: Slow, b: Block, poly: Poly, q: PolyBlock, m: MonoBlock, w: Waves, t: Tables, single: bool, say: Say, deep: [f32; 13848], talks: bool, hiss: f32, mut two: [f32; 32], mut four: [f32; 64], mut left: [f32; 16], mut right: [f32; 16]) {
     v.pitch += (v.target - v.pitch) * b.glide
     let base = v.pitch + b.range
     let vib = if b.late > 0.01 { b.vib * std.f32.clamp((v.time - b.late * 1.4) * 2.5, 0.0, 1.0) } else { b.vib }
@@ -312,6 +315,7 @@ fn render_voice(mut v: Voice, c: Classic, slow: Slow, b: Block, poly: Poly, q: P
     let inc = std.f32.min(440.0 * std.f32.exp2((semis - 69.0) / 12.0) / b.sr, 0.45)
     let loudest = 0.0
 
+    if talks { return render_say(mut v, say, deep, b, semis, mut left, mut right) }
     if single {
         let heard = render_mono(mut v, m, b, semis, hiss, mut four)
         if heard < 0.00004 && (v.held == 0 || v.env_stage >= 1) { v.active = 0 }

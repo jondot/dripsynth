@@ -89,6 +89,7 @@ pub fn groove_choices(id: u64) -> i32 {
     if id == G_REC { return 13 }
     if id >= G_WHAT && id < G_WHAT + 12 { return WHATS }
     if id >= G_VOICE && id < G_VOICE + 12 { return 1025 }
+    if say_id(id) { return say_choices(id) }
     if id < G_OWN { return 2 }
     let at = block_place(id)
     if at == H_BARS { return 4 }
@@ -103,6 +104,7 @@ pub fn groove_choices(id: u64) -> i32 {
 pub fn groove_text(id: u64, v: f32, mut l: Label) {
     let n = groove_choices(id)
     if id == G_MODE { return l.add(if v >= 0.5 { "groove" } else { "solo" }) }
+    if say_id(id) { return say_text(id, v, mut l) }
     if id >= G_ON && id < G_LOUD { return if choice(v, n) == 0 { l.add("off") } else { l.number(choice(v, n)) } }
     if id == G_TUNE {
         let by = choice(v, n) - 12
@@ -114,6 +116,7 @@ pub fn groove_text(id: u64, v: f32, mut l: Label) {
 
 pub fn groove_name(id: u64, mut l: Label) {
     if id == G_MODE { return l.add("groove mode") }
+    if say_id(id) { return l.add(say_name(id)) }
     if id >= G_ON && id < G_LOUD {
         l.add(CREW_NAMES[id - G_ON])
         return l.add(" key")

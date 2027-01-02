@@ -812,7 +812,9 @@ fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_oute
     }
     let sound = e.classic
     let poly = e.poly
-    let single = e.mono.on == 1
+    let talks = e.talks()
+    if talks { poly.on = 0 }
+    let single = e.mono.on == 1 && !talks
     let tune = std.f32.exp2(b.range / 12.0 + b.bend / 12.0)
     // the drive belongs to the fine part, and to both halves of a fade between two rates
     let drives = stage_at(e.fx.order, 0) == DRIVE_STAGE && (times > 1 || split.from != split.to)
@@ -825,7 +827,7 @@ fn Engine.play_at(mut e: Engine, times: u64, outer: Block, slow: Slow, poly_oute
         let l: [f32; 16] = [0.0; 16]
         let r: [f32; 16] = [0.0; 16]
         for i in 0..VOICES {
-            if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, m, e.waves, e.tables, single, hiss, mut two, mut four, mut l, mut r) }
+            if e.voices[i].active == 1 { render_voice(mut e.voices[i], sound, slow, b, poly, q, m, e.waves, e.tables, single, e.say, e.deep, talks, hiss, mut two, mut four, mut l, mut r) }
         }
         if single { e.funnel.run(mono_over(m.chords, b.sr), n, four, mut l, mut r) }
         if poly.on == 1 { e.desk.run(e.live[P_HPF], b.sr, n, two, mut l, mut r) }

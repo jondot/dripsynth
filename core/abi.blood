@@ -16,6 +16,11 @@ pub fn c_note(mut e: Crew, note: i32, velocity: f32) {
     if velocity > 0.0 { e.lead.note_on(note, velocity) } else { e.lead.note_off(note) }
 }
 
+/// Gives the parrot something to say, which the keys play when the deep value 2218 is on. `pitch` is the
+/// note that was spoken, from 0 to 127. No more than 168000 samples are kept.
+@export("drip_say")
+pub fn c_say(mut e: Crew, rate: f32, pitch: f32, loud: f32, data: [f32]) { e.lead.teach(rate, pitch, loud, data) }
+
 @export("drip_all_off")
 pub fn c_all_off(mut e: Crew) { e.lead.all_off() }
 

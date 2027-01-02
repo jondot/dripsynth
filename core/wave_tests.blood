@@ -27,6 +27,9 @@ fn test_hall(mut e: Engine, which: i32) {
         6 => chord_goes_on(mut e)
         7 => harp_rings(mut e)
         8 => chord_mono(mut e)
+        9 => says_it_back(mut e)
+        10 => says_how(mut e)
+        11 => says_with_all(mut e)
         _ => take_from_the_start(mut e)
     }
 }

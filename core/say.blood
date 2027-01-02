@@ -1,0 +1,219 @@
+/// The parrot's own voice: something you said, played by the keys like any other sound. The
+/// arpeggio, the chords, the steps, the filter and the effects all work on it. This is the part
+/// that makes the sound; tape.blood shows it, and the page records it.
+namespace drip
+
+/// Which of the parrot's four sounds plays: 0 for none, and then the sound of the panel does.
+pub const Y_ON: u64 = 2218
+/// How many birds say it at once, less one.
+pub const Y_FLOCK: u64 = 2219
+/// 0 to speak while the key is down, 1 to always finish, 2 to go round and round.
+pub const Y_PLAYS: u64 = 2244
+pub const Y_BACK: u64 = 2245
+/// How the parrot listens: 1 to start right away, also when the band plays, and how long it
+/// listens: as long as you talk, or 1, 2 or 4 bars.
+pub const Y_START: u64 = 2246
+pub const Y_LONG: u64 = 2247
+
+const SAY_MOST: u64 = 168000
+const FLOCK: u64 = 5
+/// Where each bird sits, how much it sings off, in semitones, and how late it is, in seconds.
+const BIRD_PAN: [f32; 5] = [0.0, -0.55, 0.55, -0.9, 0.9]
+const BIRD_OFF: [f32; 5] = [0.0, 0.09, -0.11, -0.19, 0.16]
+const BIRD_LATE: [f32; 5] = [0.0, 0.017, 0.029, 0.046, 0.062]
+
+@repr(C)
+pub struct Say {
+    /// How many samples there are, how many go by in a second, and the note that was spoken.
+    len: u64,
+    rate: f32,
+    pitch: f32,
+    loud: f32,
+    data: [f32; 168000],
+}
+
+/// What a voice that speaks remembers.
+@repr(C)
+@derive(Copy)
+pub struct SayVoice {
+    at: [f64; 5],
+    fresh: i32,
+    /// What came out last, and what is left of it when the voice is taken for another note.
+    last: f32,
+    rest: f32,
+}
+
+fn say_choices(id: u64) -> i32 {
+    match id {
+        Y_ON => 5
+        Y_FLOCK => 5
+        Y_PLAYS => 3
+        Y_LONG => 4
+        _ => 2
+    }
+}
+
+fn say_id(id: u64) -> bool { id == Y_ON || id == Y_FLOCK || (id >= Y_PLAYS && id <= Y_LONG) }
+
+fn say_name(id: u64) -> str {
+    match id {
+        Y_ON => "parrot sound"
+        Y_FLOCK => "parrot birds"
+        Y_PLAYS => "parrot speaks"
+        Y_BACK => "parrot backwards"
+        Y_START => "parrot starts"
+        _ => "parrot listens"
+    }
+}
+
+const SAY_PLAYS: [str; 3] = ["while held", "to the end", "round"]
+const SAY_LONGS: [str; 4] = ["while I talk", "1 bar", "2 bars", "4 bars"]
+
+fn say_text(id: u64, v: f32, mut l: Label) {
+    let k = choice(v, say_choices(id))
+    match id {
+        Y_ON => if k == 0 { l.add("off") } else { l.number(k) }
+        Y_FLOCK => l.number(k + 1)
+        Y_PLAYS => l.add(SAY_PLAYS[k.to_u64()])
+        Y_BACK => l.add(if k == 1 { "on" } else { "off" })
+        Y_START => l.add(if k == 1 { "right away" } else { "with the band" })
+        _ => l.add(SAY_LONGS[k.to_u64()])
+    }
+}
+
+/// Whether the keys play the parrot's sound: 0, or which of the four.
+fn saying(deep: [f32; 13848]) -> i32 { choice(deep[Y_ON], 5) }
+
+/// Whether this engine has something to say.
+fn Engine.talks(e: Engine) -> bool { e.say.len > 0 && e.deep[Y_ON] > 0.1 && !drumming(e.deep) }
+
+/// A voice of one instrument can't go on in the other.
+fn Engine.hush_all(mut e: Engine) {
+    e.all_off()
+    for i in 0..VOICES { e.voices[i].active = 0 }
+}
+
+/// Takes what was said. `pitch` is the note of it, and `rate` how many samples make a second.
+pub fn Engine.teach(mut e: Engine, rate: f32, pitch: f32, loud: f32, data: [f32]) {
+    e.say.len = 0
+    if !std.f32.is_finite(rate) || !std.f32.is_finite(pitch) || !std.f32.is_finite(loud) { return }
+    if e.deep[Y_ON] > 0.1 { e.hush_all() }
+    let n = std.num.min(data.len(), SAY_MOST)
+    if n < 64 { return }
+    for i in 0..n { e.say.data[i] = if std.f32.is_finite(data[i]) { std.f32.clamp(data[i], -1.0, 1.0) } else { 0.0 } }
+    e.say.len = n
+    e.say.rate = std.f32.clamp(rate, 4000.0, 192000.0)
+    e.say.pitch = std.f32.clamp(pitch, 0.0, 127.0)
+    e.say.loud = std.f32.clamp(loud, 0.0, 2.0)
+}
+
+/// The sound at a place between two samples, with soft ends.
+fn say_read(s: Say, at: f64, back: bool) -> f32 {
+    let n = s.len.to_f64()
+    if at < 0.0 || at >= n - 1.0 { return 0.0 }
+    let soft_end = s.rate * 0.004
+    let edge = std.f32.min(std.f32.min(at.to_f32(), (n - 1.0 - at).to_f32()) / soft_end, 1.0)
+    let p = if back { n - 1.0 - at } else { at }
+    let i = std.num.min(p.to_u64(), s.len - 1)
+    let f = (p - i.to_f64()).to_f32()
+    let a = s.data[if i > 0 { i - 1 } else { 0 }]
+    let b = s.data[i]
+    let c = s.data[std.num.min(i + 1, s.len - 1)]
+    let d = s.data[std.num.min(i + 2, s.len - 1)]
+    let c1 = (c - a) * 0.5
+    let c2 = a - b * 2.5 + c * 2.0 - d * 0.5
+    let c3 = (d - a) * 0.5 + (b - c) * 1.5
+    (((c3 * f + c2) * f + c1) * f + b) * edge
+}
+
+/// Adds one block of a voice that speaks.
+fn render_say(mut v: Voice, s: Say, deep: [f32; 13848], b: Block, semis: f32, mut left: [f32; 16], mut right: [f32; 16]) {
+    let birds = (choice(deep[Y_FLOCK], 5) + 1).to_u64()
+    let plays = choice(deep[Y_PLAYS], 3)
+    let back = deep[Y_BACK] >= 0.5
+    if v.say.fresh == 1 {
+        v.say.fresh = 0
+        for i in 0..FLOCK { v.say.at[i] = -(BIRD_LATE[i] * s.rate).to_f64() }
+    }
+    // the envelope moves the filter, and the key alone opens and shuts the beak
+    let st = v.env_stage
+    if st == 0 {
+        v.env += b.dt / b.ea * (1.25 - v.env)
+        if v.env >= 1.0 {
+            v.env = 1.0
+            v.env_stage = 1
+        }
+    } else if st == 1 {
+        v.env = b.es + (v.env - b.es) * std.f32.exp2(FALL * b.dt / b.ed)
+    } else {
+        v.env = v.env * std.f32.exp2(FALL * b.dt / b.er)
+    }
+    let down = v.held == 1 || plays == 1
+    if down { v.gate += (1.0 - v.gate) * std.f32.min(b.dt / (b.ea * 0.25 + 0.0015), 1.0) } else { v.gate = v.gate * std.f32.exp2(FALL * b.dt / std.f32.max(b.er, 0.04)) }
+    let amp_to = v.gate * (0.4 + 0.6 * v.vel) * s.loud
+    let amp_slope = (amp_to - v.amp) / b.n.to_f32()
+
+    let octaves = b.cutoff * 10.2 + 4.0 + b.env * b.flip * v.env * (0.6 + 0.4 * v.vel) + b.wah + (semis - 48.0) / 24.0
+    let hz = std.f32.clamp(18.0 * std.f32.exp2(octaves), 18.0, std.f32.min(b.sr * 0.42, 19000.0))
+    let g_to = std.f32.tan(3.1415927 * hz / b.sr)
+    if v.g == 0.0 { v.g = g_to }
+    let g_slope = (g_to - v.g) / b.n.to_f32()
+    let k = b.reso * 4.0
+    let drive = 1.0 + b.reso * 0.6
+
+    let n = s.len.to_f64()
+    let steps: [f64; 5] = [0.0; 5]
+    let ls: [f32; 5] = [0.0; 5]
+    let rs: [f32; 5] = [0.0; 5]
+    let share = 0.9 / std.f32.sqrt(birds.to_f32())
+    for i in 0..birds {
+        steps[i] = (std.f32.min(std.f32.exp2((semis - s.pitch + BIRD_OFF[i]) / 12.0) * s.rate / b.sr, 64.0)).to_f64()
+        ls[i] = (1.0 - std.f32.max(BIRD_PAN[i], 0.0)) * share
+        rs[i] = (1.0 + std.f32.min(BIRD_PAN[i], 0.0)) * share
+    }
+    for j in 0..b.n {
+        let mid = 0.0
+        let side = 0.0
+        for i in 0..birds {
+            let at = v.say.at[i]
+            let x = say_read(s, at, back)
+            at += steps[i]
+            if plays == 2 && at >= n { at -= n }
+            v.say.at[i] = std.f64.min(at, n)
+            mid += x * (ls[i] + rs[i]) * 0.5
+            side += x * (ls[i] - rs[i]) * 0.5
+        }
+        v.g += g_slope
+        v.amp += amp_slope
+        let h = 1.0 / (1.0 + v.g)
+        let gg = v.g * h
+        let sum = h * (gg * gg * gg * v.s1 + gg * gg * v.s2 + gg * v.s3 + v.s4)
+        let g4 = gg * gg * gg * gg
+        let u = soft((mid * drive * (1.0 + k * 0.45) - k * sum) / (1.0 + k * g4))
+        let a = (u - v.s1) * gg
+        let y1 = a + v.s1
+        v.s1 = y1 + a
+        let c = (y1 - v.s2) * gg
+        let y2 = c + v.s2
+        v.s2 = y2 + c
+        let d = (y2 - v.s3) * gg
+        let y3 = d + v.s3
+        v.s3 = y3 + d
+        let e = (y3 - v.s4) * gg
+        let y4 = e + v.s4
+        v.s4 = y4 + e
+        let out = y4 * v.amp + v.say.rest
+        v.say.rest *= 0.994
+        v.say.last = out
+        // the birds at the sides go through one soft filter of their own
+        v.hp += std.f32.min(gg * 2.0, 1.0) * (side - v.hp)
+        let wide = v.hp * v.amp
+        left[j] += (out + wide) * b.trem
+        right[j] += (out - wide) * b.trem
+    }
+    v.g = g_to
+    v.amp = amp_to
+    let over = plays != 2
+    for i in 0..birds { if v.say.at[i] < n { over = false } }
+    if over || (!down && v.gate < 0.0002) { v.active = 0 }
+}

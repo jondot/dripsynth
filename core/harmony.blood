@@ -278,7 +278,7 @@ fn Chords.init(mut h: Chords) {
 fn Engine.chording(e: Engine) -> bool { e.deep[C_ON] >= 0.5 && !drumming(e.deep) && choice(e.target[P_KIT], KIT_COUNT + 1) == 0 }
 
 /// How the voices share the keys. The chord machine needs them all.
-fn Engine.alone(e: Engine) -> i32 { if e.chording() { 0 } else { choice(e.target[P_MONO], 3) } }
+fn Engine.alone(e: Engine) -> i32 { if e.chording() || (e.mono.on == 1 && e.talks()) { 0 } else { choice(e.target[P_MONO], 3) } }
 
 /// Whether the chord goes on without the finger.
 fn Engine.chord_stays(e: Engine) -> bool { e.target[P_PLAY] >= 0.5 && !grooving(e.deep) }

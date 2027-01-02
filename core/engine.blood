@@ -66,6 +66,7 @@ pub struct Engine {
     band: Players,
     chords: Chords,
     track: Tracker,
+    say: Say,
 }
 
 /// Gets a zeroed engine ready to play.
@@ -120,7 +121,7 @@ fn Engine.start(mut e: Engine, note: i32, vel: f32, source: i32) {
     if note < 0 || note > 127 { return }
     if source == LIVE { e.note_down(note, vel) }
     let kit = choice(e.target[P_KIT], KIT_COUNT + 1)
-    if kit > 0 {
+    if kit > 0 && !e.talks() {
         e.motion_key(note, vel, true)
         return e.strike(kit, note, vel)
     }
