@@ -139,6 +139,7 @@ pub struct Panel {
     pads: DrumPage,
     /// And the mono voice.
     solo: MonoPage,
+    parrot: ParrotPage,
     /// And the chord machine.
     harp: HarpPage,
     /// And the groove box.
@@ -331,7 +332,9 @@ fn Panel.handle(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: i32) 
         }
     }
     if drumming(p.deep) { return p.drum_pointer(kind, delta, fine == 1) }
+    if p.parrot.held > 0 && p.parrot_pointer(kind, x, y) { return }
     if p.groove_pointer(kind, x, y, delta) { return }
+    if p.parrot_pointer(kind, x, y) { return }
     if p.held < 0 || kind == DOWN || kind == DOUBLE { p.hot = p.thing_at(x, y) }
     if kind == DOWN || kind == DOUBLE {
         if p.held >= 0 { p.let_go() }
@@ -405,6 +408,10 @@ fn Panel.press_down(mut p: Panel, double: bool) {
             p.load(p.beside(now, w.index))
         }
         .Poke => {
+            if p.parroting() {
+                p.tape.bird.squash_v += 14.0
+                p.tape_says(if p.tape.rec > 0 { p.tape.rec - 1 } else { p.talker() }, if p.tape.rec > 0 { TI_DONE } else { TE_SEEK }, -1.0)
+            }
             p.poked_at = p.time
             p.squash_v += 16.0
             p.lean_v += if p.x > MASCOT_X { -260.0 } else { 260.0 }
@@ -659,7 +666,8 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
         // a long name is a little smaller, so that it stops before the arrows
         let size = std.f32.min(13.0, 13.0 * (520.0 - 41.0 - x) / std.f32.max(name.width(13.0), 1.0))
         name.draw(mut fb, c, x, 97.0, size, 0.6 + size * 0.19, col, a)
-        if !c.groove { draw_scope(mut fb, c, tele, p.shown[W_MORPH], if !c.chords { a } else if tele[T_CHORD + 1] > 0.5 { a * 0.16 } else { 0.0 }) }
+        if c.parrot && !c.groove { p.draw_saying(mut fb, c, a) }
+        if !c.groove && !c.parrot { draw_scope(mut fb, c, tele, p.shown[W_MORPH], if !c.chords { a } else if tele[T_CHORD + 1] > 0.5 { a * 0.16 } else { 0.0 }) }
         if !c.groove && c.chords { p.draw_chord_name(mut fb, c, tele, a) }
     }
     if resting > 0.01 {
@@ -710,7 +718,10 @@ fn Panel.draw_screen(p: Panel, mut fb: [u32], full: Canvas, tele: [f32]) {
     l.draw(mut fb, c, VIEW_R - l.width(7.0), 266.0, 7.0, 1.7, z.soft, 0.9)
 
     evening_air(mut fb, c, p.time)
-    if c.chords { draw_octopus(mut fb, c, p.mood(tele), p.harp.arms) } else if solo { draw_whale(mut fb, c, p.mood(tele), p.solo.spout, tele[428], p.solo.tail) } else { draw_mascot(mut fb, c, p.mood(tele)) }
+    if c.chords { draw_octopus(mut fb, c, p.mood(tele), p.harp.arms) } else if c.parrot {
+        let b = p.tape.bird
+        draw_parrot(mut fb, c, p.parrot_mood(tele), [b.limbs[0], b.limbs[1]], p.tape.listen, p.tape.lost)
+    } else if solo { draw_whale(mut fb, c, p.mood(tele), p.solo.spout, tele[428], p.solo.tail) } else { draw_mascot(mut fb, c, p.mood(tele)) }
     for i in 0..20 {
         let m = p.motes[i]
         if m.life > 0.0 {
@@ -737,6 +748,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     let solo = soloing(p)
     c.solo = solo
     c.chords = p.chording()
+    c.parrot = p.parroting()
     c.four = layering(p)
     c.groove = p.banding()
     c.track = tracking(p.deep)
@@ -841,6 +853,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
         draw_widget(mut fb, c, i, k)
     }
 
+    if c.parrot { count = p.parrot_frame(mut fb, back, c, fresh, step, tele, mut rects, count) }
     if c.chords && p.open == 0 {
         let (bits, root) = p.harp_notes(tele)
         if fresh || p.strings_move(bits, root) || p.harp.still == 0 {

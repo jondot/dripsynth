@@ -59,7 +59,7 @@ fn dx_case(mut fb: [u32], c: Canvas) {
     // printed frames: a coloured bar with a word on it
     dx_frame(mut fb, c, 64.0, 474.0, z.deep, either(c, "glass", "oscillators"))
     dx_frame(mut fb, c, 548.0, 588.0, z.warm, either(c, "velvet", "mixer"))
-    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 318.0, 5.4, 1.2, z.ink, 1.0) }
+    if !c.solo && !c.chords && !c.parrot { text_end(mut fb, c, "voices", 276.0, 318.0, 5.4, 1.2, z.ink, 1.0) }
     solo_words(mut fb, c, z.light, 1.0, z.ink, 318.0)
     if c.solo {
         fill_box(mut fb, c, 1058.0, 114.0, 58.0, 18.0, 0.0, FOIL, 1.0)

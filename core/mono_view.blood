@@ -139,6 +139,8 @@ fn release_words(mut fb: [u32], c: Canvas, w: Widget, on: bool, down: f32, ink: 
 fn either(c: Canvas, synth: str, mono: str) -> str {
     if c.chords && (synth == "glass" || synth == "glass voices") { return "chord" }
     if c.chords && synth == "glass operators" { return "strum + key" }
+    if c.parrot && (synth == "glass" || synth == "glass voices") { return "parrot" }
+    if c.parrot && synth == "glass operators" { return "listens + speaks" }
     if c.solo { mono.clone() } else { synth.clone() }
 }
 

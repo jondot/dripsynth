@@ -399,7 +399,7 @@ fn mod_case(mut fb: [u32], c: Canvas) {
 
     mod_box(mut fb, c, 74.0, 314.0, 8.0, 8.0, VGA_CYAN, 1.0)
     text(mut fb, c, either(c, "glass", "oscillators"), 90.0, 321.8, 7.6, 1.5, CREAM, 1.0)
-    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 321.8, 5.4, 1.1, z.soft, 1.0) }
+    if !c.solo && !c.chords && !c.parrot { text_end(mut fb, c, "voices", 276.0, 321.8, 5.4, 1.1, z.soft, 1.0) }
     mod_box(mut fb, c, 558.0, 314.0, 8.0, 8.0, VGA_PINK, 1.0)
     text(mut fb, c, either(c, "velvet", "mixer"), 574.0, 321.8, 7.6, 1.5, CREAM, 1.0)
     text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 321.8, 5.4, 1.1, z.soft, 1.0)

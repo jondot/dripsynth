@@ -180,7 +180,7 @@ fn anime_case(mut fb: [u32], c: Canvas) {
     ink_box(mut fb, c, 546.0, 304.0, 592.0, 168.0, 18.0, z.deep, 5.0, 2.2)
     fill_spark(mut fb, c, 86.0, 322.0, 7.4, z.hot, 1.0)
     text(mut fb, c, either(c, "glass", "oscillators"), 97.0, 326.0, 7.6, 1.8, INK, 1.0)
-    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.2, z.deep, 1.0) }
+    if !c.solo && !c.chords && !c.parrot { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.2, z.deep, 1.0) }
     fill_spark(mut fb, c, 568.0, 322.0, 7.4, z.warm, 1.0)
     text(mut fb, c, either(c, "velvet", "mixer"), 579.0, 326.0, 7.6, 1.8, WHITE, 1.0)
     text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 326.0, 5.4, 1.2, z.soft, 1.0)

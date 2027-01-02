@@ -15,7 +15,7 @@ pub const Y_BACK: u64 = 2245
 pub const Y_START: u64 = 2246
 pub const Y_LONG: u64 = 2247
 
-const SAY_MOST: u64 = 168000
+const SAY_MOST: u64 = 480000
 const FLOCK: u64 = 5
 /// Where each bird sits, how much it sings off, in semitones, and how late it is, in seconds.
 const BIRD_PAN: [f32; 5] = [0.0, -0.55, 0.55, -0.9, 0.9]
@@ -29,7 +29,7 @@ pub struct Say {
     rate: f32,
     pitch: f32,
     loud: f32,
-    data: [f32; 168000],
+    data: [f32; 480000],
 }
 
 /// What a voice that speaks remembers.

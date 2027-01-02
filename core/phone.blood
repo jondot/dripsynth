@@ -33,7 +33,7 @@ pub fn Panel.pointer(mut p: Panel, kind: i32, x: f32, y: f32, delta: f32, fine: 
         let e = p.queue[(from.wrapping_add(i.to_u32()) % QUEUE).to_u64()]
         // another sound, the play button and the switch to another face are no fine-tuning
         if e.kind == EV_PARAM { if e.id == P_PRESET.to_i32() || e.id == P_PLAY.to_i32() { return } }
-        if e.kind == EV_DEEP { if e.id == B_MODE.to_i32() || e.id == (D_MONO + X_ON).to_i32() || e.id >= D_GROOVE.to_i32() { return } }
+        if e.kind == EV_DEEP { if e.id == B_MODE.to_i32() || e.id == (D_MONO + X_ON).to_i32() || (e.id >= D_GROOVE.to_i32() && !(say_id(e.id.to_u64()) && e.id != Y_ON.to_i32())) { return } }
         if e.kind == EV_PARAM || e.kind == EV_DEEP { value = e.value }
     }
     if value < 0.0 { return }

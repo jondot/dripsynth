@@ -138,7 +138,7 @@ fn gold_case(mut fb: [u32], c: Canvas) {
 
     fill_circle(mut fb, c, 82.0, 322.0, 4.0, z.hot, 1.0)
     text(mut fb, c, either(c, "glass", "oscillators"), 92.0, 326.0, 7.6, 1.5, PALE_GOLD, 1.0)
-    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, PALE_GOLD, 0.7) }
+    if !c.solo && !c.chords && !c.parrot { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, PALE_GOLD, 0.7) }
     fill_circle(mut fb, c, 568.0, 322.0, 4.0, z.warm, 1.0)
     text(mut fb, c, either(c, "velvet", "mixer"), 578.0, 326.0, 7.6, 1.5, PALE_GOLD, 1.0)
     text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 326.0, 5.4, 1.1, PALE_GOLD, 0.9)

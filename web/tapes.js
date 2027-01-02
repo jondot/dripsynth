@@ -3,7 +3,7 @@
 const makeTapes = h => {
   const { w, panel, block, values, deep, tell } = h;
   const STATE = 0, KIND = 1, LANES = 2, AT = 3, BPM = 4, SURE = 5, LOUD = 6, STYLE = 7, BARS = 8, SECONDS = 9, FROM = 10, TO = 11, NOTE = 12, SAID = 13, WHAT = 20, OFF = 30;
-  const REC = 40, REC_TIME = 41, REC_WAIT = 42, REC_BARS = 43, REC_LEVEL = 44, MOUTH = 45, TAPS = 46, CLOCK = 47, TEMPO = 48, TUNE = 49, OPEN = 50, SEATS = 51;
+  const REC = 40, REC_TIME = 41, REC_WAIT = 42, REC_BARS = 43, REC_LEVEL = 44, MOUTH = 45, TAPS = 46, CLOCK = 47, TEMPO = 48, TUNE = 49, OPEN = 50, SEATS = 51, ABLE = 52;
   const EMPTY = 0, FULL = 1, PLAYS = 2, WAITS = 3, LOADS = 4, VOICE = 0, BEAT = 1, BASS = 2, MUSIC = 3, SONG = 4;
   const RATE = 48000, SHORT = 3.5, LONGEST = 90, G_MODE = 2208, G_ON = 2209, SAYS = 2218, STARTS = 2246, LISTENS = 2247;
   const keys = [null, null, null, null], live = [null, null, null, null];
@@ -313,9 +313,9 @@ const makeTapes = h => {
     rec.from = waits ? nextBar(h.audio.currentTime + 0.45) : rec.band ? h.audio.currentTime : 0;
     rec.all = []; set(0, REC_BARS, rec.band ? 0.01 : 0);
   };
-  const record = async (key, hand, keysToo) => { // for the keys, or for the band
+  const record = async (key, hand, keysToo, page) => { // for the keys, or for the band
     if (rec) return;
-    const mine = rec = { key, hand, keys: keysToo, all: [], live: 0, band: false, from: 0 };
+    const mine = rec = { key, hand, keys: keysToo, page, all: [], live: 0, band: false, from: 0 };
     try {
       const stream = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: now.runs, noiseSuppression: false, autoGainControl: true } });
       await ready();
@@ -371,7 +371,8 @@ const makeTapes = h => {
     for (const v of x) top = Math.max(top, Math.abs(v));
     if (x.length < RATE * 0.12 || top < 0.006) return tell('The parrot heard nothing. Come a little closer and try again.');
     const short = x.length < RATE * (SHORT + 0.01);
-    if (bars && !(r.keys && short)) {
+    if (r.page && x.length <= RATE * 10) { const was = keys[r.key]; asSound(r.key, x, { name: was?.said ? was.name : word(r.key), said: true, style: was?.kind ? was.style : 0 }); repeat(r.key); }
+    else if (bars && !(r.keys && short)) {
       for (let i = 0; i < 480; i++) { x[i] *= i / 480; x[x.length - 1 - i] *= i / 480; }
       fill(r.key, { lanes: [{ what: VOICE, data: scale([x], even([x])) }], name: word(r.key), said: true, bpm: r.bpm, first: 0, sure: true });
       play(r.key, { seam: true });
@@ -608,7 +609,7 @@ const makeTapes = h => {
       down = { key, t: performance.now() };
       if (rec) { if (rec.key === key) finish(); return; }
       if (busy.has(key)) return;
-      if (!t) return void record(key, true, value > 0.5);
+      if (!t) return void record(key, true, value > 0.5, value > 1.5);
       if (t.kind) { ready(); wear(on === key ? -1 : key); } else if (live[key]) stop(key); else play(key);
       return;
     }
@@ -618,6 +619,7 @@ const makeTapes = h => {
       if (rec.live && h.audio.currentTime - rec.live > 0.4) finish(true); else rec.hand = false;
       return;
     }
+    if (what === 40 && value > 2.5) return void record(key, true, true, true);
     if (what === 40) return void record(key, false, value > 1.5);
     if (what === 44) return void finish();
     if (what === 45) { if (rec?.live) { rec.live = h.audio.currentTime; line(); set(0, REC, 0); set(0, REC_TIME, 0); set(0, REC, rec.key + 1); } return; }
@@ -719,6 +721,7 @@ const makeTapes = h => {
   let blank = null;
   const same = (a, b) => a?.length === b?.length && a.every((v, i) => v === b[i]);
   const begin = async () => {
+    set(0, ABLE, 1);
     blank = h.song();
     on = Math.round(deep[SAYS] * 4) - 1;
     for (const k of [0, 1, 2, 3]) busy.add(k);

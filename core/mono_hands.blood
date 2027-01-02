@@ -9,7 +9,7 @@ pub struct MonoPage {
     bend: f32,
     told: f32,
     /// The sound that played last with glass and velvet, with the mono voice, and with chords, plus one.
-    last: [i32; 4],
+    last: [i32; 5],
     /// How high the whale blows, and its tail.
     spout: f32,
     tail: f32,
@@ -20,9 +20,10 @@ const FACE_SYNTH: i32 = 0
 const FACE_MONO: i32 = 1
 const FACE_DRUMS: i32 = 2
 const FACE_CHORDS: i32 = 3
+const FACE_PARROT: i32 = 4
 
-/// Which of its four faces the panel shows.
-fn Panel.face(p: Panel) -> i32 { if drumming(p.deep) { FACE_DRUMS } else if p.chording() { FACE_CHORDS } else if p.deep[D_MONO + X_ON] >= 0.5 { FACE_MONO } else { FACE_SYNTH } }
+/// Which of its five faces the panel shows.
+fn Panel.face(p: Panel) -> i32 { if drumming(p.deep) { FACE_DRUMS } else if p.chording() { FACE_CHORDS } else if p.talker() >= 0 { FACE_PARROT } else if p.deep[D_MONO + X_ON] >= 0.5 { FACE_MONO } else { FACE_SYNTH } }
 
 /// Turns to another face. The synthesizer and the mono voice each come back with the sound they had.
 fn Panel.turn_to(mut p: Panel, face: i32) {
@@ -30,9 +31,10 @@ fn Panel.turn_to(mut p: Panel, face: i32) {
     if face == FACE_DRUMS { return p.put(B_MODE, 1.0) }
     p.put(B_MODE, 0.0)
     p.put(C_ON, if face == FACE_CHORDS { 1.0 } else { 0.0 })
+    p.put(Y_ON, if face == FACE_PARROT { choice_value(p.first_say() + 1, 5) } else { 0.0 })
     let to = p.solo.last[face.to_u64()] - 1
-    // any sound can play chords
-    if face == FACE_CHORDS { if to < 0 || (to >= OWN_FIRST && !p.has_sound(to)) { return } else { return p.load(to) } }
+    // any sound can play chords, and shape what the parrot says
+    if face == FACE_CHORDS || face == FACE_PARROT { if to < 0 || (to >= OWN_FIRST && !p.has_sound(to)) { return } else { return p.load(to) } }
     if p.face() == face && to < 0 { return }
     if to < 0 || (to >= OWN_FIRST && !p.has_sound(to)) { to = if face == FACE_MONO { MONO_FIRST } else { 0 } }
     p.load(to)

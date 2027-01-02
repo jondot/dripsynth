@@ -169,7 +169,7 @@ fn washi_case(mut fb: [u32], c: Canvas) {
 
     fill_circle(mut fb, c, 82.0, 322.0, 4.4, z.hot, 1.0)
     text(mut fb, c, either(c, "glass", "oscillators"), 92.0, 326.0, 7.6, 1.5, z.ink, 1.0)
-    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, z.ink, 0.6) }
+    if !c.solo && !c.chords && !c.parrot { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, z.ink, 0.6) }
     fill_circle(mut fb, c, 568.0, 322.0, 4.4, GOLD, 1.0)
     text(mut fb, c, either(c, "velvet", "mixer"), 578.0, 326.0, 7.6, 1.5, z.light, 1.0)
     text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 326.0, 5.4, 1.1, z.light, 0.9)

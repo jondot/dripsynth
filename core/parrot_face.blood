@@ -1,0 +1,441 @@
+/// The parrot's own page on the case: four keys for what you said, how it listens and how it speaks,
+/// and the flock that says it with it.
+namespace drip
+
+// what can be pressed, from 1
+const PF_KEY: i32 = 1
+const PF_WAVE: i32 = 5
+const PF_AGAIN: i32 = 6
+const PF_SHARE: i32 = 7
+const PF_START: i32 = 8
+const PF_LONG: i32 = 10
+const PF_PLAYS: i32 = 14
+const PF_STYLE: i32 = 17
+const PF_BACK: i32 = 21
+const PF_BIRD: i32 = 22
+const PF_COUNT: i32 = 27
+
+const PF_TOP: f32 = 332.0
+const PF_ROW1: f32 = 401.0
+const PF_ROW2: f32 = 431.0
+const PF_TALL: f32 = 24.0
+
+const START_WORDS: [str; 2] = ["with the band", "right away"]
+const LONG_WORDS: [str; 4] = ["while i talk", "1 bar", "2 bars", "4 bars"]
+const PLAYS_WORDS: [str; 3] = ["while held", "to the end", "round"]
+
+/// How the parrot's page moves.
+@repr(C)
+pub struct ParrotPage {
+    /// 1 where there is a microphone and somebody to ask for it.
+    able: i32,
+    held: i32,
+    hot: i32,
+    /// Which end of the sound is held: 1 the start, 2 the end.
+    grip: i32,
+    /// The key that spoke last, from 1.
+    last: i32,
+    seen: u32,
+    press: [f32; 28],
+    hover: [f32; 28],
+    /// How far each bird is out of its egg, and how fast it grows.
+    grown: [f32; 5],
+    grown_v: [f32; 5],
+}
+
+/// Whether the keys play what you said, and the panel is about that.
+fn Panel.parroting(p: Panel) -> bool { p.face() == FACE_PARROT }
+
+/// The key whose sound the keys play, from 0, or -1.
+fn Panel.talker(p: Panel) -> i32 { choice(p.deep[Y_ON], 5) - 1 }
+
+fn Panel.is_say(p: Panel, key: i32) -> bool { key >= 0 && key < 4 && p.tape.keys[key.to_u64()].state > TS_EMPTY && p.tape.keys[key.to_u64()].kind == 1 }
+
+/// The key to begin with: the one that spoke last, or the first with a sound, or the first that is free.
+fn Panel.first_say(p: Panel) -> i32 {
+    if p.is_say(p.parrot.last - 1) { return p.parrot.last - 1 }
+    for i in 0i32..4 { if p.is_say(i) { return i } }
+    for i in 0i32..4 { if p.tape.keys[i.to_u64()].state == TS_EMPTY { return i } }
+    0
+}
+
+/// The strip above the knobs, where the flock sits.
+fn perch(look: i32) -> Place {
+    let w = widget(W_MORPH, look, false, false)
+    at_spot(w.x, w.y, w.w, w.h)
+}
+
+fn say_spot(i: i32, look: i32) -> Place {
+    if i >= PF_KEY && i < PF_KEY + 4 { return at_spot(82.0 + (i - PF_KEY).to_f32() * 48.0, PF_TOP, 44.0, 51.0) }
+    if i == PF_WAVE { return at_spot(280.0, PF_TOP, 198.0, 51.0) }
+    if i == PF_AGAIN { return at_spot(484.0, PF_TOP, 36.0, 51.0) }
+    if i == PF_SHARE { return at_spot(462.0, 385.0, 60.0, 15.0) }
+    if i >= PF_START && i < PF_START + 2 { return at_spot(82.0 + (i - PF_START).to_f32() * 98.0, PF_ROW1, 98.0, PF_TALL) }
+    if i == PF_LONG { return at_spot(82.0, PF_ROW2, 64.0, PF_TALL) }
+    if i > PF_LONG && i < PF_LONG + 4 { return at_spot(146.0 + (i - PF_LONG - 1).to_f32() * 44.0, PF_ROW2, 44.0, PF_TALL) }
+    if i >= PF_PLAYS && i < PF_PLAYS + 3 { return at_spot(292.0 + (i - PF_PLAYS).to_f32() * 76.0, PF_ROW1, 76.0, PF_TALL) }
+    if i >= PF_STYLE && i < PF_STYLE + 4 { return at_spot(292.0 + (i - PF_STYLE).to_f32() * 38.0, PF_ROW2, 38.0, PF_TALL) }
+    if i == PF_BACK { return at_spot(450.0, PF_ROW2, 70.0, PF_TALL) }
+    let s = perch(look)
+    let wide = s.w / 5.0
+    at_spot(s.x + (i - PF_BIRD).to_f32() * wide, s.y, wide, s.h)
+}
+
+/// The patterns of the groove box lie over the keys, but not over the flock.
+fn Panel.under_patterns(p: Panel) -> bool { p.banding() && (p.band.sheet > 0 || p.tape.sheet > 0) }
+
+fn Panel.say_at(p: Panel, x: f32, y: f32) -> i32 {
+    for i in 1i32..PF_COUNT {
+        if i < PF_BIRD && p.under_patterns() { continue }
+        if say_spot(i, p.skin).has(x, y) { return i }
+    }
+    0
+}
+
+fn Panel.say_along(p: Panel, x: f32) -> f32 {
+    let w = say_spot(PF_WAVE, p.skin)
+    unit((x - w.x - 9.0) / (w.w - 18.0))
+}
+
+/// Plays a key of the parrot's: a sound comes onto the keys, a song comes in with the band.
+fn Panel.say_key(mut p: Panel, key: i32) {
+    let t = p.tape.keys[key.to_u64()]
+    if t.state == TS_LOADS { return }
+    if t.state == TS_EMPTY { return p.tape_says(key, TE_DOWN, 2.0) }
+    if t.kind == 0 {
+        p.groove_mode(true)
+        return p.tape_says(key, TE_DOWN, 0.0)
+    }
+    p.put(Y_ON, choice_value(key + 1, 5))
+    p.tape_says(key, TE_SEEK, -1.0)
+}
+
+/// True once something was used up here.
+fn Panel.parrot_pointer(mut p: Panel, kind: i32, x: f32, y: f32) -> bool {
+    if p.open > 0 || p.held >= 0 || !p.parroting() { return false }
+    let key = p.talker()
+    if kind == UP && p.parrot.held > 0 {
+        let was = p.parrot.held
+        p.parrot.held = 0
+        if was < PF_WAVE || was == PF_AGAIN { p.tape_says(if was == PF_AGAIN { key } else { was - PF_KEY }, TE_UP, 0.0) }
+        // letting go hears what was cut
+        if p.parrot.grip > 0 { p.tape_says(key, TE_SEEK, -1.0) }
+        p.parrot.grip = 0
+        return true
+    }
+    if kind == MOVE && p.parrot.grip > 0 {
+        p.tape_says(key, if p.parrot.grip == 1 { TE_FROM } else { TE_TO }, p.say_along(x))
+        return true
+    }
+    let at = p.say_at(x, y)
+    if p.parrot.held == 0 { p.parrot.hot = at }
+    if at == 0 { return p.parrot.held > 0 }
+    p.hot = -1
+    p.band.hot = -1
+    if kind != DOWN && kind != DOUBLE { return true }
+    p.parrot.held = at
+    p.awake_at = p.time
+    // whatever is pressed while it listens, it has heard enough
+    if p.tape.rec > 0 && at < PF_START {
+        p.parrot.held = PF_SHARE
+        p.tape_says(p.tape.rec - 1, TI_DONE, 0.0)
+        return true
+    }
+    if at < PF_WAVE { p.say_key(at - PF_KEY) } else if at == PF_WAVE {
+        if !p.is_say(key) { return true }
+        let t = p.tape.keys[key.to_u64()]
+        let along = p.say_along(x)
+        p.parrot.grip = if (along - t.from).abs() < (along - t.to).abs() { 1 } else { 2 }
+        p.tape_says(key, if p.parrot.grip == 1 { TE_FROM } else { TE_TO }, along)
+    } else if at == PF_AGAIN {
+        p.tape_says(key, TI_SAY, 3.0)
+    } else if at == PF_SHARE {
+        if p.is_say(key) { p.tape_says(key, TI_SHARE, 1.0) }
+    } else if at < PF_LONG { p.put(Y_START, choice_value(at - PF_START, 2)) } else if at < PF_PLAYS { p.put(Y_LONG, choice_value(at - PF_LONG, 4)) } else if at < PF_STYLE {
+        p.put(Y_PLAYS, choice_value(at - PF_PLAYS, 3))
+    } else if at < PF_BACK {
+        if p.is_say(key) {
+            p.tape_says(key, 30 + at - PF_STYLE, 1.0)
+            p.tape_says(key, TE_SEEK, -1.0)
+        }
+    } else if at == PF_BACK { p.put(Y_BACK, 1.0 - p.deep[Y_BACK]) } else {
+        p.put(Y_FLOCK, choice_value(at - PF_BIRD, 5))
+        p.tape.bird.squash_v += 8.0
+    }
+    true
+}
+
+// ---- how it looks
+
+/// Square letters are wide, so they say it shorter.
+fn say_word(look: i32, first: i32, i: i32) -> str {
+    let k = i.to_u64()
+    if look == MOD {
+        if first == PF_START { return if i == 0 { "band in" } else { "right now" } }
+        if first == PF_PLAYS { return if i == 0 { "held" } else if i == 1 { "all of it" } else { "round" } }
+        return if i == 0 { "talk" } else if i == 1 { "1 bar" } else if i == 2 { "2 bar" } else { "4 bar" }
+    }
+    if first == PF_START { START_WORDS[k] } else if first == PF_LONG { LONG_WORDS[k] } else { PLAYS_WORDS[k] }
+}
+
+/// What is written on the left part of the case.
+fn left_ink(look: i32) -> Rgb {
+    match look {
+        PLASTIC => skin(look).panel.ink
+        DRIP => rgb(176.0, 30.0, 30.0)
+        WASHI => skin(look).panel.ink
+        ANIME => INK
+        WALNUT => suit(look).board_ink
+        GILT => PALE_GOLD
+        MOD => CREAM
+        _ => skin(look).panel.light
+    }
+}
+
+/// A row of choices in one bed, the chosen one raised.
+fn Panel.draw_say_row(p: Panel, mut fb: [u32], c: Canvas, first: i32, n: i32, on: i32) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let a = say_spot(first, c.skin)
+    let b = say_spot(first + n - 1, c.skin)
+    sunk(mut fb, c, a.x, a.y, b.x + b.w - a.x, a.h, 7.0, z.bed, dark)
+    for i in 0i32..n {
+        let k = (first + i).to_u64()
+        let s = say_spot(first + i, c.skin)
+        let chosen = i == on
+        let ink = if chosen { z.key_ink } else { mix(ink_on(z.bed), z.bed, 0.36 - p.parrot.hover[k] * 0.3) }
+        let y = p.parrot.press[k] * 1.0
+        if chosen {
+            fill_box(mut fb, c, s.x + 2.0, s.y + 3.2, s.w - 4.0, s.h - 4.6, 5.6, dark, 0.3)
+            fill_box(mut fb, c, s.x + 2.0, s.y + 2.0 + y, s.w - 4.0, s.h - 4.6, 5.6, shade(z.key, p.parrot.hover[k] * 0.1, dark), 1.0)
+        }
+        if first == PF_STYLE {
+            let face = if chosen { z.key } else { z.bed }
+            style_mark(mut fb, c.inset(s.x + s.w * 0.5, s.y + 12.6 + y, 0.62), i, 0.0, 0.0, if chosen { accent(c.skin) } else { ink }, face)
+            continue
+        }
+        let l = words(say_word(c.skin, first, i))
+        let size = std.f32.min(5.9, 5.9 * (s.w - 6.5) / l.width(5.9))
+        l.draw(mut fb, c, s.x + (s.w - l.width(size)) * 0.5, s.y + 14.0 + y, size, size * 0.21, ink, 1.0)
+    }
+}
+
+/// The sound on the keys, between its two ends.
+fn Panel.draw_say_wave(p: Panel, mut fb: [u32], c: Canvas) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let s = say_spot(PF_WAVE, c.skin)
+    let hot = accent(c.skin)
+    let tone = tape_tone(c.skin)
+    let soft = mix(ink_on(z.bed), z.bed, 0.4)
+    let mid = s.y + s.h * 0.5
+    sunk(mut fb, c, s.x, s.y, s.w, s.h, 8.0, z.bed, dark)
+    if p.tape.rec > 0 {
+        if p.tape.rec_wait > 0 {
+            let l = label()
+            l.number(p.tape.rec_wait)
+            return l.draw(mut fb, c, s.x + (s.w - l.width(20.0)) * 0.5, mid + 9.0, 20.0, 4.2, hot, 1.0)
+        }
+        let n = 34i32
+        let dx = (s.w - 18.0) / n.to_f32()
+        for i in 0i32..n {
+            let at = p.tape.rec_n - n + i
+            let v = if at >= 0 { p.tape.rec_wave[at.to_u64()] } else { 0.0 }
+            let tall = 3.0 + unit(v * 1.3) * (s.h - 16.0)
+            fill_box(mut fb, c, s.x + 9.0 + i.to_f32() * dx, mid - tall * 0.5, dx - 1.8, tall, 1.5, hot, if at >= 0 { 1.0 } else { 0.3 })
+        }
+        return
+    }
+    let key = p.talker()
+    if !p.is_say(key) {
+        text_mid(mut fb, c, "hold an empty key", s.x + s.w * 0.5, mid - 2.0, 7.0, 1.5, soft, 1.0)
+        return text_mid(mut fb, c, "and say something", s.x + s.w * 0.5, mid + 12.0, 7.0, 1.5, soft, 1.0)
+    }
+    let t = p.tape.keys[key.to_u64()]
+    let x0 = s.x + 9.0
+    let wide = s.w - 18.0
+    let a = x0 + t.from * wide
+    let b = x0 + t.to * wide
+    fill_box(mut fb, c, a, s.y + 4.0, b - a, s.h - 8.0, 3.0, tone, 0.2)
+    p.draw_tape(mut fb, c, key, 0, x0, s.y + 8.0, wide, s.h - 16.0, 44, soft, 0.5, -1.0)
+    p.draw_tape(mut fb, c.clip(a, s.y, b - a, s.h), key, 0, x0, s.y + 8.0, wide, s.h - 16.0, 44, tone, 1.0, -1.0)
+    for side in 0i32..2 {
+        let x = if side == 0 { a } else { b }
+        let on = p.parrot.grip == side + 1
+        line(mut fb, c, x, s.y + 5.0, x, s.y + s.h - 5.0, 2.2, z.key, 1.0)
+        fill_circle(mut fb, c, x, s.y + s.h - 9.0, if on { 6.4 } else { 5.2 }, dark, 0.35)
+        fill_circle(mut fb, c, x, s.y + s.h - 9.6, if on { 6.2 } else { 5.0 }, if on { hot } else { z.key }, 1.0)
+    }
+}
+
+/// All there is to press, without the flock.
+fn Panel.draw_say_keys(p: Panel, mut fb: [u32], c: Canvas) {
+    let z = suit(c.skin)
+    let ink = left_ink(c.skin)
+    let hot = accent(c.skin)
+    let key = p.talker()
+    for i in 0i32..4 {
+        let k = (PF_KEY + i).to_u64()
+        p.draw_key_at(mut fb, c, i, say_spot(PF_KEY + i, c.skin), p.parrot.press[k], p.parrot.hover[k], i == key)
+    }
+    p.draw_say_wave(mut fb, c)
+    // the microphone, for the key that is chosen
+    let s = say_spot(PF_AGAIN, c.skin)
+    let k = PF_AGAIN.to_u64()
+    let hears = p.tape.rec > 0
+    key_box(mut fb, c, plain_piece(s), 8.0, if hears { hot } else { z.key }, p.parrot.press[k], p.parrot.hover[k])
+    mic_mark(mut fb, c, s.x + s.w * 0.5, s.y + 22.0 + p.parrot.press[k] * 1.6, 1.1, if hears { on_accent(c.skin) } else if c.skin == GILT || c.skin == MOD { z.key_ink } else { hot })
+    let l = words(if hears { "done" } else { "again" })
+    let n = if !hears && !p.is_say(key) { words("say it") } else { l }
+    let size = std.f32.min(5.0, 5.0 * 30.0 / n.width(5.0))
+    n.draw(mut fb, c, s.x + (s.w - n.width(size)) * 0.5, s.y + 43.0 + p.parrot.press[k] * 1.6, size, 1.1, if hears { on_accent(c.skin) } else { z.key_ink }, 1.0)
+    if p.is_say(key) { text_end(mut fb, c, "share it", 519.0, 396.0, 5.6, 1.2, ink, 0.85 + p.parrot.hover[PF_SHARE.to_u64()] * 0.15) }
+
+    text(mut fb, c, "listens", 83.0, 396.0, 5.6, 1.2, ink, 0.85)
+    text(mut fb, c, "speaks", 293.0, 396.0, 5.6, 1.2, ink, 0.85)
+    p.draw_say_row(mut fb, c, PF_START, 2, choice(p.deep[Y_START], 2))
+    p.draw_say_row(mut fb, c, PF_LONG, 4, choice(p.deep[Y_LONG], 4))
+    p.draw_say_row(mut fb, c, PF_PLAYS, 3, choice(p.deep[Y_PLAYS], 3))
+    p.draw_say_row(mut fb, c, PF_STYLE, 4, if p.is_say(key) { p.tape.keys[key.to_u64()].style } else { -1 })
+    let b = say_spot(PF_BACK, c.skin)
+    let q = PF_BACK.to_u64()
+    let on = p.deep[Y_BACK] >= 0.5
+    key_box(mut fb, c, plain_piece(at_spot(b.x, b.y, b.w, b.h - 1.6)), 7.0, if on { hot } else { z.key }, p.parrot.press[q], p.parrot.hover[q])
+    text_mid(mut fb, c, if c.skin == MOD { "back" } else { "backwards" }, b.x + b.w * 0.5, b.y + 13.6 + p.parrot.press[q] * 1.6, 5.7, 1.2, if on { on_accent(c.skin) } else { z.key_ink }, 1.0)
+}
+
+/// One bird for each voice, and an egg for each that could still hatch.
+fn Panel.draw_flock(p: Panel, mut fb: [u32], c: Canvas, m: Mood) {
+    let s = perch(c.skin)
+    let z = skin(c.skin).screen
+    let square = c.skin == 1 || c.skin == 2 || c.skin == MOD
+    let out: f32 = if square { 1.8 } else { 0.0 }
+    fill_box(mut fb, c, s.x - out, s.y - out, s.w + out * 2.0, s.h + out * 2.0, if square { 2.5 } else { 10.0 }, mix(z.deep, rgb(10.0, 10.0, 12.0), 0.4), 1.0)
+    fill_box(mut fb, c, s.x + 1.6, s.y + 1.6, s.w - 3.2, s.h - 3.2, if square { 1.1 } else { 8.6 }, z.light, 0.05)
+    let floor = s.y + s.h - 9.0
+    line(mut fb, c, s.x + 14.0, floor + 1.6, s.x + s.w - 14.0, floor + 1.6, 3.4, mix(z.light, z.deep, 0.55), 1.0)
+    let b = p.tape.bird
+    for i in 0i32..5 {
+        let n = i.to_u64()
+        let spot = say_spot(PF_BIRD + i, c.skin)
+        let x = spot.x + spot.w * 0.5
+        let over = p.parrot.hover[(PF_BIRD + i).to_u64()]
+        let up = p.parrot.grown[n]
+        if up < 0.35 {
+            // it stirs when you come near
+            let lean = sin_turn(p.time * 2.2) * over * 2.0
+            smile(mut fb, c, x, floor - 9.0, 11.5, 3.0, false, mix(z.warm, z.deep, 0.35), 1.0)
+            ellipse(mut fb, c, x + lean, floor - 11.0, 8.4, 10.8, mix(z.light, z.deep, 0.3 - over * 0.3), 1.0)
+            fill_circle(mut fb, c, x - 3.0 + lean, floor - 14.0, 1.5, z.warm, 0.8)
+            fill_circle(mut fb, c, x + 2.8 + lean, floor - 9.6, 1.9, z.warm, 0.8)
+            smile(mut fb, c, x, floor - 9.0, 11.5, 3.0, false, mix(z.warm, z.deep, 0.35), 0.9)
+            continue
+        }
+        // each has its own way to hold its head
+        let o = m
+        let t = i.to_f32()
+        o.time = m.time + t * 1.7
+        o.lean = m.lean * (1.0 - t * 0.12) + sin_turn(t * 0.31) * 7.0
+        o.hop = m.hop * (0.7 + sin_turn(t * 0.37 + 0.1) * 0.3)
+        o.happy = std.f32.max(m.happy, if over > 0.5 { 1.0 } else { 0.0 })
+        o.phone = 0.0
+        let k = 0.345 * up
+        let r = c.clip(spot.x, s.y + 1.0, spot.w, s.h - 2.0).inset(x - MASCOT_X * k, floor - (MASCOT_Y + 52.0) * k, k)
+        draw_parrot(mut fb, r, o, if i % 2 == 0 { [b.limbs[0], b.limbs[1]] } else { [b.limbs[1], b.limbs[0]] }, p.tape.listen, 0.0)
+    }
+}
+
+/// What the parrot would say, in a bubble next to it.
+fn Panel.draw_saying(p: Panel, mut fb: [u32], c: Canvas, a: f32) {
+    let z = skin(c.skin).screen
+    let key = p.talker()
+    if p.tape.rec > 0 {
+        text(mut fb, c, if p.tape.rec_wait > 0 { "get ready" } else { "listening" }, VIEW_X, 166.0, 14.0, 2.7, z.hot, a)
+        let n = 40i32
+        for i in 0i32..n {
+            let at = p.tape.rec_n - n + i
+            let v = if at >= 0 { p.tape.rec_wave[at.to_u64()] } else { 0.0 }
+            let tall = 3.0 + unit(v * 1.3) * 44.0
+            fill_box(mut fb, c, VIEW_X + i.to_f32() * 8.1, 206.0 - tall * 0.5, 5.0, tall, 2.4, z.light, if at >= 0 { a } else { a * 0.25 })
+        }
+        return
+    }
+    if !p.is_say(key) {
+        text(mut fb, c, "say something,", VIEW_X, 166.0, 14.0, 2.7, z.light, 0.5 * a)
+        return text(mut fb, c, "then play it", VIEW_X, 197.0, 14.0, 2.7, z.light, 0.5 * a)
+    }
+    let t = p.tape.keys[key.to_u64()]
+    let size = std.f32.min(17.0, 17.0 * 250.0 / std.f32.max(t.name.width(17.0), 1.0))
+    let wide = std.f32.max(t.name.width(size), 130.0) + 40.0
+    let loud = unit(std.f32.max(p.mouth, p.tape.mouth) * 1.4)
+    let x = VIEW_X + 8.0
+    let y = 134.0 - loud * 2.0
+    let tall = 88.0 + loud * 4.0
+    let ink = mix(z.light, z.warm, loud)
+    // the tail points at its beak
+    line(mut fb, c, x + 3.0, y + tall - 34.0, x - 12.0, y + tall - 22.0, 2.4, ink, a)
+    line(mut fb, c, x - 12.0, y + tall - 22.0, x + 3.0, y + tall - 20.0, 2.4, ink, a)
+    fill_box(mut fb, c, x, y, wide + loud * 4.0, tall, 20.0, z.deep, a)
+    frame_box(mut fb, c, x, y, wide + loud * 4.0, tall, 20.0, 2.4, ink, a)
+    t.name.draw(mut fb, c, x + 20.0, y + 37.0, size, size * 0.21, z.light, a)
+    let bars = 26i32
+    p.draw_tape(mut fb, c, key, 0, x + 20.0, y + 52.0, wide - 40.0, 22.0, bars, ink, a * (0.45 + loud * 0.55), -1.0)
+}
+
+// ---- how it moves
+
+fn Panel.hatch(mut p: Panel, dt: f32) {
+    let many = choice(p.deep[Y_FLOCK], 5)
+    for i in 0..5 {
+        let to = if i.to_i32() <= many { 1.0 } else { 0.0 }
+        p.parrot.grown_v[i] += ((to - p.parrot.grown[i]) * 260.0 - p.parrot.grown_v[i] * 19.0) * dt
+        p.parrot.grown[i] = std.f32.clamp(p.parrot.grown[i] + p.parrot.grown_v[i] * dt, 0.0, 1.25)
+    }
+}
+
+/// What the left part shows, as one number.
+fn Panel.say_sign(p: Panel) -> u32 {
+    let n = 17u32
+    for i in 1..PF_BIRD.to_u64() { n = n.wrapping_mul(31u32).wrapping_add((p.parrot.press[i] * 15.0).to_u32() * 16u32 + (p.parrot.hover[i] * 7.0).to_u32()) }
+    for i in 0i32..4 {
+        let t = p.tape.keys[i.to_u64()]
+        n = n.wrapping_mul(31u32).wrapping_add(p.tape_sign(i)).wrapping_add((t.from * 400.0).to_u32()).wrapping_mul(7u32).wrapping_add((t.to * 400.0).to_u32()).wrapping_mul(7u32).wrapping_add(t.style.to_u32())
+        for j in 0..12 { n = n.wrapping_mul(31u32).wrapping_add((p.tape.wave[(i * 4 * WAVE_N).to_u64() + j * 20] * 255.0).to_u32()) }
+    }
+    for id in [Y_ON, Y_START, Y_LONG, Y_PLAYS, Y_BACK] { n = n.wrapping_mul(11u32).wrapping_add((p.deep[id] * 60.0).to_u32()) }
+    if p.tape.rec > 0 { n = n.wrapping_add((p.time * 24.0).to_u32()) }
+    n.wrapping_mul(5u32).wrapping_add((p.tape.rec + p.parrot.grip * 8).to_u32()) | 1u32
+}
+
+/// Paints the parrot's page where it changed.
+fn Panel.parrot_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: bool, step: f32, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let count = first
+    if !grooving(p.deep) { p.move_parrot(tele, step) }
+    p.hatch(step)
+    let on = p.talker()
+    if p.is_say(on) { p.parrot.last = on + 1 }
+    for i in 1i32..PF_COUNT {
+        let k = i.to_u64()
+        let down = p.parrot.held == i
+        let over = p.parrot.hot == i && (p.parrot.held == 0 || down)
+        p.parrot.press[k] += ((if down { 1.0 } else { 0.0 }) - p.parrot.press[k]) * unit(step * (if down { 60.0 } else { 22.0 }))
+        p.parrot.hover[k] += ((if over { 1.0 } else { 0.0 }) - p.parrot.hover[k]) * unit(step * 28.0)
+    }
+    if p.open > 0 { return count }
+    let s = perch(c.skin)
+    let r = c.clip(s.x - 2.0, s.y - 2.0, s.w + 4.0, s.h + 4.0)
+    restore(mut fb, back, r)
+    if !fresh { count = grow_rects(mut rects, count, r) }
+    p.draw_flock(mut fb, r, p.parrot_mood(tele))
+    if p.under_patterns() && !fresh { return count }
+    let sign = p.say_sign()
+    if sign == p.parrot.seen && !fresh { return count }
+    p.parrot.seen = sign
+    let r = c.clip(80.0, 309.0, 442.0, 149.0)
+    if !fresh {
+        restore(mut fb, back, r)
+        count = grow_rects(mut rects, count, r)
+    }
+    p.draw_say_keys(mut fb, r)
+    count
+}

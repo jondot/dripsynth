@@ -293,13 +293,16 @@ fn inside(w: Widget, x: f32, y: f32) -> bool {
 /// Whether the patterns of the groove box take the place of something on the case.
 fn makes_room(i: u64) -> bool { (i >= W_STEP && i < W_STEP + 16) || i == W_GRID }
 
+/// What the parrot has its own things for.
+fn speaks_over(i: u64) -> bool { i == W_MORPH || (i >= W_VOICE && i < W_SLIDER) }
+
 const NO_WIDGET: Widget = Widget { kind: .Nothing, x: 0.0, y: 0.0, w: 0.0, h: 0.0, param: 0, index: 0, tone: Rgb { r: 0.0, g: 0.0, b: 0.0 } }
 
 /// A widget as it is on this canvas.
-fn Canvas.thing(c: Canvas, i: u64, look: i32) -> Widget { if c.groove && makes_room(i) { NO_WIDGET } else { widget(i, look, c.solo, c.chords) } }
+fn Canvas.thing(c: Canvas, i: u64, look: i32) -> Widget { if (c.groove && makes_room(i)) || (c.parrot && speaks_over(i)) { NO_WIDGET } else { widget(i, look, c.solo, c.chords) } }
 
 /// The widget under a point of the panel, or -1.
 fn Panel.thing_at(p: Panel, x: f32, y: f32) -> i32 {
     let i = widget_at(x, y, p.skin, soloing(p), p.chording())
-    if i >= 0 && p.banding() && makes_room(i.to_u64()) { -1 } else { i }
+    if i >= 0 && ((p.banding() && makes_room(i.to_u64())) || (p.parroting() && speaks_over(i.to_u64()))) { -1 } else { i }
 }

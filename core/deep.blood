@@ -93,7 +93,7 @@ pub fn Panel.dive(mut p: Panel, id: i32, value: f32) {
     p.follow(74 + id.to_u64(), v)
     p.deep[id.to_u64()] = v
     if id.to_u64() == B_MODE { p.turn_over() }
-    if id.to_u64() == D_MONO + X_ON || id.to_u64() == C_ON { p.change_face() }
+    if id.to_u64() == D_MONO + X_ON || id.to_u64() == C_ON || id.to_u64() == Y_ON { p.change_face() }
     if id.to_u64() == G_MODE || id.to_u64() == TK_MODE { p.regroup() }
     if id.to_u64() >= TK_MODE { p.tk.seen = 0 }
     p.band.stale = 1
@@ -109,7 +109,7 @@ fn Panel.put(mut p: Panel, id: u64, value: f32) {
     p.touch(74 + id)
     p.deep[id] = v
     if id == B_MODE { p.turn_over() }
-    if id == D_MONO + X_ON || id == C_ON { p.change_face() }
+    if id == D_MONO + X_ON || id == C_ON || id == Y_ON { p.change_face() }
     if id == G_MODE { p.regroup() }
     p.band.stale = 1
     if p.open >= ADVANCED { p.stale = 1 }

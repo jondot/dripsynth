@@ -412,6 +412,8 @@ const TV_TEMPO: i32 = 48
 const TV_TUNE: i32 = 49
 const TV_OPEN: i32 = 50
 const TV_SEATS: i32 = 51
+/// 1 once there is somebody who can record and play.
+const TV_ABLE: i32 = 52
 
 pub fn Panel.tape_set(mut p: Panel, key: i32, what: i32, v: f32) {
     if key < 0 || key >= TAPES || !std.f32.is_finite(v) { return }
@@ -455,6 +457,10 @@ pub fn Panel.tape_set(mut p: Panel, key: i32, what: i32, v: f32) {
         }
         TV_MOUTH => p.tape.mouth = v
         TV_TAPS => p.tape.taps = n
+        TV_ABLE => {
+            p.parrot.able = n
+            p.stale = 1
+        }
         TV_CLOCK => p.run_clock(v > 0.5)
         TV_TEMPO => p.set(P_BPM, unit((v - 60.0) / 120.0))
         TV_TUNE => p.play_put(G_TUNE, choice_value(std.num.clamp(n + 12, 0, 24), 25))
@@ -533,11 +539,13 @@ fn Panel.tape_sign(p: Panel, i: i32) -> u32 {
 }
 
 fn Panel.draw_tape_key(p: Panel, mut fb: [u32], c: Canvas, i: i32) {
+    p.draw_key_at(mut fb, c, i, tape_spot(i), p.tape.press[i.to_u64()], p.tape.hover[i.to_u64()], p.tape.sheet > 0 && p.tape.key == i)
+}
+
+/// A key of the parrot's, wherever it is. The fifth opens the sheet.
+fn Panel.draw_key_at(p: Panel, mut fb: [u32], c: Canvas, i: i32, s: Place, press: f32, hover: f32, chosen: bool) {
     let z = suit(c.skin)
     let dark = skin(c.skin).dark
-    let s = tape_spot(i)
-    let press = p.tape.press[i.to_u64()]
-    let hover = p.tape.hover[i.to_u64()]
     let y = press * 1.6
     let tone = tape_tone(c.skin)
     let hot = accent(c.skin)
@@ -594,7 +602,7 @@ fn Panel.draw_tape_key(p: Panel, mut fb: [u32], c: Canvas, i: i32) {
     let size = std.f32.min(4.7, 4.7 * (s.w - 4.0) / std.f32.max(t.name.width(4.7), 1.0))
     t.name.draw(mut fb, c, mid - t.name.width(size) * 0.5, s.y + 42.0 + y, size, size * 0.21, ink, if lit { 1.0 } else { 0.78 })
     if t.state == TS_FULL { fill_circle(mut fb, c, s.x + s.w - 5.4, s.y + 5.4 + y, 1.5, tone, 1.0) }
-    if p.tape.sheet > 0 && p.tape.key == i { frame_box(mut fb, c, s.x + 0.9, s.y + 0.9 + y, s.w - 1.8, s.h - 3.0, 6.4, 1.8, z.ink, 1.0) }
+    if chosen { frame_box(mut fb, c, s.x + 0.9, s.y + 0.9 + y, s.w - 1.8, s.h - 3.0, 6.4, 1.8, z.ink, 1.0) }
 }
 
 /// Paints the tray and the panel, where they changed.
@@ -844,6 +852,8 @@ fn Panel.draw_listening(p: Panel, mut fb: [u32], c: Canvas) {
 
 fn Panel.move_parrot(mut p: Panel, tele: [f32], dt: f32) {
     let b = p.tape.bird
+    let face = p.parroting()
+    let said = if face && !grooving(p.deep) { std.f32.max(p.tape.mouth, p.mouth) } else { p.tape.mouth }
     let plays = false
     let lost = false
     let ready = false
@@ -855,19 +865,19 @@ fn Panel.move_parrot(mut p: Panel, tele: [f32], dt: f32) {
         }
     }
     let hears = p.tape.rec > 0
-    let up = plays || hears || p.tape.mouth > 0.04 || p.tape.sheet > 0
+    let up = plays || hears || said > 0.04 || p.tape.sheet > 0 || (face && p.time - p.awake_at < 14.0)
     b.awake += ((if up { 1.0 } else { 0.0 }) - b.awake) * unit(dt * (if up { 9.0 } else { 2.0 }))
     p.tape.listen += ((if hears { 1.0 } else { 0.0 }) - p.tape.listen) * unit(dt * 9.0)
     p.tape.lost += ((if lost && !ready { 1.0 } else { 0.0 }) - p.tape.lost) * unit(dt * 6.0)
     let picks = p.tape.sheet > 0 && !hears && p.open == 0
     b.phone += ((if picks { 1.0 } else { 0.0 }) - b.phone) * unit(dt * 7.0)
-    if p.tape.mouth > b.was + 0.14 {
+    if said > b.was + 0.14 {
         b.squash_v += 3.4
         b.lean_v += (p.random() - 0.5) * 160.0
         b.limbs[b.hand] = 1.0
         b.hand = 1 - b.hand
     }
-    b.was += (p.tape.mouth - b.was) * unit(dt * 14.0)
+    b.was += (said - b.was) * unit(dt * 14.0)
     b.squash_v += (-b.squash * 260.0 - b.squash_v * 11.0) * dt
     b.squash = std.f32.clamp(b.squash + b.squash_v * dt, -0.7, 1.2)
     b.lean_v += (-b.lean * 190.0 - b.lean_v * 6.5) * dt
@@ -892,10 +902,12 @@ fn Panel.parrot_mood(p: Panel, tele: [f32]) -> Mood {
     m.look_x = p.look_x
     m.look_y = p.look_y
     m.eyes = if blink < 0.16 && p.tape.listen < 0.5 { (blink - 0.08).abs() / 0.08 } else { 1.0 }
-    m.mouth = unit(p.tape.mouth * 1.5) * (1.0 - p.tape.listen)
+    let solo = p.parroting() && !grooving(p.deep)
+    m.mouth = unit((if solo { std.f32.max(p.tape.mouth, p.mouth) } else { p.tape.mouth }) * 1.5) * (1.0 - p.tape.listen)
     m.sleepy = if b.awake < 0.5 && b.phone < 0.4 { 1.0 } else { 0.0 }
     m.tap = unit(1.0 - beat * 3.0) * moves
-    m.phone = b.phone
+    m.phone = std.f32.max(b.phone, if solo { unit(p.phone.out) } else { 0.0 })
+    if solo && p.time < p.happy_at { m.happy = 1.0 }
     m.dialed = unit(0.5 + sin_turn(p.time * 0.3) * 0.5)
     if m.phone > 0.0 {
         m.look_x += (-0.72 + sin_turn(p.time * 0.45) * 0.16 - m.look_x) * m.phone

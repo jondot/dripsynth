@@ -80,7 +80,7 @@ fn drip_case(mut fb: [u32], c: Canvas) {
     let red_ink = Rgb { r: 176.0, g: 30.0, b: 30.0 }
     text(mut fb, c, either(c, "glass", "oscillators"), 82.0, 326.0, 7.6, 1.7, red_ink, 1.0)
     text(mut fb, c, either(c, "velvet", "mixer"), 562.0, 326.0, 7.6, 1.7, z.soft, 1.0)
-    if !c.solo && !c.chords { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, red_ink, 0.8) }
+    if !c.solo && !c.chords && !c.parrot { text_end(mut fb, c, "voices", 276.0, 326.0, 5.4, 1.1, red_ink, 0.8) }
     solo_words(mut fb, c, red_ink, 1.0, z.soft, 326.0)
     cutoff_word(mut fb, c, 129.0, z.soft)
     text(mut fb, c, either(c, "chorus", "mod to"), 1077.0, 326.0, 5.4, 1.1, z.soft, 0.9)
