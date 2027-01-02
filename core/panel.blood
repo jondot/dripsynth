@@ -143,6 +143,7 @@ pub struct Panel {
     harp: HarpPage,
     /// And the groove box.
     band: BandPage,
+    tape: TapePage,
     tk: TkPage,
     head: u32,
     tail: u32,
@@ -160,6 +161,8 @@ pub fn Panel.init(mut p: Panel) {
     p.pads.focus = -1
     p.band.hot = -1
     p.band.held = -1
+    p.tape.hot = -1
+    p.tape.held = -1
     p.tk.held = -1
     p.tk.hot = -1
     p.key_note = -1
@@ -764,7 +767,7 @@ pub fn Panel.frame(mut p: Panel, mut fb: [u32], mut back: [u32], w: i32, h: i32,
     if drumming(p.deep) { return p.drum_frame(mut fb, back, c, fresh, step, tele, mut rects, count) }
     if solo { p.move_whale(tele, step) }
     if c.chords { p.move_harp(tele, step) }
-    let covered = c.groove && p.band.sheet > 0
+    let covered = c.groove && (p.band.sheet > 0 || p.tape.sheet > 0)
 
     let quick = unit(step * 28.0)
     let shift = p.shift()

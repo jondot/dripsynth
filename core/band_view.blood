@@ -30,7 +30,7 @@ fn draw_beds(mut fb: [u32], c: Canvas) {
     let z = suit(c.skin)
     let dark = skin(c.skin).dark
     if c.track { return sunk(mut fb, c, BED_X, TRAY_Y, BED_W, TRAY_H, 11.0, z.bed, dark) }
-    for part in 0i32..3 { sunk(mut fb, c, tray_x(part), TRAY_Y, TRAY_W, TRAY_H, 11.0, z.bed, dark) }
+    for part in 0i32..4 { sunk(mut fb, c, tray_x(part), TRAY_Y, TRAY_W, TRAY_H, 11.0, z.bed, dark) }
 }
 
 // ---- a picture of a pattern
@@ -210,6 +210,7 @@ fn Panel.groove_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh
         }
         p.draw_spot(mut fb, r, i, tele)
     }
+    if on { count = p.tape_frame(mut fb, back, c, fresh, step, tele, mut rects, count) }
     if !on || p.band.sheet == 0 || p.open > 0 { return count }
     let part = (p.band.sheet - 1).to_u64()
     let at = tele[T_BAND + 4 + part].to_i32()
@@ -406,11 +407,13 @@ fn Panel.draw_take(p: Panel, mut fb: [u32], c: Canvas, t: Riff, tele: [f32]) {
 const CREW_K: f32 = 0.7
 const CREW_FLOOR: f32 = 246.0
 
-fn crew_x(i: i32) -> f32 { SCREEN_X + 69.0 + i.to_f32() * 137.0 }
+/// The song has four, the groove box has the parrot too.
+fn crew_x(i: i32, n: i32) -> f32 { if n == 4 { SCREEN_X + 69.0 + i.to_f32() * 137.0 } else { SCREEN_X + 55.0 + i.to_f32() * 109.5 } }
 
 /// Which of the four is at a point of the screen, or -1.
-fn crew_at(x: f32, y: f32) -> i32 {
-    for i in 0i32..4 { if within(x, y, crew_x(i) - 56.0, 118.0, 112.0, 156.0) { return i } }
+fn crew_at(x: f32, y: f32, n: i32) -> i32 {
+    let half = if n == 4 { 56.0 } else { 53.0 }
+    for i in 0i32..n { if within(x, y, crew_x(i, n) - half, 118.0, half * 2.0, 156.0) { return i } }
     -1
 }
 
@@ -519,11 +522,23 @@ fn Panel.draw_groove_screen(p: Panel, mut fb: [u32], c: Canvas, tele: [f32], vie
 fn Panel.draw_crew(p: Panel, mut fb: [u32], c: Canvas, tele: [f32]) {
     let z = skin(c.skin).screen
     evening_air(mut fb, c, p.time)
-    for i in 0i32..4 {
+    let n = if c.track { 4 } else { 5 }
+    for i in 0i32..n {
         let k = i.to_u64()
-        let x = crew_x(i)
+        let x = crew_x(i, n)
         let r = c.clip(x - 82.0, 104.0, 164.0, 160.0).inset(x - MASCOT_X * CREW_K, CREW_FLOOR - (MASCOT_Y + 52.0) * CREW_K, CREW_K)
-        if i == 3 {
+        if n == 5 && i == 3 {
+            let b = p.tape.bird
+            draw_parrot(mut fb, r, p.parrot_mood(tele), [b.limbs[0], b.limbs[1]], p.tape.listen, p.tape.lost)
+            text_mid(mut fb, c, if p.tape.rec > 0 { "listening" } else { "parrot" }, x, 264.0, 7.0, 1.6, z.light, if b.awake > 0.5 { 0.9 } else { 0.4 })
+            for j in 0i32..4 {
+                let t = p.tape.keys[j.to_u64()]
+                let now = t.state == TS_PLAYS
+                fill_circle(mut fb, c, x - 13.5 + j.to_f32() * 9.0, 274.0, if now { 2.8 } else { 1.8 }, if now { z.warm } else { z.light }, if now { 1.0 } else if t.state > 0 { 0.5 } else { 0.2 })
+            }
+            continue
+        }
+        if i == n - 1 {
             draw_mascot(mut fb, r, p.mood(tele))
             text_mid(mut fb, c, "you", x, 264.0, 7.0, 1.6, z.light, 0.9)
             for j in 0..20 {

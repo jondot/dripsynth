@@ -73,12 +73,26 @@ if (typeof registerProcessor === 'function') {
     constructor(options) {
       super();
       this.sound = new DripSound(options.processorOptions.bytes, sampleRate);
-      this.port.onmessage = e => this.sound.take(e.data);
+      // a message with a time waits for it, so that a tape and the band start on the same sample
+      this.later = [];
+      this.port.onmessage = e => { if (e.data.m) this.later.push(e.data); else this.sound.take(e.data); };
       this.blocks = 0;
     }
     process(_, [out]) {
+      while (this.later.length && this.later[0].at <= currentTime + 1e-4) this.sound.take(this.later.shift().m);
       this.sound.render(out[0], out[1] ?? out[0]);
-      if (++this.blocks % 6 === 0) this.port.postMessage(this.sound.telemetry());
+      if (++this.blocks % 6 === 0) this.port.postMessage({ tele: this.sound.telemetry(), t: currentTime + 128 / sampleRate });
+      return true;
+    }
+  });
+  // what the microphone hears, with the time it was heard
+  registerProcessor('ear', class extends AudioWorkletProcessor {
+    constructor() { super(); this.all = new Float32Array(1024); this.n = 0; }
+    process([[x]]) {
+      if (!x) return true;
+      this.all.set(x, this.n);
+      this.n += x.length;
+      if (this.n === 1024) { this.port.postMessage({ x: this.all.slice(), t: currentTime + 128 / sampleRate - 1024 / sampleRate }); this.n = 0; }
       return true;
     }
   });

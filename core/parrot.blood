@@ -1,0 +1,178 @@
+/// The fifth one of the band: a parrot, who says again whatever it hears.
+namespace drip
+
+@derive(Copy)
+struct Feathers { light: Rgb, dark: Rgb, pale: Rgb, tip: Rgb, beak: Rgb }
+
+fn plume(l: [f32; 3], d: [f32; 3], p: [f32; 3], t: [f32; 3], b: [f32; 3]) -> Feathers {
+    Feathers { light: rgb(l[0], l[1], l[2]), dark: rgb(d[0], d[1], d[2]), pale: rgb(p[0], p[1], p[2]), tip: rgb(t[0], t[1], t[2]), beak: rgb(b[0], b[1], b[2]) }
+}
+
+fn feathers(look: i32) -> Feathers {
+    match look {
+        1 => plume([66.0, 66.0, 66.0], [236.0, 236.0, 236.0], [12.0, 12.0, 12.0], [150.0, 150.0, 150.0], [210.0, 210.0, 210.0])
+        2 => plume([126.0, 176.0, 132.0], [44.0, 86.0, 70.0], [244.0, 234.0, 206.0], [226.0, 132.0, 72.0], [238.0, 176.0, 78.0])
+        3 => plume([138.0, 226.0, 196.0], [36.0, 116.0, 116.0], [240.0, 255.0, 240.0], [255.0, 150.0, 130.0], [255.0, 200.0, 96.0])
+        4 => plume([104.0, 190.0, 168.0], [30.0, 94.0, 92.0], [250.0, 232.0, 202.0], [232.0, 120.0, 62.0], [240.0, 178.0, 76.0])
+        5 => plume([112.0, 232.0, 168.0], [24.0, 136.0, 132.0], [255.0, 250.0, 226.0], [255.0, 104.0, 148.0], [255.0, 196.0, 52.0])
+        6 => plume([134.0, 176.0, 142.0], [54.0, 98.0, 82.0], [250.0, 240.0, 218.0], [206.0, 66.0, 48.0], [224.0, 162.0, 72.0])
+        7 => plume([156.0, 196.0, 160.0], [64.0, 104.0, 84.0], [255.0, 240.0, 212.0], [232.0, 130.0, 88.0], [250.0, 194.0, 92.0])
+        8 => plume([92.0, 236.0, 196.0], [20.0, 104.0, 140.0], [226.0, 255.0, 250.0], [255.0, 104.0, 212.0], [255.0, 224.0, 72.0])
+        _ => plume([92.0, 214.0, 158.0], [16.0, 122.0, 98.0], [255.0, 248.0, 226.0], [255.0, 106.0, 66.0], [255.0, 184.0, 40.0])
+    }
+}
+
+fn plumage(light: Rgb, dark: Rgb, look: i32, d: f32, deep: f32, s: f32) -> Rgb {
+    if look == ANIME { inked(light, d, d + 4.0, s) } else { mix(dark, light, unit(-d / deep + 0.2)) }
+}
+
+/// A feather: round at the far end, and thin where it grows.
+fn draw_plume(mut fb: [u32], c: Canvas, ax: f32, ay: f32, bx: f32, by: f32, ra: f32, rb: f32, light: Rgb, dark: Rgb) {
+    let s = c.s
+    let r = std.f32.max(ra, rb) + 2.0
+    paint(mut fb, c, std.f32.min(ax, bx) - r, std.f32.min(ay, by) - r, std.f32.max(ax, bx) + r, std.f32.max(ay, by) + r) { px, py =>
+        let d = tapered(px, py, ax, ay, bx, by, ra, rb)
+        (plumage(light, dark, c.skin, d, 12.0, s), cover(d, s))
+    }
+}
+
+/// `wings` is how far each wing is up. `listen` is 1 while it hears you out: the head goes to one
+/// side, and a wing behind the ear. `lost` is 1 when it can't find the beat.
+pub fn draw_parrot(mut fb: [u32], c: Canvas, m: Mood, wings: [f32; 2], listen: f32, lost: f32) {
+    let c = sprite(c)
+    let z = skin(c.skin).screen
+    let coat = skin(c.skin).coat
+    let f = feathers(c.skin)
+    let s = c.s
+    let floor = MASCOT_Y + 52.0
+    let sx = 1.0 + m.squash * 0.2
+    let sy = 1.0 - m.squash * 0.18
+    let cy = MASCOT_Y - m.hop + 40.0 * (1.0 - sy) - 8.0
+    let x = MASCOT_X
+    // the head goes its own way
+    let tilt = m.lean * 0.3 + listen * 11.0 + lost * -9.0
+    let hx = x + tilt
+    let hy = cy - 6.0 + (listen + lost) * 2.0
+
+    ellipse(mut fb, c, x, floor + 3.0, 54.0 * sx - m.hop * 0.5, 6.5, rgb(0.0, 0.0, 0.0), 0.55)
+    if c.skin == ANIME { aura(mut fb, c, x, cy, m.mouth, m.time) }
+    glow(mut fb, c, x, cy, 108.0, mix(coat.halo[0], coat.halo[1], 0.5), 0.18 + m.mouth * 0.24 + listen * 0.16)
+
+    // the tail hangs behind, to one side
+    for i in 0..3 {
+        let k = i.to_f32()
+        let sway = sin_turn(m.time * 0.27 + k * 0.08) * 3.0 - m.lean * 0.4
+        let col = if i == 1 { f.tip } else { f.light }
+        draw_plume(mut fb, c, x + 22.0, cy + 26.0, x + 62.0 - k * 9.0 + sway, floor - 3.0 - (2.0 - k) * 7.0, 9.0, 7.0 - k * 0.6, col, mix(f.dark, col, 0.25))
+    }
+
+    // the crest: three feathers that stand up when it listens
+    for i in 0..3 {
+        let k = i.to_f32() - 1.0
+        let up = 1.0 + listen * 0.3 + m.mouth * 0.25 - m.sleepy * 0.25
+        let wave = sin_turn(m.time * 0.3 + i.to_f32() * 0.17) * 1.8 - m.lean * 0.35
+        let tx = hx + k * 17.0 + 5.0 + wave
+        let ty = hy - 48.0 * sy - (26.0 - k.abs() * 8.0) * up
+        draw_plume(mut fb, c, hx + k * 9.0, hy - 42.0 * sy, tx, ty, 4.6, 6.4, if i == 1 { f.tip } else { f.light }, if i == 1 { mix(f.dark, f.tip, 0.35) } else { f.dark })
+    }
+
+    // the feet
+    for side in 0..2 {
+        let fx = x + (side.to_f32() * 2.0 - 1.0) * 17.0 * sx
+        let lift = if side == 0 { m.tap * 4.0 } else { 0.0 }
+        for t in 0..3 {
+            let k = t.to_f32() - 1.0
+            line(mut fb, c, fx, floor - 7.0 - lift, fx + k * 8.0, floor - 0.5 - lift, 5.0, if c.skin == ANIME { INK } else { mix(f.beak, f.dark, 0.25) }, 1.0)
+            if c.skin == ANIME { line(mut fb, c, fx, floor - 7.0 - lift, fx + k * 8.0, floor - 0.5 - lift, 2.4, f.beak, 1.0) }
+        }
+    }
+
+    // one soft egg: the head melts into the belly
+    paint(mut fb, c, x - 74.0, cy - 66.0, x + 78.0, cy + 62.0) { px, py =>
+        let ly = (py - cy) / sy
+        let hdx = (px - hx) / sx
+        let bdx = (px - x) / sx
+        let head = (length(hdx / 45.0, (py - hy) / sy / 43.0 + 0.16) - 1.0) * 43.0
+        let belly = (length(bdx / 45.0, (ly - 20.0) / 34.0) - 1.0) * 34.0
+        let d = melt(head, belly, 18.0)
+        if d > 2.0 { (f.light, 0.0) } else {
+            let deep = unit(-d / 26.0)
+            let light = unit(0.58 - hdx * 0.0055 - ly * 0.0085)
+            let shine = unit(1.0 - length((hdx + 20.0) / 16.0, (ly + 39.0) / 8.0))
+            let anime = c.skin == ANIME
+            let o = if anime { inked(f.light, d, length(hdx + 9.0, ly + 13.0) - 51.0, s) } else { mix(f.dark, f.light, unit(deep * 0.66 + light * 0.62)) }
+            // a pale face, and a pale belly with rows of small feathers
+            let side = hdx.abs()
+            let mask = melt((length((side - 17.0) / 19.0, (py - hy + 3.0) / sy / 20.0) - 1.0) * 19.0, length(hdx / 12.0, (py - hy - 11.0) / sy / 12.0) * 12.0 - 12.0, 8.0)
+            o = mix(o, if anime { f.pale } else { mix(mix(f.pale, f.dark, 0.16), f.pale, light) }, cover(mask, s) * 0.96)
+            let bib = (length(bdx / 27.0, (ly - 28.0) / 22.0) - 1.0) * 22.0
+            o = mix(o, mix(f.pale, f.light, 0.24), cover(std.f32.max(bib, -mask - 1000.0), s) * (if mask > 0.0 { 0.9 } else { 0.0 }))
+            let row = (ly - 14.0) / 9.0
+            let odd = std.f32.floor(row) * 0.5
+            let col = bdx / 11.0 + odd
+            let u = (col - std.f32.floor(col) - 0.5) * 11.0
+            let v = (row - std.f32.floor(row)) * 9.0
+            let scale = (length(u, v) - 5.2).abs() - 0.8
+            if bib < -2.0 && mask > 1.0 { o = mix(o, f.light, cover(scale, s) * 0.55) }
+            o = mix(o, rgb(255.0, 255.0, 255.0), if anime { cover((shine - 0.4) * -9.0, s) } else { shine * 0.36 })
+            (o, cover(d, s))
+        }
+    }
+
+    headband(mut fb, c, hx, hy - 27.0 * sy, 44.0 * sx, m)
+    draw_headphones(mut fb, c, hx, hy - 9.0, sx * 0.9, sy * 0.9, m)
+    draw_eyes(mut fb, c, hx, hy - 7.0, sx * 1.16, m)
+
+    // the beak: a hook that opens
+    let gx = hx + m.look_x * 6.0
+    let gy = hy + 7.0 + m.look_y * 4.5
+    let open = unit(m.mouth) * 11.0
+    let under = mix(f.beak, f.dark, 0.34)
+    if open > 0.6 {
+        ellipse(mut fb, c, gx, gy + 6.0 + open * 0.5, 8.4, 5.0 + open * 0.55, coat.face, 1.0)
+        ellipse(mut fb, c, gx, gy + 8.0 + open * 0.75, 4.6, 2.2 + open * 0.16, coat.mouth, 1.0)
+    }
+    draw_plume(mut fb, c, gx - 3.0, gy + 7.0 + open, gx + 3.0, gy + 7.0 + open, 4.4, 4.4, under, mix(under, f.dark, 0.4))
+    paint(mut fb, c, gx - 18.0, gy - 12.0, gx + 18.0, gy + 18.0) { px, py =>
+        let u = px - gx
+        let v = py - gy
+        let d = melt(tapered(px, py, gx - 4.4, gy - 1.0, gx + 4.4, gy - 1.0, 7.4, 7.4), tapered(px, py, gx, gy + 1.0, gx, gy + 10.4, 7.0, 2.2), 4.0)
+        let o = if c.skin == ANIME { inked(f.beak, d, d + 3.0 - u * 0.1, s) } else { mix(mix(f.beak, f.dark, 0.36), f.beak, unit(-d / 7.0 + 0.3 - v * 0.02)) }
+        o = mix(o, WHITE, unit(1.0 - length((u + 4.0) / 3.6, (v + 3.4) / 2.2)) * 0.6)
+        // where it breathes
+        o = mix(o, under, cover(std.f32.min(length(u - 3.0, v + 3.0), length(u + 3.0, v + 3.0)) - 1.1, s) * 0.8)
+        (o, cover(d, s))
+    }
+
+    // the wings in front
+    for side in 0..2 {
+        let way = side.to_f32() * 2.0 - 1.0
+        let ear = if side == 1 { listen * (1.0 - m.phone) } else { 0.0 }
+        let up = std.f32.max(wings[side], ear)
+        let wave = sin_turn(m.time * 0.33 + side.to_f32() * 0.3) * 1.6
+        let ax = x + way * 40.0 * sx
+        let ay = cy + 9.0
+        let bx = ax + way * (8.0 + up * 15.0) + wave
+        let by = ay + 31.0 - up * 62.0
+        draw_plume(mut fb, c, ax, ay + 2.0, bx + way * 1.0, by + (if up > 0.5 { -7.0 } else { 7.0 }), 9.0, 5.0, f.tip, mix(f.dark, f.tip, 0.35))
+        draw_plume(mut fb, c, ax - way * 2.0, ay, bx - way * 2.0, by, 11.0, 7.4, f.light, f.dark)
+    }
+
+    draw_phone(mut fb, c, x - 36.0, cy + 36.0, m, f.light, f.dark)
+
+    if lost > 0.1 { text(mut fb, c, "?", hx - 62.0, hy - 48.0 + sin_turn(m.time * 0.4) * 3.0, 15.0, 3.6, z.warm, lost) }
+    if listen > 0.05 {
+        for i in 0..3 {
+            let t = m.time * 0.9 + i.to_f32() * 0.33
+            let k = 1.0 - (t - std.f32.floor(t))
+            smile(mut fb, c, hx + 74.0 + k * 20.0, hy - 6.0, 3.0 + k * 5.0, 2.4, i == 1, z.warm, listen * unit((1.0 - k) * 2.0) * 0.8 * unit(k * 4.0))
+        }
+    }
+    if m.sleepy > 0.5 {
+        for i in 0..3 {
+            let t = m.time * 0.35 + i.to_f32() * 0.33
+            let k = t - std.f32.floor(t)
+            text(mut fb, c, "z", x + 34.0 + k * 22.0 + sin_turn(k) * 4.0, cy - 54.0 - k * 42.0, 5.0 + k * 6.0, 1.6, z.cool, (1.0 - k) * unit(k * 5.0))
+        }
+    }
+}

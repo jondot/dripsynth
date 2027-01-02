@@ -30,6 +30,12 @@ canvas{display:block;touch-action:none;outline:none;user-select:none;-webkit-use
 <script id="sound">
 /*SOUND*/
 </script>
+<script id="dsp">
+/*DSP*/
+</script>
+<script>
+/*TAPES*/
+</script>
 <script id="wasm" type="text/plain">/*WASM*/</script>
 <script>
 {
@@ -181,13 +187,13 @@ const start = async () => {
   let latest = null;
   // A sound that loads moves hundreds of values. They travel together, four numbers each, so that
   // the sound side gets one message and not hundreds.
-  let bag = [];
+  let bag = [], hold = 0;
   const post = (kind, a, b, c = 0) => bag.push(kind, a, b, c);
   const flush = () => {
     if (!bag.length) return;
     const all = bag;
     bag = [];
-    if (send) return send(Float32Array.from(all));
+    if (send) return send(Float32Array.from(all), hold);
     // Without sound yet, a silent engine tells the panel what to show.
     const quiet = [];
     for (let i = 0; i < all.length; i += 4) {
@@ -220,13 +226,13 @@ const start = async () => {
         await load(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
           .catch(() => load('data:text/javascript;charset=utf-8,' + encodeURIComponent(code)));
         const node = new AudioWorkletNode(audio, 'drip', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { bytes } });
-        node.port.onmessage = e => { latest = e.data; };
+        node.port.onmessage = e => { latest = e.data.tele; tapes.clock(latest, e.data.t); };
         node.onprocessorerror = () => { send = null; tell('The sound stopped. Reload the page to bring it back.'); };
         node.connect(audio.destination);
-        give = m => node.port.postMessage(m);
+        give = (m, at) => node.port.postMessage(at ? { at, m } : m);
       } catch {
         const sound = new DripSound(bytes, audio.sampleRate), node = audio.createScriptProcessor(1024, 0, 2);
-        node.onaudioprocess = e => { sound.render(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)); latest = sound.telemetry(); };
+        node.onaudioprocess = e => { sound.render(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)); latest = sound.telemetry(); tapes.clock(latest, audio.currentTime + 1024 / audio.sampleRate); };
         node.connect(audio.destination);
         self.dripNode = node;
         give = m => sound.take(m);
@@ -246,8 +252,10 @@ const start = async () => {
     for (let kind; (kind = w.drip_panel_poll(panel, out, 2)) !== 0;) {
       const [id, value] = new Float32Array(w.memory.buffer, out, 2);
       if (kind === 1) { values[id] = value; w.drip_midi_param(midi, id, value); post(T_PARAM, id, value); save(); }
+      if ((kind === 2 || kind === 3) && tapes.note(id, kind === 2 ? value : 0)) continue;
       if (kind === 2) post(T_NOTE, id, value);
       if (kind === 3) post(T_NOTE, id, 0);
+      if (kind === 40) tapes.hear(Math.floor(id / 100), id % 100, value);
       if (kind === 7) rule(id, value);
       if (kind === 8) w.drip_midi_learn(midi, id);
       if (kind === 9) connect(id);
@@ -263,8 +271,18 @@ const start = async () => {
     flush();
   };
 
+  // ---- the parrot: tapes, and sounds of your own. All of it is in tapes.js.
+  const tapes = makeTapes({
+    w, panel, block, mail, values, deep, drain, flush, wake, tell, bytes, tele, teleSize, rests,
+    get audio() { return audio; }, get ready() { return !!send; }, get latest() { return latest; },
+    at(t, run) { flush(); hold = t; try { run(); drain(); } finally { hold = 0; } },
+    wish: kind => wish(kind), song: () => giveBytes(F_SONG), takeSong: data => takeSong(data), deliver: (n, d) => deliver(n, d), tellAll: () => { postAll(); deep.forEach((v, i) => { if (v === rests[i]) post(T_DEEP, i, v); }); flush(); save(); }, fileName: () => fileName(F_SONG),
+  });
+
   // ---- files
   const takeFiles = async list => {
+    list = await tapes.take([...list]);
+    if (!list.length) return;
     let sounds = 0, read = 0, big = 0, songs = 0, torn = false;
     for (const f of [...list].slice(0, 64)) {
       if (f.size > BIGGEST) { big++; continue; }
@@ -281,7 +299,7 @@ const start = async () => {
   };
   files.addEventListener('change', () => { takeFiles(files.files); files.value = ''; });
   // A phone may grey out endings it has never heard of.
-  if (!matchMedia('(pointer:coarse)').matches) files.accept = '.syx,.drip,.dripsong';
+  if (!matchMedia('(pointer:coarse)').matches) files.accept = '.syx,.drip,.dripsong,.dripall,.zip,audio/*';
   // Some pages that show drip save files only in their own way, and only of kinds they know. A zip is one.
   let keeper = null;
   window.claude?.use?.('downloads').then(k => { keeper = k; }, () => {});
@@ -459,7 +477,7 @@ onmessage = ({ data: [bytes, rate, song, parts] }) => {
   const grant = () => {
     const all = [...wishes];
     wishes.clear();
-    for (const kind of all) if (kind === LINK) copyLink(); else if (kind) saveFile(kind); else files.click();
+    for (const kind of all) if (kind === LINK) copyLink(); else if (kind === -2) tapes.share(); else if (kind) saveFile(kind); else files.click();
   };
   const wish = kind => { wishes.add(kind); if (finger === null) grant(); };
   const carries = e => e.dataTransfer?.types.includes('Files');
@@ -497,6 +515,7 @@ onmessage = ({ data: [bytes, rate, song, parts] }) => {
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
     if (latest) new Float32Array(w.memory.buffer, tele, teleSize).set(latest);
+    tapes.tick();
     const t = performance.now();
     const n = w.drip_panel_frame(panel, fb, W * H, back, W * H, W, H, dt, tele, teleSize, rects, 512);
     if (!image || image.data.buffer !== w.memory.buffer) image = new ImageData(new Uint8ClampedArray(w.memory.buffer, fb, W * H * 4), W, H);
@@ -511,6 +530,7 @@ onmessage = ({ data: [bytes, rate, song, parts] }) => {
     drain();
   };
   requestAnimationFrame(frame);
+  if (location.protocol === 'file:') self.T = { w, panel, tapes, deep, values, get latest() { return latest; } };
 
   // ---- hands
   const at = e => {
@@ -662,6 +682,7 @@ onmessage = ({ data: [bytes, rate, song, parts] }) => {
         if (deep[id] !== value) { deep[id] = value; w.drip_panel_deep(panel, id, value); post(T_DEEP, id, value); save(); }
         continue;
       }
+      if ((kind === 2 || kind === 3) && tapes.note(id, kind === 2 ? value : 0)) continue;
       post(T_MIDI, kind, id, value);
     }
     flush();
@@ -736,6 +757,7 @@ onmessage = ({ data: [bytes, rate, song, parts] }) => {
   w.drip_panel_told(panel, 0, 3); // here are links, and songs become sound
   songWaits();
   openLink();
+  tapes.begin();
   addEventListener('hashchange', openLink);
 };
 // ---- as an installed desktop app: its own window size and icon

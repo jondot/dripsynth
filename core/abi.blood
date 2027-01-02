@@ -406,3 +406,17 @@ pub fn c_bounce_progress(b: Bounce) -> f32 { b.progress() }
 /// The 44 bytes that come first in the WAV file.
 @export("drip_wave_head")
 pub fn c_wave_head(bytes: u32, sample_rate: u32, mut out: [u8]) { wave_head(bytes, sample_rate, mut out) }
+
+// ---- the parrot's tapes: what the sound side says about them. See tape.blood.
+
+@export("drip_tape_set")
+pub fn c_tape_set(mut p: Panel, key: i32, what: i32, value: f32) { p.tape_set(key, what, value) }
+
+@export("drip_tape_wave")
+pub fn c_tape_wave(mut p: Panel, key: i32, lane: i32, peaks: [f32]) { p.tape_wave(key, lane, peaks) }
+
+@export("drip_tape_name")
+pub fn c_tape_name(mut p: Panel, key: i32, name: [u8]) { p.tape_name(key, name) }
+
+@export("drip_tape_song")
+pub fn c_tape_song(mut p: Panel, n: i32) { p.tape_song(n) }

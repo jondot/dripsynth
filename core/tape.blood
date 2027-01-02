@@ -1,0 +1,908 @@
+/// What the parrot holds: four keys for tapes and for sounds of your own. An empty one listens, a full
+/// one plays. The sound itself lives with whoever shows the panel, and it says here what there is.
+namespace drip
+
+const EV_TAPE: i32 = 40
+const TAPES: i32 = 4
+const WAVE_N: i32 = 240
+
+// how a key is doing
+const TS_EMPTY: i32 = 0
+const TS_FULL: i32 = 1
+const TS_PLAYS: i32 = 2
+const TS_WAITS: i32 = 3
+const TS_LOADS: i32 = 4
+
+// what a lane holds
+const L_VOICE: i32 = 0
+const L_BEAT: i32 = 1
+const L_BASS: i32 = 2
+const L_MUSIC: i32 = 3
+const L_SONG: i32 = 4
+const LANE_TITLES: [str; 5] = ["voice", "drums", "bass", "music", "the song"]
+const LANE_FRIENDS: [str; 5] = ["you sing", "bunny plays", "whale plays", "octopus plays", "off"]
+const STYLE_NAMES: [str; 4] = ["as it is", "tiny", "giant", "robot"]
+
+@repr(C)
+@derive(Copy)
+pub struct TapeKey {
+    state: i32,
+    /// 0 is a tape and plays along, 1 is a sound that the keys play.
+    kind: i32,
+    lanes: i32,
+    what: [i32; 4],
+    off: [i32; 4],
+    name: Label,
+    at: f32,
+    bpm: f32,
+    /// 1 when the band follows it, 0 when nobody knows its tempo.
+    sure: i32,
+    loud: f32,
+    style: i32,
+    bars: i32,
+    seconds: f32,
+    from: f32,
+    to: f32,
+    note: i32,
+    /// 1 for what came in through the microphone.
+    said: i32,
+}
+
+@repr(C)
+pub struct TapePage {
+    keys: [TapeKey; 4],
+    wave: [f32; 3840],
+    press: [f32; 5],
+    hover: [f32; 5],
+    seen: [u32; 5],
+    hot: i32,
+    held: i32,
+    sheet: i32,
+    key: i32,
+    over: i32,
+    hand: i32,
+    grip: i32,
+    stale: i32,
+    sure_until: f32,
+    /// The key that listens, from 1; how far; how many beats until it starts; how loud it is.
+    rec: i32,
+    rec_time: f32,
+    rec_wait: i32,
+    rec_bars: f32,
+    rec_level: f32,
+    rec_wave: [f32; 240],
+    rec_n: i32,
+    mouth: f32,
+    listen: f32,
+    lost: f32,
+    taps: i32,
+    tapped: f32,
+    note: i32,
+    bird: Player,
+    rested: [i32; 3],
+    guests: [i32; 3],
+}
+
+// ---- where things are
+
+fn tape_spot(i: i32) -> Place {
+    if i < 4 { at_spot(tray_x(3) + 5.0 + i.to_f32() * KEY_STEP, TRAY_Y + 5.0, KEY_W, TRAY_H - 11.0) } else { at_spot(tray_x(3) + GROW_X, TRAY_Y + 5.0, GROW_W, TRAY_H - 11.0) }
+}
+
+const TI_CLOSE: i32 = 1
+const TI_SHARE: i32 = 2
+const TI_DROP: i32 = 3
+const TI_LOUD: i32 = 4
+const TI_ALONG: i32 = 5
+const TI_KEYS: i32 = 6
+const TI_LANE: i32 = 10
+const TI_WAVE: i32 = 14
+const TI_TAP: i32 = 20
+const TI_HALF: i32 = 21
+const TI_TWICE: i32 = 22
+const TI_LESS: i32 = 23
+const TI_MORE: i32 = 24
+const TI_STYLE: i32 = 30
+const TI_SAY: i32 = 40
+const TI_OPEN: i32 = 41
+const TI_DEMO: i32 = 42
+const TI_DONE: i32 = 44
+const TI_AGAIN: i32 = 45
+const TI_COUNT: i32 = 46
+// what else goes out: a key of the tray went down or up, all stop, all go on
+const TE_DOWN: i32 = 90
+const TE_UP: i32 = 91
+const TE_STOP: i32 = 92
+const TE_RESUME: i32 = 93
+const TE_FROM: i32 = 94
+const TE_TO: i32 = 95
+const TE_SEEK: i32 = 96
+
+const WAVE_X: f32 = 200.0
+const SIDE_X: f32 = 884.0
+
+fn Panel.tape_lane(p: Panel, i: i32) -> Place {
+    let n = std.num.max(p.tape.keys[p.tape.key.to_u64()].lanes, 1)
+    let step = 132.0 / n.to_f32()
+    at_spot(62.0, GS_Y + 41.0 + i.to_f32() * step, SIDE_X - 76.0, step - 3.0)
+}
+
+fn Panel.tape_item(p: Panel, i: i32) -> Place {
+    let t = p.tape.keys[p.tape.key.to_u64()]
+    let y = GS_Y + 9.0
+    if p.tape.rec > 0 {
+        return match i {
+            TI_DONE => at_spot(1038.0, y, 98.0, 24.0)
+            TI_AGAIN => at_spot(938.0, y, 92.0, 24.0)
+            _ => NO_SPOT
+        }
+    }
+    if i == TI_CLOSE { return at_spot(1108.0, y - 2.0, 34.0, 28.0) }
+    if t.state == TS_LOADS { return NO_SPOT }
+    if t.state == TS_EMPTY {
+        return match i {
+            TI_SAY | TI_OPEN | TI_DEMO => at_spot(62.0 + (i - TI_SAY).to_f32() * 361.3, GS_Y + 42.0, 351.3, 124.0)
+            _ => NO_SPOT
+        }
+    }
+    match i {
+        TI_LOUD => at_spot(486.0, y, 112.0, 24.0)
+        TI_ALONG => at_spot(640.0, y, 104.0, 24.0)
+        TI_KEYS => at_spot(746.0, y, 104.0, 24.0)
+        TI_SHARE => at_spot(884.0, y, 104.0, 24.0)
+        TI_DROP => at_spot(996.0, y, 104.0, 24.0)
+        n if n >= TI_LANE && n < TI_WAVE => {
+            if i - TI_LANE >= t.lanes || t.lanes < 2 { return NO_SPOT }
+            let s = p.tape_lane(i - TI_LANE)
+            at_spot(s.x, s.y, WAVE_X - 70.0, s.h)
+        }
+        TI_WAVE => {
+            let x = if t.lanes > 1 { WAVE_X } else { 62.0 }
+            at_spot(x, GS_Y + 41.0, SIDE_X - 14.0 - x, 129.0)
+        }
+        n if n >= TI_STYLE && n < TI_SAY => {
+            if t.said == 0 { return NO_SPOT }
+            let k = i - TI_STYLE
+            at_spot(SIDE_X + (k % 2).to_f32() * 127.5, GS_Y + 60.0 + (k / 2).to_f32() * 56.0, 124.5, 53.0)
+        }
+        TI_TAP => if t.said == 1 { NO_SPOT } else { at_spot(SIDE_X, GS_Y + 96.0, 252.0, 42.0) }
+        TI_HALF => if t.said == 1 { NO_SPOT } else { at_spot(SIDE_X, GS_Y + 143.0, 60.0, 27.0) }
+        TI_TWICE => if t.said == 1 { NO_SPOT } else { at_spot(SIDE_X + 64.0, GS_Y + 143.0, 60.0, 27.0) }
+        TI_LESS => if t.said == 1 { NO_SPOT } else { at_spot(SIDE_X + 128.0, GS_Y + 143.0, 60.0, 27.0) }
+        TI_MORE => if t.said == 1 { NO_SPOT } else { at_spot(SIDE_X + 192.0, GS_Y + 143.0, 60.0, 27.0) }
+        _ => NO_SPOT
+    }
+}
+
+fn Panel.tape_item_at(p: Panel, x: f32, y: f32) -> i32 {
+    for i in 1i32..TI_COUNT { if p.tape_item(i).has(x, y) { return i } }
+    0
+}
+
+// ---- hands
+
+fn Panel.tape_says(mut p: Panel, key: i32, what: i32, value: f32) { p.send(EV_TAPE, key * 100 + what, value) }
+
+/// Whether a tape plays, so that the clock has to go on.
+fn Panel.tape_runs(p: Panel) -> bool {
+    for i in 0..4 {
+        let t = p.tape.keys[i]
+        if t.kind == 0 && (t.state == TS_PLAYS || t.state == TS_WAITS) { return true }
+    }
+    false
+}
+
+fn Panel.open_tapes(mut p: Panel, key: i32) {
+    if p.open > 0 { p.shut_library() }
+    if p.band.sheet > 0 { p.shut_riffs() }
+    if p.tape.sheet == 0 { p.worn = 0 }
+    p.tape.sheet = 1
+    p.tape.key = key
+    p.tape.stale = 1
+    p.tape.sure_until = 0.0
+}
+
+fn Panel.shut_tapes(mut p: Panel) {
+    if p.tape.sheet == 0 { return }
+    if p.tape.rec > 0 { p.tape_says(p.tape.rec - 1, TI_DONE, 0.0) }
+    p.tape.sheet = 0
+    p.tape.over = 0
+    p.tape.hand = 0
+    p.worn = 0
+}
+
+/// The one it is about when you ask the parrot itself.
+fn Panel.tape_near(p: Panel) -> i32 {
+    for i in 0i32..4 { if p.tape.keys[i.to_u64()].state >= TS_PLAYS { return i } }
+    p.tape.key
+}
+
+/// A tap on the parrot: whatever plays stops, and comes back.
+fn Panel.tap_parrot(mut p: Panel) {
+    if p.tape.rec > 0 { return p.tape_says(p.tape.rec - 1, TI_DONE, 0.0) }
+    p.tape.bird.squash_v += 14.0
+    for i in 0i32..4 { if p.tape.keys[i.to_u64()].state >= TS_PLAYS { return p.tape_says(4, TE_STOP, 1.0) } }
+    p.tape_says(4, TE_RESUME, 1.0)
+}
+
+fn Panel.tape_pointer(mut p: Panel, kind: i32, x: f32, y: f32) -> bool {
+    if p.held >= 0 || p.band.held >= 0 { return false }
+    if p.tape.sheet > 0 && p.tape.held < 0 && (p.tape.hand > 0 || within(x, y, GS_X, GS_Y, GS_W, GS_H)) {
+        p.hot = -1
+        p.band.hot = -1
+        p.tape.hot = -1
+        p.tape_sheet_pointer(kind, x, y)
+        return true
+    }
+    if p.tape.over != 0 {
+        p.tape.over = 0
+        p.tape.stale = 1
+    }
+    let at = -1i32
+    for i in 0i32..5 { if tape_spot(i).has(x, y) { at = i } }
+    if p.tape.held < 0 { p.tape.hot = at }
+    if (kind == DOWN || kind == DOUBLE) && at >= 0 {
+        p.tape.held = at
+        p.awake_at = p.time
+        if at == 4 { if p.tape.sheet > 0 { p.shut_tapes() } else { p.open_tapes(p.tape_near()) } } else if p.tape.sheet > 0 && p.tape.key != at && p.tape.rec == 0 {
+            // with the panel open you look at a key first
+            p.tape.key = at
+            p.tape.stale = 1
+        } else { p.tape_says(at, TE_DOWN, 0.0) }
+        p.band.hot = -1
+        p.hot = -1
+        return true
+    }
+    if kind == UP && p.tape.held >= 0 {
+        if p.tape.held < 4 { p.tape_says(p.tape.held, TE_UP, 0.0) }
+        p.tape.held = -1
+        return true
+    }
+    if at >= 0 || p.tape.held >= 0 {
+        p.band.hot = -1
+        p.hot = -1
+        return true
+    }
+    false
+}
+
+fn Panel.tape_sheet_pointer(mut p: Panel, kind: i32, x: f32, y: f32) {
+    let key = p.tape.key
+    let t = p.tape.keys[key.to_u64()]
+    let wave = p.tape_item(TI_WAVE)
+    let along = unit((x - wave.x - 6.0) / std.f32.max(wave.w - 12.0, 1.0))
+    if kind == MOVE && p.tape.hand == TI_LOUD {
+        p.tape.keys[key.to_u64()].loud = unit((x - 496.0) / 92.0)
+        p.tape.stale = 1
+        return p.tape_says(key, TI_LOUD, unit((x - 496.0) / 92.0))
+    }
+    if kind == MOVE && p.tape.hand == TI_WAVE && p.tape.grip > 0 {
+        p.tape.stale = 1
+        return p.tape_says(key, if p.tape.grip == 1 { TE_FROM } else { TE_TO }, along)
+    }
+    let at = p.tape_item_at(x, y)
+    if at != p.tape.over {
+        p.tape.over = at
+        p.tape.stale = 1
+    }
+    if kind == UP {
+        // letting go hears what was cut
+        if p.tape.grip > 0 { p.tape_says(key, TE_SEEK, -1.0) }
+        p.tape.hand = 0
+        p.tape.grip = 0
+        return
+    }
+    if kind != DOWN && kind != DOUBLE { return }
+    p.tape.hand = std.num.max(at, 1)
+    p.tape.stale = 1
+    if at == TI_CLOSE { return p.shut_tapes() }
+    if at == TI_DROP && p.time >= p.tape.sure_until {
+        p.tape.sure_until = p.time + 2.5
+        return
+    }
+    if at == TI_LOUD {
+        let v = if kind == DOUBLE { 0.8 } else { unit((x - 496.0) / 92.0) }
+        p.tape.keys[key.to_u64()].loud = v
+        return p.tape_says(key, TI_LOUD, v)
+    }
+    if at == TI_WAVE {
+        if t.kind == 1 {
+            p.tape.grip = if (along - t.from).abs() < (along - t.to).abs() { 1 } else { 2 }
+            return p.tape_says(key, if p.tape.grip == 1 { TE_FROM } else { TE_TO }, along)
+        }
+        return p.tape_says(key, TE_SEEK, along)
+    }
+    if at == TI_TAP { p.tape.tapped = p.time }
+    if at >= TI_LANE && at < TI_LANE + 4 {
+        // who is not on the tape is played by a friend
+        let k = (at - TI_LANE).to_u64()
+        let off = 1 - t.off[k]
+        p.tape.keys[key.to_u64()].off[k] = off
+        p.tape_says(key, at, off.to_f32())
+        let part = match t.what[k] {
+            L_BEAT => BEAT
+            L_BASS => BASS
+            L_MUSIC => CHORDS
+            _ => -1
+        }
+        if part < 0 || t.state < TS_PLAYS || t.state == TS_LOADS { return }
+        let now = p.wants(part)
+        if off == 1 && now == 0 {
+            p.start_riff(part * 4 + std.num.max(p.band.resume[part.to_u64()], 1) - 1, true)
+            p.tape.guests[part.to_u64()] = 1
+        }
+        if off == 0 && now > 0 {
+            p.start_riff(part * 4 + now - 1, false)
+            p.band.resume[part.to_u64()] = now
+        }
+        return
+    }
+    if at > 0 { p.tape_says(key, at, 1.0) }
+}
+
+/// Which friend plays what lies on a lane, or -1.
+fn lane_part(what: i32) -> i32 {
+    match what {
+        L_BEAT => BEAT
+        L_BASS => BASS
+        L_MUSIC => CHORDS
+        _ => -1
+    }
+}
+
+/// A tape that starts takes the seats of the friends it has parts for, and wakes the ones it leaves
+/// to them. When it ends they all go back to what they did.
+fn Panel.tape_seats(mut p: Panel, key: i32, on: bool) {
+    let t = p.tape.keys[key.to_u64()]
+    for i in 0i32..t.lanes {
+        let part = lane_part(t.what[i.to_u64()])
+        if part < 0 { continue }
+        let j = part.to_u64()
+        let now = p.wants(part)
+        if on {
+            if t.off[i.to_u64()] == 0 && now > 0 {
+                p.tape.rested[j] = now
+                p.start_riff(part * 4 + now - 1, false)
+                p.band.resume[j] = now
+            }
+            if t.off[i.to_u64()] == 1 && now == 0 {
+                p.start_riff(part * 4 + std.num.max(p.band.resume[j], 1) - 1, true)
+                p.tape.guests[j] = 1
+            }
+            continue
+        }
+        if p.tape.guests[j] > 0 && now > 0 {
+            p.start_riff(part * 4 + now - 1, false)
+            p.band.resume[j] = now
+        }
+        if p.tape.rested[j] > 0 && now == 0 { p.start_riff(part * 4 + p.tape.rested[j] - 1, true) }
+        p.tape.guests[j] = 0
+        p.tape.rested[j] = 0
+    }
+}
+
+// ---- what the sound side says
+
+const TV_STATE: i32 = 0
+const TV_KIND: i32 = 1
+const TV_LANES: i32 = 2
+const TV_AT: i32 = 3
+const TV_BPM: i32 = 4
+const TV_SURE: i32 = 5
+const TV_LOUD: i32 = 6
+const TV_STYLE: i32 = 7
+const TV_BARS: i32 = 8
+const TV_SECONDS: i32 = 9
+const TV_FROM: i32 = 10
+const TV_TO: i32 = 11
+const TV_NOTE: i32 = 12
+const TV_SAID: i32 = 13
+const TV_WHAT: i32 = 20
+const TV_OFF: i32 = 30
+// for all of them
+const TV_REC: i32 = 40
+const TV_REC_TIME: i32 = 41
+const TV_REC_WAIT: i32 = 42
+const TV_REC_BARS: i32 = 43
+const TV_REC_LEVEL: i32 = 44
+const TV_MOUTH: i32 = 45
+const TV_TAPS: i32 = 46
+const TV_CLOCK: i32 = 47
+const TV_TEMPO: i32 = 48
+const TV_TUNE: i32 = 49
+const TV_OPEN: i32 = 50
+const TV_SEATS: i32 = 51
+
+pub fn Panel.tape_set(mut p: Panel, key: i32, what: i32, v: f32) {
+    if key < 0 || key >= TAPES || !std.f32.is_finite(v) { return }
+    let k = key.to_u64()
+    let n = v.to_i32()
+    if what != TV_MOUTH { p.tape.stale = 1 }
+    match what {
+        TV_STATE => p.tape.keys[k].state = n
+        TV_KIND => p.tape.keys[k].kind = n
+        TV_LANES => p.tape.keys[k].lanes = std.num.clamp(n, 0, 4)
+        TV_AT => p.tape.keys[k].at = v
+        TV_BPM => p.tape.keys[k].bpm = v
+        TV_SURE => p.tape.keys[k].sure = n
+        TV_LOUD => p.tape.keys[k].loud = v
+        TV_STYLE => p.tape.keys[k].style = n
+        TV_BARS => p.tape.keys[k].bars = n
+        TV_SECONDS => p.tape.keys[k].seconds = v
+        TV_FROM => p.tape.keys[k].from = v
+        TV_TO => p.tape.keys[k].to = v
+        TV_NOTE => p.tape.keys[k].note = n
+        TV_SAID => p.tape.keys[k].said = n
+        w if w >= TV_WHAT && w < TV_WHAT + 4 => p.tape.keys[k].what[(what - TV_WHAT).to_u64()] = std.num.clamp(n, 0, 4)
+        w if w >= TV_OFF && w < TV_OFF + 4 => p.tape.keys[k].off[(what - TV_OFF).to_u64()] = n
+        TV_REC => {
+            if p.tape.rec != n { p.tape.rec_n = 0 }
+            p.tape.rec = n
+        }
+        TV_REC_TIME => p.tape.rec_time = v
+        TV_REC_WAIT => p.tape.rec_wait = n
+        TV_REC_BARS => p.tape.rec_bars = v
+        TV_REC_LEVEL => {
+            p.tape.rec_level = v
+            if p.tape.rec_wait == 0 && p.tape.rec > 0 {
+                if p.tape.rec_n >= WAVE_N {
+                    for i in 1..WAVE_N.to_u64() { p.tape.rec_wave[i - 1] = p.tape.rec_wave[i] }
+                    p.tape.rec_n = WAVE_N - 1
+                }
+                p.tape.rec_wave[p.tape.rec_n.to_u64()] = v
+                p.tape.rec_n += 1
+            }
+        }
+        TV_MOUTH => p.tape.mouth = v
+        TV_TAPS => p.tape.taps = n
+        TV_CLOCK => p.run_clock(v > 0.5)
+        TV_TEMPO => p.set(P_BPM, unit((v - 60.0) / 120.0))
+        TV_TUNE => p.play_put(G_TUNE, choice_value(std.num.clamp(n + 12, 0, 24), 25))
+        TV_SEATS => {
+            // everyone stopped together, so nobody has a seat to go back to
+            if v < 0.0 {
+                p.tape.rested = [0; 3]
+                p.tape.guests = [0; 3]
+            } else { p.tape_seats(key, v > 0.5) }
+        }
+        TV_OPEN => { if v > 0.5 { p.open_tapes(key) } else { p.shut_tapes() } }
+        _ => {}
+    }
+}
+
+pub fn Panel.tape_wave(mut p: Panel, key: i32, lane: i32, peaks: [f32]) {
+    if key < 0 || key >= TAPES || lane < 0 || lane > 3 || peaks.len() < WAVE_N.to_u64() { return }
+    p.tape.stale = 1
+    for i in 0..WAVE_N.to_u64() {
+        let at = ((key * 4 + lane) * WAVE_N).to_u64() + i
+        p.tape.wave[at] = peaks[i]
+    }
+}
+
+pub fn Panel.tape_name(mut p: Panel, key: i32, name: view [u8]) {
+    if key < 0 || key >= TAPES { return }
+    let l = label()
+    for b in name { l.letter(b) }
+    p.tape.keys[key.to_u64()].name = l
+    p.tape.stale = 1
+}
+
+// ---- how it looks
+
+fn tape_tone(look: i32) -> Rgb { suit(look).tones[2] }
+
+/// A wave as thin bars, `n` of them. What was played is full, and the rest paler.
+fn Panel.draw_tape(p: Panel, mut fb: [u32], c: Canvas, key: i32, lane: i32, x: f32, y: f32, w: f32, h: f32, n: i32, ink: Rgb, a: f32, at: f32) {
+    let from = (key * 4 + lane) * WAVE_N
+    let dx = w / n.to_f32()
+    for i in 0i32..n {
+        let v = 0.0f32
+        for j in i * WAVE_N / n..std.num.max((i + 1) * WAVE_N / n, i * WAVE_N / n + 1) { v = std.f32.max(v, p.tape.wave[(from + j).to_u64()]) }
+        let tall = std.f32.max(v * h, std.f32.min(1.6, dx * 0.6))
+        let done = at < 0.0 || (i.to_f32() + 0.5) / n.to_f32() <= at
+        fill_box(mut fb, c, x + i.to_f32() * dx + dx * 0.16, y + (h - tall) * 0.5, dx * 0.68, tall, dx * 0.3, ink, if done { a } else { a * 0.42 })
+    }
+}
+
+/// A round microphone in a few lines, and a folder of sound.
+fn mic_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, k: f32, ink: Rgb) {
+    fill_box(mut fb, c, x - 3.4 * k, y - 9.0 * k, 6.8 * k, 12.0 * k, 3.4 * k, ink, 1.0)
+    smile(mut fb, c, x, y - 1.0 * k, 6.6 * k, 1.9 * k, false, ink, 1.0)
+    line(mut fb, c, x, y + 6.4 * k, x, y + 9.4 * k, 1.9 * k, ink, 1.0)
+}
+
+fn note_mark(mut fb: [u32], c: Canvas, x: f32, y: f32, k: f32, ink: Rgb) {
+    fill_circle(mut fb, c, x - 4.6 * k, y + 5.6 * k, 3.2 * k, ink, 1.0)
+    fill_circle(mut fb, c, x + 5.0 * k, y + 3.6 * k, 3.2 * k, ink, 1.0)
+    line(mut fb, c, x - 2.2 * k, y + 5.0 * k, x - 2.2 * k, y - 7.0 * k, 1.9 * k, ink, 1.0)
+    line(mut fb, c, x + 7.4 * k, y + 3.0 * k, x + 7.4 * k, y - 9.0 * k, 1.9 * k, ink, 1.0)
+    line(mut fb, c, x - 2.2 * k, y - 7.0 * k, x + 7.4 * k, y - 9.0 * k, 3.2 * k, ink, 1.0)
+}
+
+fn Panel.tape_sign(p: Panel, i: i32) -> u32 {
+    let k = i.to_u64()
+    let o = (p.tape.press[k] * 15.0).to_u32() * 16u32 + (p.tape.hover[k] * 7.0).to_u32()
+    if i == 4 { return o * 2u32 + (if p.tape.sheet > 0 { 1u32 } else { 0u32 }) + 1u32 }
+    let t = p.tape.keys[k]
+    let live = if p.tape.rec == i + 1 || t.state >= TS_WAITS { (p.time * 24.0).to_u32() } else { (t.at * 64.0).to_u32() }
+    let q = o.wrapping_mul(7u32).wrapping_add(t.state.to_u32()).wrapping_mul(131u32).wrapping_add(live % 4096u32)
+    let sum = (t.seconds * 100.0).to_u32().wrapping_add((t.name.n * 977u64).to_u32()).wrapping_add(t.kind.to_u32() * 31u32).wrapping_add((p.tape.wave[(i * 4 * WAVE_N + 40).to_u64()] * 255.0).to_u32())
+    for j in 0..t.name.n { sum = sum.wrapping_mul(31u32).wrapping_add(t.name.b[j].to_u32()) }
+    for j in 0..4 { sum = sum.wrapping_mul(3u32).wrapping_add(t.off[j].to_u32()) }
+    q.wrapping_mul(2654435u32).wrapping_add(sum).wrapping_mul(3u32).wrapping_add(if p.tape.sheet > 0 && p.tape.key == i { 1u32 } else { 0u32 })
+}
+
+fn Panel.draw_tape_key(p: Panel, mut fb: [u32], c: Canvas, i: i32) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let s = tape_spot(i)
+    let press = p.tape.press[i.to_u64()]
+    let hover = p.tape.hover[i.to_u64()]
+    let y = press * 1.6
+    let tone = tape_tone(c.skin)
+    let hot = accent(c.skin)
+    if i == 4 {
+        let on = p.tape.sheet > 0
+        key_box(mut fb, c, plain_piece(s), 7.0, if on { hot } else { z.key }, press, hover)
+        return grow_mark(mut fb, c, s.x + s.w * 0.5, s.y + s.h * 0.5 + y, if on { on_accent(c.skin) } else if c.skin == GILT || c.skin == MOD { z.key_ink } else { hot })
+    }
+    let t = p.tape.keys[i.to_u64()]
+    let mid = s.x + s.w * 0.5
+    let rec = p.tape.rec == i + 1
+    let blink = (p.time * 5.0).to_i32() % 2 == 0
+    let lit = !rec && (t.state == TS_PLAYS || (t.state == TS_WAITS && blink))
+    let face = if rec { hot } else if lit { tone } else { z.key }
+    key_box(mut fb, c, plain_piece(s), 7.0, face, press, hover)
+    let ink = if rec { on_accent(c.skin) } else if lit { ink_on(tone) } else { mix(z.key_ink, z.key, 0.12) }
+    if rec {
+        if p.tape.rec_wait > 0 {
+            let l = label()
+            l.number(p.tape.rec_wait)
+            l.draw(mut fb, c, mid - l.width(15.0) * 0.5, s.y + 30.0 + y, 15.0, 3.2, ink, 1.0)
+        } else {
+            for k in 0i32..5 {
+                let n = p.tape.rec_n - 5 + k
+                let v = if n >= 0 { p.tape.rec_wave[n.to_u64()] } else { 0.0 }
+                let tall = 3.0 + unit(v * 1.3) * 21.0
+                fill_box(mut fb, c, mid - 12.2 + k.to_f32() * 5.2, s.y + 20.0 + y - tall * 0.5, 3.4, tall, 1.7, ink, 1.0)
+            }
+        }
+        let l = words("listening")
+        let size = std.f32.min(4.7, 4.7 * (s.w - 4.0) / l.width(4.7))
+        return l.draw(mut fb, c, mid - l.width(size) * 0.5, s.y + 42.0 + y, size, size * 0.21, ink, 1.0)
+    }
+    if t.state == TS_EMPTY {
+        mic_mark(mut fb, c, mid, s.y + 21.0 + y, 1.06, mix(ink, face, 0.42 - hover * 0.42))
+        let l = words("say it")
+        return l.draw(mut fb, c, mid - l.width(4.7) * 0.5, s.y + 42.0 + y, 4.7, 1.0, ink, 0.55 + hover * 0.4)
+    }
+    if t.state == TS_LOADS {
+        for k in 0i32..3 { fill_circle(mut fb, c, mid - 8.0 + k.to_f32() * 8.0, s.y + 20.0 + y - sin_turn(unit(p.time * 1.4 - std.f32.floor(p.time * 1.4) - k.to_f32() * 0.16) * 0.5) * 5.0, 2.2, tone, 1.0) }
+    } else if t.kind == 1 {
+        // a sound of your own: a wave over four small keys
+        p.draw_tape(mut fb, c, i, 0, s.x + 5.0, s.y + 8.0 + y, s.w - 10.0, 12.0, 9, ink, 1.0, -1.0)
+        for k in 0i32..4 { fill_box(mut fb, c, s.x + 6.0 + k.to_f32() * (s.w - 11.6) / 4.0, s.y + 23.0 + y, (s.w - 12.0) / 4.0 - 1.2, 8.0, 1.4, ink, if k % 2 == 0 { 0.9 } else { 0.5 }) }
+    } else if t.lanes > 1 {
+        let step = 23.0 / t.lanes.to_f32()
+        for k in 0i32..t.lanes {
+            let off = t.off[k.to_u64()] == 1
+            p.draw_tape(mut fb, c, i, k, s.x + 5.0, s.y + 8.0 + y + k.to_f32() * step, s.w - 10.0, step - 1.0, 10, ink, if off { 0.22 } else { 1.0 }, if t.state == TS_PLAYS { t.at } else { -1.0 })
+        }
+    } else {
+        p.draw_tape(mut fb, c, i, 0, s.x + 5.0, s.y + 9.0 + y, s.w - 10.0, 21.0, 10, ink, 1.0, if t.state == TS_PLAYS { t.at } else { -1.0 })
+    }
+    let size = std.f32.min(4.7, 4.7 * (s.w - 4.0) / std.f32.max(t.name.width(4.7), 1.0))
+    t.name.draw(mut fb, c, mid - t.name.width(size) * 0.5, s.y + 42.0 + y, size, size * 0.21, ink, if lit { 1.0 } else { 0.78 })
+    if t.state == TS_FULL { fill_circle(mut fb, c, s.x + s.w - 5.4, s.y + 5.4 + y, 1.5, tone, 1.0) }
+    if p.tape.sheet > 0 && p.tape.key == i { frame_box(mut fb, c, s.x + 0.9, s.y + 0.9 + y, s.w - 1.8, s.h - 3.0, 6.4, 1.8, z.ink, 1.0) }
+}
+
+/// Paints the tray and the panel, where they changed.
+fn Panel.tape_frame(mut p: Panel, mut fb: [u32], back: [u32], c: Canvas, fresh: bool, step: f32, tele: [f32], mut rects: [i32], first: i32) -> i32 {
+    let count = first
+    p.move_parrot(tele, step)
+    for i in 0i32..5 {
+        let k = i.to_u64()
+        let over = p.tape.hot == i && (p.tape.held < 0 || p.tape.held == i)
+        let down = p.tape.held == i
+        p.tape.press[k] += ((if down { 1.0 } else { 0.0 }) - p.tape.press[k]) * unit(step * (if down { 60.0 } else { 22.0 }))
+        p.tape.hover[k] += ((if over { 1.0 } else { 0.0 }) - p.tape.hover[k]) * unit(step * 28.0)
+        let sign = p.tape_sign(i)
+        if sign == p.tape.seen[k] && !fresh { continue }
+        p.tape.seen[k] = sign
+        let s = tape_spot(i)
+        let r = c.clip(s.x - 0.6, s.y - 0.6, s.w + 1.2, s.h + 3.6)
+        if !fresh {
+            restore(mut fb, back, r)
+            count = grow_rects(mut rects, count, r)
+        }
+        p.draw_tape_key(mut fb, r, i)
+    }
+    if p.tape.sheet == 0 || p.open > 0 { return count }
+    let t = p.tape.keys[p.tape.key.to_u64()]
+    if p.tape.sure_until > 0.0 && p.time > p.tape.sure_until {
+        p.tape.sure_until = 0.0
+        p.tape.stale = 1
+    }
+    if p.tape.rec > 0 || t.state >= TS_PLAYS || p.time - p.tape.tapped < 0.4 { p.tape.stale = 1 }
+    if p.tape.stale == 0 && !fresh { return count }
+    p.tape.stale = 0
+    if fresh { soft_box(mut fb, c, GS_X, GS_Y + 5.0, GS_W, GS_H, 16.0, 12.0, skin(c.skin).dark, 0.34) }
+    let r = c.clip(GS_X, GS_Y, GS_W, GS_H)
+    p.draw_tapes(mut fb, r)
+    grow_rects(mut rects, count, r)
+}
+
+fn Panel.tape_button(p: Panel, mut fb: [u32], c: Canvas, i: i32, l: Label, on: bool, tone: Rgb, large: f32) {
+    let s = p.tape_item(i)
+    if s.w == 0.0 { return }
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let face = if on { tone } else { z.key }
+    fill_box(mut fb, c, s.x, s.y + 1.2, s.w, s.h, 7.0, dark, 0.16)
+    fill_box(mut fb, c, s.x, s.y, s.w, s.h, 7.0, shade(face, if p.tape.over == i { 0.12 } else { 0.0 }, dark), 1.0)
+    let size = std.f32.min(large, large * (s.w - 14.0) / std.f32.max(l.width(large), 1.0))
+    l.draw(mut fb, c, s.x + (s.w - l.width(size)) * 0.5, s.y + s.h * 0.5 + size * 0.46, size, size * 0.23, if on { ink_on(tone) } else { z.key_ink }, 1.0)
+}
+
+fn clock_text(seconds: f32) -> Label {
+    let n = seconds.to_i32()
+    let l = label()
+    l.number(n / 60)
+    l.add(":")
+    if n % 60 < 10 { l.add("0") }
+    l.number(n % 60)
+    l
+}
+
+fn Panel.draw_tapes(p: Panel, mut fb: [u32], c: Canvas) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let key = p.tape.key
+    let t = p.tape.keys[key.to_u64()]
+    let tone = tape_tone(c.skin)
+    let hot = accent(c.skin)
+    let base = GS_Y + 24.8
+    fill_box(mut fb, c, GS_X, GS_Y, GS_W, GS_H, 16.0, shade(z.body[1], -0.26, dark), 1.0)
+    lit_box(mut fb, c, GS_X + 0.8, GS_Y + 0.8, GS_W - 1.6, GS_H - 1.6, 15.2, z.body[0], z.body[1], 0.2)
+    if p.tape.rec > 0 { return p.draw_listening(mut fb, c) }
+
+    let mid = GS_Y + 21.0
+    let a = if p.tape.over == TI_CLOSE { 1.0 } else { 0.6 }
+    line(mut fb, c, 1120.0, mid - 5.0, 1130.0, mid + 5.0, 2.4, z.ink, a)
+    line(mut fb, c, 1120.0, mid + 5.0, 1130.0, mid - 5.0, 2.4, z.ink, a)
+    fill_circle(mut fb, c, 70.0, base - 3.8, 5.0, tone, 1.0)
+    let title = if t.state == TS_EMPTY { words("parrot") } else { t.name }
+    title.draw(mut fb, c, 82.0, base, 10.0, 2.4, z.ink, 1.0)
+    let where = words("on key ")
+    where.number(key + 1)
+    if t.state == TS_EMPTY { where.add(" - empty") } else if t.kind == 1 && t.note > 0 {
+        where.add(", note ")
+        where.add(NOTE_NAMES[(t.note % 12).to_u64()])
+    } else if t.seconds > 0.0 {
+        where.add(", ")
+        let n = t.seconds.to_i32()
+        where.number(n / 60)
+        where.add(if n % 60 < 10 { ":0" } else { ":" })
+        where.number(n % 60)
+    }
+    where.draw(mut fb, c, 82.0 + title.width(10.0) + 10.0, base, 7.6, 1.7, z.soft, 1.0)
+    if t.state == TS_EMPTY { return p.draw_empty(mut fb, c) }
+    if t.state == TS_LOADS { return text_mid(mut fb, c, "the parrot hears it out", GS_X + GS_W * 0.5, GS_Y + 104.0, 11.0, 2.4, z.soft, 1.0) }
+
+    text(mut fb, c, "loud", 456.0, base, 7.0, 1.6, z.soft, 1.0)
+    fill_box(mut fb, c, 496.0, mid - 1.8, 92.0, 3.6, 1.8, z.bed, 1.0)
+    fill_box(mut fb, c, 496.0, mid - 1.8, 92.0 * t.loud, 3.6, 1.8, tone, 1.0)
+    fill_circle(mut fb, c, 496.0 + 92.0 * t.loud, mid + 0.8, 7.0, dark, 0.3)
+    fill_circle(mut fb, c, 496.0 + 92.0 * t.loud, mid, 6.6, z.key, 1.0)
+    ring(mut fb, c, 496.0 + 92.0 * t.loud, mid, 6.4, 1.2, shade(z.key, -0.3, dark), 1.0)
+    p.tape_button(mut fb, c, TI_ALONG, words("plays along"), t.kind == 0, tone, 7.4)
+    p.tape_button(mut fb, c, TI_KEYS, words("on the keys"), t.kind == 1, tone, 7.4)
+    p.tape_button(mut fb, c, TI_SHARE, words("share it all"), false, tone, 7.4)
+    let sure = p.time < p.tape.sure_until
+    p.tape_button(mut fb, c, TI_DROP, words(if sure { "press again" } else { "remove" }), sure, hot, 7.4)
+
+    // what is on it
+    let w = p.tape_item(TI_WAVE)
+    let plays = t.state == TS_PLAYS && t.kind == 0
+    for i in 0i32..t.lanes {
+        let s = p.tape_lane(i)
+        let off = t.off[i.to_u64()] == 1
+        let what = t.what[i.to_u64()].to_u64()
+        let part = match t.what[i.to_u64()] {
+            L_BEAT => crew_tone(c.skin, BEAT)
+            L_BASS => crew_tone(c.skin, BASS)
+            L_MUSIC => crew_tone(c.skin, CHORDS)
+            _ => tone
+        }
+        sunk(mut fb, c, w.x, s.y, w.w, s.h, 7.0, z.bed, dark)
+        if t.lanes > 1 {
+            let over = p.tape.over == TI_LANE + i
+            fill_box(mut fb, c, s.x, s.y + 1.2, WAVE_X - 70.0, s.h, 7.0, dark, 0.16)
+            fill_box(mut fb, c, s.x, s.y, WAVE_X - 70.0, s.h, 7.0, shade(if off { z.key } else { part }, if over { 0.12 } else { 0.0 }, dark), 1.0)
+            let ink = if off { z.key_ink } else { ink_on(part) }
+            let y = s.y + s.h * 0.5
+            text(mut fb, c, if off { LANE_FRIENDS[what] } else { LANE_TITLES[what] }, s.x + 26.0, y + 3.4, 7.6, 1.8, ink, 1.0)
+            if off { ring(mut fb, c, s.x + 14.0, y, 3.6, 1.6, part, 1.0) } else { fill_circle(mut fb, c, s.x + 14.0, y, 3.8, ink, 1.0) }
+        }
+        p.draw_tape(mut fb, c, key, i, w.x + 6.0, s.y + 3.0, w.w - 12.0, s.h - 6.0, if t.lanes > 1 { 120 } else { 160 }, if off { z.soft } else { part }, if off { 0.3 } else { 1.0 }, if plays { t.at } else { -1.0 })
+    }
+    if t.kind == 1 {
+        // the two ends of the sound
+        let x0 = w.x + 6.0 + t.from * (w.w - 12.0)
+        let x1 = w.x + 6.0 + t.to * (w.w - 12.0)
+        fill_box(mut fb, c, w.x + 2.0, w.y + 2.0, std.f32.max(x0 - w.x - 2.0, 0.0), w.h - 4.0, 5.0, z.body[1], 0.72)
+        fill_box(mut fb, c, x1, w.y + 2.0, std.f32.max(w.x + w.w - 2.0 - x1, 0.0), w.h - 4.0, 5.0, z.body[1], 0.72)
+        for side in 0..2 {
+            let x = if side == 0 { x0 } else { x1 }
+            line(mut fb, c, x, w.y + 2.0, x, w.y + w.h - 2.0, 2.4, hot, 1.0)
+            fill_circle(mut fb, c, x, w.y + w.h * 0.5, 7.0, hot, 1.0)
+            fill_circle(mut fb, c, x, w.y + w.h * 0.5, 2.4, on_accent(c.skin), 1.0)
+        }
+    } else if plays { fill_box(mut fb, c, w.x + 5.0 + t.at * (w.w - 12.0), w.y, 2.4, w.h, 1.2, hot, 1.0) }
+
+    if t.said == 1 {
+        text(mut fb, c, "say it like", SIDE_X, GS_Y + 53.0, 7.0, 1.6, z.soft, 1.0)
+        for i in 0i32..4 {
+            p.tape_button(mut fb, c, TI_STYLE + i, label(), t.style == i, tone, 8.0)
+            let s = p.tape_item(TI_STYLE + i)
+            let ink = if t.style == i { ink_on(tone) } else { z.key_ink }
+            style_mark(mut fb, c, i, s.x + s.w * 0.5, s.y + 19.0, ink, if t.style == i { tone } else { z.key })
+            text_mid(mut fb, c, STYLE_NAMES[i.to_u64()], s.x + s.w * 0.5, s.y + 45.0, 7.0, 1.6, ink, 1.0)
+        }
+        return
+    }
+    // how fast it goes
+    let flash = unit(1.0 - (p.time - p.tape.tapped) * 3.2)
+    let l = label()
+    if t.sure == 1 { l.number((t.bpm + 0.5).to_i32()) } else { l.add("free") }
+    l.draw(mut fb, c, SIDE_X + 2.0, GS_Y + 84.0, 30.0, 5.4, z.ink, 1.0)
+    let x = SIDE_X + l.width(30.0) + 16.0
+    text(mut fb, c, if t.sure == 1 { "bpm" } else { "no beat yet" }, x, GS_Y + 66.0, 8.0, 1.8, z.ink, 1.0)
+    text(mut fb, c, if t.sure == 1 { "the band follows" } else { "it just plays" }, x, GS_Y + 83.0, 7.0, 1.6, z.soft, 1.0)
+    let tap = words("tap along")
+    if p.tape.taps > 0 && p.tape.taps < 4 {
+        tap = words("")
+        tap.number(4 - p.tape.taps)
+        tap.add(" more")
+    }
+    p.tape_button(mut fb, c, TI_TAP, tap, t.sure == 0 || flash > 0.0, if t.sure == 0 && flash <= 0.0 { hot } else { tone }, 11.0)
+    p.tape_button(mut fb, c, TI_HALF, words("half"), false, tone, 7.4)
+    p.tape_button(mut fb, c, TI_TWICE, words("double"), false, tone, 7.4)
+    p.tape_button(mut fb, c, TI_LESS, words("-"), false, tone, 11.0)
+    p.tape_button(mut fb, c, TI_MORE, words("+"), false, tone, 11.0)
+}
+
+/// A small face for each way to say it.
+fn style_mark(mut fb: [u32], c: Canvas, i: i32, x: f32, y: f32, ink: Rgb, face: Rgb) {
+    let r = if i == 1 { 7.0 } else if i == 2 { 14.0 } else { 10.5 }
+    let y = if i == 1 { y + 5.0 } else { y }
+    if i == 3 {
+        fill_box(mut fb, c, x - 11.0, y - 9.0, 22.0, 19.0, 4.0, ink, 1.0)
+        line(mut fb, c, x, y - 9.0, x, y - 13.0, 1.8, ink, 1.0)
+        fill_circle(mut fb, c, x, y - 14.0, 2.2, ink, 1.0)
+    } else { fill_circle(mut fb, c, x, y, r, ink, 1.0) }
+    let e = r * 0.36
+    fill_circle(mut fb, c, x - e, y - r * 0.1, std.f32.max(r * 0.14, 1.2), face, 1.0)
+    fill_circle(mut fb, c, x + e, y - r * 0.1, std.f32.max(r * 0.14, 1.2), face, 1.0)
+    if i == 3 { line(mut fb, c, x - 4.6, y + 5.0, x + 4.6, y + 5.0, 1.9, face, 1.0) } else if i == 1 { fill_circle(mut fb, c, x, y + 2.8, 1.4, face, 1.0) } else { smile(mut fb, c, x, y + r * 0.22, r * 0.34, r * 0.13 + 0.4, false, face, 1.0) }
+}
+
+fn Panel.draw_empty(p: Panel, mut fb: [u32], c: Canvas) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let hot = accent(c.skin)
+    let tone = tape_tone(c.skin)
+    for i in 0i32..3 {
+        let s = p.tape_item(TI_SAY + i)
+        let over = p.tape.over == TI_SAY + i
+        fill_box(mut fb, c, s.x, s.y + 1.8, s.w, s.h, 11.0, dark, 0.18)
+        fill_box(mut fb, c, s.x, s.y, s.w, s.h, 11.0, shade(z.key, if over { 0.1 } else { 0.0 }, dark), 1.0)
+        let col = if i == 0 { hot } else { tone }
+        let on = if i == 0 { on_accent(c.skin) } else { ink_on(tone) }
+        let x = s.x + 54.0
+        let y = s.y + s.h * 0.5
+        fill_circle(mut fb, c, x, y + 1.6, if over { 32.0 } else { 30.0 }, dark, 0.2)
+        fill_circle(mut fb, c, x, y, if over { 32.0 } else { 30.0 }, col, 1.0)
+        if i == 0 { mic_mark(mut fb, c, x, y + 1.0, 1.7, on) } else if i == 1 { note_mark(mut fb, c, x, y + 1.0, 1.6, on) } else { play_mark(mut fb, c, x + 1.5, y, false, on) }
+        text(mut fb, c, if i == 0 { "say something" } else if i == 1 { "bring a song" } else { "just try it" }, s.x + 102.0, y - 9.0, 11.0, 2.6, z.key_ink, 1.0)
+        text(mut fb, c, if i == 0 { "the parrot says it back," } else if i == 1 { "a track, or its parts:" } else { "a small song of ours," }, s.x + 102.0, y + 9.0, 7.4, 1.6, z.key_ink, 0.7)
+        text(mut fb, c, if i == 0 { "then it is on your keys" } else if i == 1 { "voice, drums, bass" } else { "already in four parts" }, s.x + 102.0, y + 23.0, 7.4, 1.6, z.key_ink, 0.7)
+    }
+}
+
+/// The panel while it hears you.
+fn Panel.draw_listening(p: Panel, mut fb: [u32], c: Canvas) {
+    let z = suit(c.skin)
+    let dark = skin(c.skin).dark
+    let hot = accent(c.skin)
+    let base = GS_Y + 24.8
+    fill_circle(mut fb, c, 70.0, base - 3.8, 5.0, hot, 0.55 + 0.45 * sin_turn(p.time * 0.8).abs())
+    text(mut fb, c, "the parrot listens", 82.0, base, 10.0, 2.4, z.ink, 1.0)
+    let waits = p.tape.rec_wait > 0
+    text(mut fb, c, if waits { "starts with the next bar" } else if p.tape.rec_bars > 0.0 { "goes round with the band when you press done" } else { "one word becomes a sound for your keys, a whole verse plays along" }, 82.0 + text_width("the parrot listens", 10.0) + 14.0, base, 7.6, 1.7, z.soft, 1.0)
+    let l = if p.tape.rec_bars > 0.0 { words("bar ") } else { clock_text(p.tape.rec_time) }
+    if p.tape.rec_bars > 0.0 { l.number(p.tape.rec_bars.to_i32() + 1) }
+    l.draw(mut fb, c, 920.0 - l.width(11.0), base + 0.6, 11.0, 2.6, z.ink, 1.0)
+    p.tape_button(mut fb, c, TI_AGAIN, words("start over"), false, hot, 7.4)
+    p.tape_button(mut fb, c, TI_DONE, words("done"), true, hot, 7.4)
+    sunk(mut fb, c, 62.0, GS_Y + 42.0, 1074.0, 126.0, 9.0, z.bed, dark)
+    if waits {
+        let n = label()
+        n.number(p.tape.rec_wait)
+        return n.draw(mut fb, c, 599.0 - n.width(52.0) * 0.5, GS_Y + 126.0, 52.0, 9.0, hot, 1.0)
+    }
+    let dx = 1058.0 / WAVE_N.to_f32()
+    for i in 0i32..WAVE_N {
+        let v = if i < p.tape.rec_n { p.tape.rec_wave[i.to_u64()] } else { 0.0 }
+        let tall = std.f32.max(unit(v * 1.3) * 110.0, 2.0)
+        fill_box(mut fb, c, 70.0 + i.to_f32() * dx + 0.6, GS_Y + 105.0 - tall * 0.5, dx - 1.3, tall, 1.5, if i < p.tape.rec_n { hot } else { z.soft }, if i < p.tape.rec_n { 1.0 } else { 0.3 })
+    }
+}
+
+// ---- the parrot itself
+
+fn Panel.move_parrot(mut p: Panel, tele: [f32], dt: f32) {
+    let b = p.tape.bird
+    let plays = false
+    let lost = false
+    let ready = false
+    for i in 0..4 {
+        let t = p.tape.keys[i]
+        if t.state == TS_PLAYS || t.state == TS_WAITS {
+            plays = true
+            if t.kind == 1 { ready = true } else if t.sure == 0 && t.said == 0 { lost = true }
+        }
+    }
+    let hears = p.tape.rec > 0
+    let up = plays || hears || p.tape.mouth > 0.04 || p.tape.sheet > 0
+    b.awake += ((if up { 1.0 } else { 0.0 }) - b.awake) * unit(dt * (if up { 9.0 } else { 2.0 }))
+    p.tape.listen += ((if hears { 1.0 } else { 0.0 }) - p.tape.listen) * unit(dt * 9.0)
+    p.tape.lost += ((if lost && !ready { 1.0 } else { 0.0 }) - p.tape.lost) * unit(dt * 6.0)
+    let picks = p.tape.sheet > 0 && !hears && p.open == 0
+    b.phone += ((if picks { 1.0 } else { 0.0 }) - b.phone) * unit(dt * 7.0)
+    if p.tape.mouth > b.was + 0.14 {
+        b.squash_v += 3.4
+        b.lean_v += (p.random() - 0.5) * 160.0
+        b.limbs[b.hand] = 1.0
+        b.hand = 1 - b.hand
+    }
+    b.was += (p.tape.mouth - b.was) * unit(dt * 14.0)
+    b.squash_v += (-b.squash * 260.0 - b.squash_v * 11.0) * dt
+    b.squash = std.f32.clamp(b.squash + b.squash_v * dt, -0.7, 1.2)
+    b.lean_v += (-b.lean * 190.0 - b.lean_v * 6.5) * dt
+    b.lean += b.lean_v * dt
+    for k in 0..2 { b.limbs[k] *= std.f32.max(1.0 - dt * 7.0, 0.0) }
+    p.tape.bird = b
+}
+
+fn Panel.parrot_mood(p: Panel, tele: [f32]) -> Mood {
+    let b = p.tape.bird
+    let m = p.still(false)
+    let phase = tele[T_BAND + 10] * 4.0
+    let beat = phase - std.f32.floor(phase)
+    let moves = b.awake * (if tele[4] > 0.5 && p.tape.lost < 0.5 { 1.0 - p.tape.listen } else { 0.0 })
+    let bounce = sin_turn(beat * 0.5).abs() * moves
+    let since = p.time + 2.9
+    let blink = since - std.f32.floor(since / 3.7) * 3.7
+    m.time = p.time + 5.3
+    m.lean = b.lean + p.look_x * 5.0
+    m.squash = b.squash + (if moves < 0.5 { sin_turn(m.time * 0.22) * 0.16 } else { (0.5 - bounce) * 0.3 })
+    m.hop = bounce * 9.0
+    m.look_x = p.look_x
+    m.look_y = p.look_y
+    m.eyes = if blink < 0.16 && p.tape.listen < 0.5 { (blink - 0.08).abs() / 0.08 } else { 1.0 }
+    m.mouth = unit(p.tape.mouth * 1.5) * (1.0 - p.tape.listen)
+    m.sleepy = if b.awake < 0.5 && b.phone < 0.4 { 1.0 } else { 0.0 }
+    m.tap = unit(1.0 - beat * 3.0) * moves
+    m.phone = b.phone
+    m.dialed = unit(0.5 + sin_turn(p.time * 0.3) * 0.5)
+    if m.phone > 0.0 {
+        m.look_x += (-0.72 + sin_turn(p.time * 0.45) * 0.16 - m.look_x) * m.phone
+        m.look_y += (1.0 - m.look_y) * m.phone
+    }
+    m
+}
+
+/// Plays one of the songs of the library: what the parrot's own tape is made from.
+pub fn Panel.tape_song(mut p: Panel, n: i32) { p.play_song(n) }
